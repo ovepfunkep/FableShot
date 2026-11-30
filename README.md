@@ -1,23 +1,20 @@
 # FableShot
 
-Android-дневник стрельбы из лука: Kotlin, Jetpack Compose, Room.
+Дневник лучника. Быстрый ввод на рубеже и разбор прогресса после тренировки.
 
-Для продолжения разработки: [текущая очередь](docs/work-queue.md), затем спецификация и код затронутой функции.
+- [Веб-версия](https://ovepfunkep.github.io/FableShot/) и [Android APK](https://github.com/ovepfunkep/FableShot/releases/latest) выпускаются из общего клиента React и TypeScript в [web/](web/README.md). Android использует Capacitor.
+- [Концепция продукта](docs/product.md), [статус и очередь](docs/work-queue.md), [дорожная карта](PRODUCT_ROADMAP.md) и [оглавление спецификаций](docs/README.md).
+- [Инструкции для работы в репозитории](AGENTS.md).
 
-- [План для заказчика: выполнено, предстоит, отложено](PRODUCT_ROADMAP.md).
-- [Спецификации по функциям](docs/README.md).
-- [Технический план](DEVELOPMENT_PLAN.md).
-- [Архив завершённых обсуждений и журналов](docs/archive/README.md) — только для конкретной исторической проверки.
+## Локальная разработка
 
-## Сборка
-
-Нужны JDK 17 и Android SDK 36. Открыть `android` в Android Studio или указать SDK через `ANDROID_HOME` / `android/local.properties`:
+Нужны Node.js 24 и npm. Выполни команды из каталога `web/`.
 
 ```powershell
-cd android
-./gradlew.bat assembleDebug assembleVerification testDebugUnitTest
+npm ci
+npm run dev
 ```
 
-В Linux/macOS — `./gradlew` с теми же задачами. [Подробности и варианты приложения](android/README.md). Локальный Windows-скрипт `scripts/android-build.ps1` использует существующий инструментарий из `.tools`; обычному Gradle он не нужен.
+Для проверок используются `npm test`, `npm run build` и `npm run test:ui`. Инструкции для сборки основного APK находятся в [документации веб-клиента](web/README.md). [Исходный Kotlin-клиент](android/README.md) хранится для истории проекта и проверки совместимости архивов.
 
-Оба готовых APK находятся в `artifacts/FableShot-debug.apk` и `artifacts/FableShot-test.apk`. Личные дневники, резервные копии, экспорты и ключи не входят в Git. [Проверочные данные](docs/fixtures/README.md) синтетические.
+Личные дневники, резервные копии, экспорты и ключи хранятся вне Git. [Проверочные данные](docs/fixtures/README.md) синтетические.
