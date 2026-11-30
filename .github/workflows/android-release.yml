@@ -115,6 +115,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     environment: android-production-signing
+    outputs:
+      signed_hash: ${{ steps.signed.outputs.sha256 }}
     env:
       APK_VERSION: ${{ needs.build.outputs.version }}
       APK_CODE: ${{ needs.build.outputs.code }}
@@ -161,6 +163,7 @@ jobs:
           if ($fingerprints.Count -ne 1) { throw 'Expected a single previous APK signer.' }
           $fingerprints[0] | Set-Content -LiteralPath previous/fingerprint.txt -Encoding ascii
       - name: Sign with existing production key
+        id: signed
         shell: pwsh
         env:
           KEYSTORE_B64: ${{ secrets.FABLESHOT_ANDROID_KEYSTORE_BASE64 }}
@@ -193,6 +196,7 @@ jobs:
           }
           $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  FableShot-android-$env:APK_CODE.apk" | Set-Content -LiteralPath "$output.sha256" -Encoding ascii
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
           "Signed APK: $env:APK_VERSION ($env:APK_CODE), certificate matches production, SHA-256 $hash. No release published." >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -202,3 +206,87 @@ jobs:
             signed/*.apk.sha256
           if-no-files-found: error
           retention-days: 7
+
+  draft:
+    name: Prepare unpublished release
+    needs: [build, sign]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/codex/initial-import' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      APK_VERSION: ${{ needs.build.outputs.version }}
+      APK_CODE: ${{ needs.build.outputs.code }}
+      SIGNED_HASH: ${{ needs.sign.outputs.signed_hash }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: fableshot-signed-${{ github.sha }}
+          path: signed
+      - name: Create or verify draft and attach signed APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$APK_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$APK_CODE" =~ ^[1-9][0-9]{0,8}$ ]]
+          [[ "$SIGNED_HASH" =~ ^[a-f0-9]{64}$ ]]
+          tag="v$APK_VERSION"
+          asset="FableShot-android-$APK_CODE.apk"
+          apk="signed/$asset"
+          [[ -f "$apk" && ! -L "$apk" ]]
+          actual=$(sha256sum "$apk" | cut -d ' ' -f1)
+          [[ "$actual" == "$SIGNED_HASH" ]]
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")
+          old_tag=$(jq -er '.tag_name' <<< "$latest")
+          old_code=$(jq -er '[.assets[].name | select(test("^FableShot-android-[1-9][0-9]*\\.apk$")) | capture("^FableShot-android-(?<code>[0-9]+)\\.apk$").code | tonumber] | if length == 1 then .[0] else error("Expected one stable APK") end' <<< "$latest")
+          if [[ "$APK_CODE" == "$old_code" && "$tag" == "$old_tag" ]]; then
+            echo 'Current published version: signing compatibility check only. No draft created.' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          (( APK_CODE > old_code )) || { echo 'Release versionCode must increase.'; exit 1; }
+          [[ "$old_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$tag" != "$old_tag" ]]
+          [[ "$(printf '%s\n' "$old_tag" "$tag" | sort -V | tail -n 1)" == "$tag" ]]
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/codex/initial-import" --jq '.object.sha')
+          [[ "$head" == "$GITHUB_SHA" ]] || { echo 'Branch moved during build; prepare the current revision instead.'; exit 1; }
+          notes=$(jq -er --arg version "$APK_VERSION" --argjson code "$APK_CODE" '[.[] | select(.version == $version and .code == $code)] | if length == 1 then .[0] else error("Missing or duplicate release history entry") end | if (.title | type) == "string" and (.title | length) > 0 and (.highlights | type) == "array" and (.highlights | length) > 0 and all(.highlights[]; type == "string" and length > 0) then "## " + .title + "\n\n" + (.highlights | map("- " + .) | join("\n")) else error("Invalid release notes") end' web/src/web-release-history.json)
+          # Find drafts by tag in the authenticated release listing; never overwrite a release.
+          matches=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -cs --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
+          count=$(jq -r 'length' <<< "$matches")
+          if [[ "$count" == 0 ]]; then
+            refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
+            jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' <<< "$refs" >/dev/null
+            draft=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="FableShot $APK_VERSION" -f body="$notes" -F draft=true -F prerelease=false)
+          elif [[ "$count" == 1 ]]; then
+            draft=$(jq -c '.[0]' <<< "$matches")
+          else
+            echo 'Multiple releases have the same tag; refusing to modify them.'; exit 1
+          fi
+          jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.draft == true and .prerelease == false and .tag_name == $tag and .target_commitish == $sha' <<< "$draft" >/dev/null
+          id=$(jq -er '.id | select(type == "number")' <<< "$draft")
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")
+          jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.draft == true and .prerelease == false and .tag_name == $tag and .target_commitish == $sha' <<< "$draft" >/dev/null
+          existing=$(jq -r --arg asset "$asset" '[.assets[] | select(.name == $asset)] | length' <<< "$draft")
+          if [[ "$existing" == 0 ]]; then
+            gh release upload "$tag" "$apk" --repo "$GITHUB_REPOSITORY"
+          elif [[ "$existing" != 1 ]]; then
+            echo 'Duplicate APK assets; refusing to modify draft.'; exit 1
+          fi
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")
+          jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.draft == true and .prerelease == false and .tag_name == $tag and .target_commitish == $sha' <<< "$draft" >/dev/null
+          size=$(stat -c %s "$apk")
+          jq -e --arg asset "$asset" --argjson size "$size" '[.assets[] | select(.name == $asset)] | length == 1 and .[0].state == "uploaded" and .[0].size == $size' <<< "$draft" >/dev/null
+          digest=$(jq -r --arg asset "$asset" '.assets[] | select(.name == $asset) | .digest // ""' <<< "$draft")
+          if [[ -n "$digest" ]]; then
+            [[ "$digest" == "sha256:$SIGNED_HASH" ]] || { echo 'Existing APK digest differs; no assets were overwritten.'; exit 1; }
+          else
+            verify_dir=$(mktemp -d)
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$verify_dir"
+            [[ "$(sha256sum "$verify_dir/$asset" | cut -d ' ' -f1)" == "$SIGNED_HASH" ]]
+          fi
+          printf '### Unpublished release prepared\n\n- Tag: %s\n- Draft release ID: `%s`\n- Commit: `%s`\n- APK: `%s`\n- SHA-256: `%s`\n\nTo publish, explicitly run **Publish FableShot release** with this ID on the same commit.\n' "$tag" "$id" "$GITHUB_SHA" "$asset" "$SIGNED_HASH" >> "$GITHUB_STEP_SUMMARY"
