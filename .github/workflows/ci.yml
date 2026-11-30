@@ -1,0 +1,63 @@
+name: FableShot CI
+
+on:
+  push:
+    branches:
+      - codex/initial-import
+      - main
+    paths:
+      - 'web/**'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fableshot-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_FABLESHOT_GOOGLE_CLIENT_ID: ${{ vars.FABLESHOT_GOOGLE_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: TypeScript
+        run: node node_modules/typescript/bin/tsc --noEmit
+      - name: Unit tests
+        run: npm test
+      - name: Build web client
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fableshot-web-${{ github.sha }}
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser regression tests
+        run: npm run test:ui -- training.spec.ts training-analysis.spec.ts progress-timeline.spec.ts numbered-arrows.spec.ts migration-parity.spec.ts archive.spec.ts drive-backup.spec.ts mytargets-ui.spec.ts onboarding-theme.spec.ts settings-navigation.spec.ts offline-readiness.spec.ts local-room-probe.spec.ts storage-migration.spec.ts
+        env:
+          FABLE_BROWSER: chromium
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-results-${{ github.sha }}
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
