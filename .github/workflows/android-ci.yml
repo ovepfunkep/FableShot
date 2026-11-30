@@ -1,0 +1,95 @@
+name: FableShot Android CI
+
+on:
+  push:
+    branches:
+      - codex/initial-import
+      - main
+    paths:
+      - 'web/**'
+      - 'android/app/src/main/res/drawable-nodpi/fableshot_icon.png'
+      - '.github/workflows/android-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fableshot-android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capacitor-debug:
+    name: Capacitor test APK
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      VITE_FABLESHOT_GOOGLE_CLIENT_ID: ${{ vars.FABLESHOT_GOOGLE_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare disposable Android toolchain configuration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { throw 'Android SDK is missing from the runner.' }
+          foreach ($relative in @('platforms/android-36/android.jar', 'build-tools/36.0.0/apksigner.bat')) {
+            if (!(Test-Path -LiteralPath (Join-Path $sdk $relative))) {
+              throw "Required Android SDK component missing: $relative"
+            }
+          }
+          $toolchain = Join-Path $env:RUNNER_TEMP 'fableshot-android'
+          New-Item -ItemType Directory -Force -Path $toolchain, '.tools' | Out-Null
+          $config = @{
+            ToolchainRoot = $toolchain
+            SdkRoot = $sdk
+            JdkHome = $env:JAVA_HOME
+            GradleUserHome = (Join-Path $toolchain 'gradle-user')
+          }
+          $config | ConvertTo-Json | Set-Content -LiteralPath '.tools/android-toolchain.json' -Encoding utf8
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Build and verify Capacitor pilot APK
+        shell: pwsh
+        run: |
+          # Robocopy uses exit codes 0-7 for successful copies.
+          $PSNativeCommandUseErrorActionPreference = $false
+          & ./web/scripts/build-android.ps1 -JdkHome $env:JAVA_HOME
+          if ($LASTEXITCODE -ne 0) { throw "Android build failed: $LASTEXITCODE" }
+          $apk = 'artifacts/FableShot-Web-pilot.apk'
+          if (!(Test-Path -LiteralPath $apk -PathType Leaf)) { throw 'Expected pilot APK is missing.' }
+          & (Join-Path $env:ANDROID_HOME 'build-tools/36.0.0/apksigner.bat') verify --print-certs $apk
+          if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
+          $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  FableShot-Web-pilot.apk" | Set-Content -LiteralPath 'artifacts/FableShot-Web-pilot.apk.sha256' -Encoding ascii
+          $package = Get-Content -Raw -LiteralPath 'web/package.json' | ConvertFrom-Json
+          $summary = @(
+            '### Capacitor test APK'
+            "- Commit: $env:GITHUB_SHA"
+            "- Version: $($package.version) ($($package.config.androidVersionCode))"
+            '- Package: app.fableshot.android.webpilot'
+            "- SHA-256: $hash"
+            '- Debug signature from a disposable runner. Not a production update; back up test data before replacing an incompatible installation.'
+          )
+          $summary | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+      - name: Upload test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fableshot-capacitor-test-${{ github.sha }}
+          path: |
+            artifacts/FableShot-Web-pilot.apk
+            artifacts/FableShot-Web-pilot.apk.sha256
+          if-no-files-found: error
+          retention-days: 7
