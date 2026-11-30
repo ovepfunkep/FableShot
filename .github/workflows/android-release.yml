@@ -1,0 +1,204 @@
+name: Build FableShot release APK
+
+on:
+  push:
+    branches:
+      - codex/initial-import
+      - main
+    paths:
+      - '.github/workflows/android-release.yml'
+      - 'web/scripts/build-android.ps1'
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign with the existing production key (requires protected environment approval)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fableshot-release-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build unsigned production APK
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.apk.outputs.version }}
+      code: ${{ steps.apk.outputs.code }}
+      hash: ${{ steps.apk.outputs.hash }}
+      firebase: ${{ steps.apk.outputs.firebase }}
+    env:
+      VITE_FABLESHOT_GOOGLE_CLIENT_ID: ${{ vars.FABLESHOT_GOOGLE_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare disposable Android toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = $env:ANDROID_HOME
+          if (!$sdk -or !(Test-Path (Join-Path $sdk 'platforms/android-36/android.jar'))) { throw 'Android SDK 36 missing.' }
+          $toolchain = Join-Path $env:RUNNER_TEMP 'fableshot-android-release'
+          New-Item -ItemType Directory -Force -Path $toolchain, '.tools' | Out-Null
+          @{
+            ToolchainRoot = $toolchain
+            SdkRoot = $sdk
+            JdkHome = $env:JAVA_HOME
+            GradleUserHome = (Join-Path $toolchain 'gradle-user')
+          } | ConvertTo-Json | Set-Content -LiteralPath '.tools/android-toolchain.json' -Encoding utf8
+      - run: npm ci
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - name: Build unsigned production APK
+        id: apk
+        shell: pwsh
+        env:
+          FIREBASE_CONFIG_B64: ${{ secrets.FABLESHOT_ANDROID_FIREBASE_CONFIG_BASE64 }}
+          SIGN_REQUESTED: ${{ inputs.sign }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $argsForBuild = @{ JdkHome = $env:JAVA_HOME; Release = $true; UnsignedRelease = $true; GoogleDriveBackup = $true }
+          $firebase = 'false'
+          $firebasePath = Join-Path $env:RUNNER_TEMP 'fableshot-google-services.json'
+          try {
+            if ($env:FIREBASE_CONFIG_B64) {
+              [IO.File]::WriteAllBytes($firebasePath, [Convert]::FromBase64String($env:FIREBASE_CONFIG_B64))
+              $argsForBuild.FirebaseConfig = $firebasePath
+              $firebase = 'true'
+            } elseif ($env:SIGN_REQUESTED -eq 'true') {
+              throw 'Production signing requires the existing Firebase client configuration.'
+            }
+            if ($env:SIGN_REQUESTED -eq 'true' -and !$env:VITE_FABLESHOT_GOOGLE_CLIENT_ID) { throw 'Missing existing Google OAuth client ID variable.' }
+            Remove-Item Env:FIREBASE_CONFIG_B64 -ErrorAction SilentlyContinue
+            & ./web/scripts/build-android.ps1 @argsForBuild
+            if ($LASTEXITCODE -ne 0) { throw "Android build failed: $LASTEXITCODE" }
+          } finally {
+            Remove-Item -LiteralPath $firebasePath -Force -ErrorAction SilentlyContinue
+          }
+          $apk = 'artifacts/FableShot-unsigned.apk'
+          if (!(Test-Path -LiteralPath $apk -PathType Leaf)) { throw 'Unsigned APK missing.' }
+          $package = Get-Content -Raw -LiteralPath 'web/package.json' | ConvertFrom-Json
+          $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+          "version=$($package.version)" >> $env:GITHUB_OUTPUT
+          "code=$($package.config.androidVersionCode)" >> $env:GITHUB_OUTPUT
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+          "firebase=$firebase" >> $env:GITHUB_OUTPUT
+          "Unsigned APK, version $($package.version), SHA-256 $hash, Firebase included: $firebase. Not an installable update." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fableshot-unsigned-${{ github.sha }}
+          path: artifacts/FableShot-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Sign and verify production APK
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sign && (github.ref == 'refs/heads/codex/initial-import' || github.ref == 'refs/heads/main') && needs.build.outputs.firebase == 'true' }}
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    environment: android-production-signing
+    env:
+      APK_VERSION: ${{ needs.build.outputs.version }}
+      APK_CODE: ${{ needs.build.outputs.code }}
+      APK_HASH: ${{ needs.build.outputs.hash }}
+    steps:
+      # No source checkout, npm, Gradle or project scripts in this job.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: fableshot-unsigned-${{ github.sha }}
+          path: unsigned
+      - name: Verify input and previous public release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
+          $apk = 'unsigned/FableShot-unsigned.apk'
+          if ($env:APK_HASH -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -ne $env:APK_HASH) { throw 'Unsigned APK hash mismatch.' }
+          if ($env:APK_CODE -notmatch '^[1-9][0-9]{0,8}$' -or $env:APK_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release version.' }
+          $badging = & (Join-Path $tools 'aapt.exe') dump badging $apk
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect unsigned APK.' }
+          $expected = "package: name='app.fableshot.android.react' versionCode='$env:APK_CODE' versionName='$env:APK_VERSION'"
+          if (!($badging | Where-Object { $_.StartsWith($expected, [StringComparison]::Ordinal) })) { throw 'Unsigned APK package or version mismatch.' }
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot determine current published release.' }
+          $assets = @($release.assets | Where-Object { $_.name -match '^FableShot-android-[1-9][0-9]*\.apk$' })
+          if ($assets.Count -ne 1 -or $release.draft -or $release.prerelease) { throw 'Current release is not a unique stable APK.' }
+          $previousCode = [int]($assets[0].name -replace '^FableShot-android-([0-9]+)\.apk$', '$1')
+          if ([int]$env:APK_CODE -lt $previousCode) { throw 'APK versionCode is older than the published release.' }
+          if ([int]$env:APK_CODE -eq $previousCode) {
+            if ($release.tag_name -ne "v$env:APK_VERSION") { throw 'Same versionCode with different version name.' }
+            Write-Output 'Same versionCode: signing compatibility verification only, not a new update.'
+          }
+          New-Item -ItemType Directory -Path previous -Force | Out-Null
+          gh release download $release.tag_name --repo $env:GITHUB_REPOSITORY --pattern $assets[0].name --dir previous
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot download previous APK.' }
+          $oldApk = Join-Path previous $assets[0].name
+          $oldBadging = & (Join-Path $tools 'aapt.exe') dump badging $oldApk
+          if ($LASTEXITCODE -ne 0 -or !($oldBadging | Where-Object { $_.StartsWith("package: name='app.fableshot.android.react' versionCode='$previousCode' ", [StringComparison]::Ordinal) })) { throw 'Unexpected previous APK package or version.' }
+          $certs = & (Join-Path $tools 'apksigner.bat') verify --print-certs $oldApk
+          if ($LASTEXITCODE -ne 0) { throw 'Previous APK signature invalid.' }
+          $fingerprints = @($certs | ForEach-Object { if ($_ -match '^Signer #[0-9]+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$') { $Matches[1].ToLowerInvariant() } })
+          if ($fingerprints.Count -ne 1) { throw 'Expected a single previous APK signer.' }
+          $fingerprints[0] | Set-Content -LiteralPath previous/fingerprint.txt -Encoding ascii
+      - name: Sign with existing production key
+        shell: pwsh
+        env:
+          KEYSTORE_B64: ${{ secrets.FABLESHOT_ANDROID_KEYSTORE_BASE64 }}
+          FABLESHOT_ANDROID_SIGNING_PASSWORD: ${{ secrets.FABLESHOT_ANDROID_SIGNING_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!$env:KEYSTORE_B64 -or !$env:FABLESHOT_ANDROID_SIGNING_PASSWORD) { throw 'Production signing secrets are not configured.' }
+          $tools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
+          $key = Join-Path $env:RUNNER_TEMP 'fableshot-release.keystore'
+          New-Item -ItemType Directory -Path signed -Force | Out-Null
+          $output = "signed/FableShot-android-$env:APK_CODE.apk"
+          try {
+            [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:KEYSTORE_B64))
+            Remove-Item Env:KEYSTORE_B64
+            & (Join-Path $tools 'zipalign.exe') -P 16 -f 4 unsigned/FableShot-unsigned.apk unsigned/aligned.apk
+            if ($LASTEXITCODE -ne 0) { throw 'APK alignment failed.' }
+            & (Join-Path $tools 'apksigner.bat') sign --ks $key --ks-key-alias fableshot --ks-pass env:FABLESHOT_ANDROID_SIGNING_PASSWORD --out $output unsigned/aligned.apk
+            if ($LASTEXITCODE -ne 0) { throw 'APK signing failed.' }
+          } finally {
+            Remove-Item Env:FABLESHOT_ANDROID_SIGNING_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+          }
+          $certs = & (Join-Path $tools 'apksigner.bat') verify --print-certs $output
+          if ($LASTEXITCODE -ne 0) { throw 'Signed APK verification failed.' }
+          $fingerprints = @($certs | ForEach-Object { if ($_ -match '^Signer #[0-9]+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$') { $Matches[1].ToLowerInvariant() } })
+          $expected = (Get-Content -Raw -LiteralPath previous/fingerprint.txt).Trim()
+          if ($fingerprints.Count -ne 1 -or $fingerprints[0] -ne $expected) {
+            Remove-Item -LiteralPath $output -Force
+            throw 'Signing certificate differs from current production APK.'
+          }
+          $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  FableShot-android-$env:APK_CODE.apk" | Set-Content -LiteralPath "$output.sha256" -Encoding ascii
+          "Signed APK: $env:APK_VERSION ($env:APK_CODE), certificate matches production, SHA-256 $hash. No release published." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fableshot-signed-${{ github.sha }}
+          path: |
+            signed/*.apk
+            signed/*.apk.sha256
+          if-no-files-found: error
+          retention-days: 7

@@ -2,12 +2,14 @@ param(
     [string] $JdkHome = $env:JAVA_HOME,
     [switch] $Offline,
     [switch] $Release,
+    [switch] $UnsignedRelease,
     [string] $Keystore,
     [string] $FirebaseConfig,
     [switch] $GoogleDriveBackup
 )
 
 $ErrorActionPreference = 'Stop'
+if ($UnsignedRelease -and !$Release) { throw 'UnsignedRelease requires Release.' }
 $webRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $webRoot
 $toolchain = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.tools/android-toolchain.json') | ConvertFrom-Json
@@ -61,10 +63,12 @@ if ($capConfig.appId -ne 'app.fableshot.android.webpilot' -or $capConfig.webDir 
 }
 $utf8 = [Text.UTF8Encoding]::new($false)
 if ($Release) {
-    if (!$Keystore -or !(Test-Path -LiteralPath $Keystore -PathType Leaf) -or !$env:FABLESHOT_ANDROID_SIGNING_PASSWORD) {
-        throw 'Release signing requires -Keystore and FABLESHOT_ANDROID_SIGNING_PASSWORD.'
+    if (!$UnsignedRelease) {
+        if (!$Keystore -or !(Test-Path -LiteralPath $Keystore -PathType Leaf) -or !$env:FABLESHOT_ANDROID_SIGNING_PASSWORD) {
+            throw 'Release signing requires -Keystore and FABLESHOT_ANDROID_SIGNING_PASSWORD.'
+        }
+        $Keystore = (Resolve-Path -LiteralPath $Keystore).Path
     }
-    $Keystore = (Resolve-Path -LiteralPath $Keystore).Path
     $capConfig.appId = 'app.fableshot.android.react'
     $capConfig.appName = 'FableShot'
 }
@@ -233,9 +237,9 @@ try {
 
 $artifacts = Join-Path $repoRoot 'artifacts'
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
-$outputName = if ($Release) { 'FableShot.apk' } else { 'FableShot-Web-pilot.apk' }
+$outputName = if ($UnsignedRelease) { 'FableShot-unsigned.apk' } elseif ($Release) { 'FableShot.apk' } else { 'FableShot-Web-pilot.apk' }
 $output = Join-Path $artifacts $outputName
-if ($Release) {
+if ($Release -and !$UnsignedRelease) {
     $buildTools = Join-Path $toolchain.SdkRoot 'build-tools/36.0.0'
     $aligned = Join-Path $apkDir 'app-release-aligned.apk'
     $signed = Join-Path $apkDir 'app-release-signed.apk'
