@@ -78,7 +78,8 @@ test('backs up a diary and previews it on a fresh device without replacing the c
   await expect(page.getByTestId('open-profile').locator('img')).toBeVisible();
   await openArchive(page);
   await expect(page.getByText('Последняя копия ·')).toBeVisible();
-  expect(uploaded[0].metadata.appProperties).toMatchObject({ archives: 'excluded', trainings: '1', arrows: '1' });
+  expect(uploaded[0].metadata.appProperties).toMatchObject({ archives: 'included', trainings: '1', arrows: '1' });
+  await expect(page.getByRole('switch', { name: 'Сохранить архивированные данные?' })).toHaveAttribute('aria-checked', 'true');
   const autoBackup = page.getByRole('switch', { name: 'Автобэкап на Google Диск' });
   await expect(autoBackup).toHaveAttribute('aria-checked', 'true');
   await autoBackup.click();
@@ -128,6 +129,10 @@ test('backs up a diary and previews it on a fresh device without replacing the c
     }, { sourceId, entries });
     await device.goto('./');
     await openArchive(device);
+    const includeArchives = device.getByRole('switch', { name: 'Сохранить архивированные данные?' });
+    await expect(includeArchives).toHaveAttribute('aria-checked', 'true');
+    await includeArchives.click();
+    await expect(includeArchives).toHaveAttribute('aria-checked', 'false');
     await device.getByRole('button', { name: 'Подключить Google Диск' }).click();
     await expect.poll(() => uploaded.length).toBe(2);
     expect(uploaded.map(copy => copy.metadata.appProperties.trainings)).toEqual(['0', '1']);
