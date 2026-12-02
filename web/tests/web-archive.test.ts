@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
-import { ACTIVE_DATA_KEY, DATA_KEYS, RECOVERY_DATA_KEY, createAppStorage, decodeStoredData } from '../src/app-storage.ts';
+import { ACTIVE_DATA_KEY, CORE_DATA_KEYS, DATA_KEYS, RECOVERY_DATA_KEY, VIEW_DATA_KEYS, createAppStorage, decodeStoredData } from '../src/app-storage.ts';
 import type { DataRecords } from '../src/app-storage.ts';
-import { archiveSourceToken, createWebArchive, inspectWebArchive, lastRecovery, projectArchivePreview, projectArchiveRecords, replaceArchiveRecords, unpackArchive, validateArchiveRecords } from '../src/web-archive.ts';
+import { archiveDigest, archiveSourceToken, createWebArchive, inspectWebArchive, lastRecovery, projectArchivePreview, projectArchiveRecords, replaceArchiveRecords, unpackArchive, validateArchiveRecords } from '../src/web-archive.ts';
 import { appendShot, applyConditions, emptyPractice } from '../src/practice.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 import { equipmentSnapshot } from '../src/equipment.ts';
@@ -85,6 +85,44 @@ test('archive round trip preserves all settings and records with verified counts
   assert.equal(preview.summary.arrows, 2);
   assert.equal(preview.summary.notes, 3);
   assert.equal(preview.summary.archivedNotes, 2);
+});
+
+test('view preferences and old archives survive a complete restore', async () => {
+  const initial = records(1);
+  initial[VIEW_DATA_KEYS[0]] = JSON.stringify([{ id: 'training-0', fields: { mapSeries: 2, mapSimulation: 'centered' } }]);
+  initial[VIEW_DATA_KEYS[1]] = '2.25';
+  initial[VIEW_DATA_KEYS[2]] = '3';
+  initial[VIEW_DATA_KEYS[3]] = JSON.stringify({ x: .2, y: .8 });
+  const preview = await inspectWebArchive(await createWebArchive(initial, 'test'));
+  assert.equal(preview.manifest.version, 3);
+  assert.equal(preview.summary.viewSettings, 4);
+  assert.deepEqual(preview.records, initial);
+  const destination = source(records(0));
+  replaceArchiveRecords(preview.records, { records: records(0), token: archiveSourceToken(destination) }, destination);
+  const restored = createAppStorage(() => destination);
+  for (const key of VIEW_DATA_KEYS) assert.equal(restored.getItem(key), initial[key]);
+  const old = Object.fromEntries(CORE_DATA_KEYS.map(key => [key, initial[key]]));
+  const path = 'data/web/records.json';
+  const payload = new TextEncoder().encode(JSON.stringify(old));
+  const manifest = { format: 'fableshot-web-archive', version: 1, appVersion: 'old', createdAt: new Date().toISOString(),
+    payloads: [{ path, bytes: payload.length, sha256: await archiveDigest(payload) }] };
+  const migrated = await inspectWebArchive(zipSync({ 'manifest.json': new TextEncoder().encode(JSON.stringify(manifest)), [path]: payload }));
+  assert.deepEqual(migrated.records, { ...old, ...Object.fromEntries(VIEW_DATA_KEYS.map(key => [key, null])) });
+  for (const key of VIEW_DATA_KEYS) {
+    const bad = { ...initial, [key]: '{"unsafe":true}' };
+    assert.throws(() => validateArchiveRecords(bad), /не прошли проверку/);
+  }
+  assert.throws(() => validateArchiveRecords({ ...initial, 'app.fableshot.room-membership.v1.fake': '{}' }), /Неизвестный раздел/);
+});
+
+test('legacy active records import view preferences without resurrecting them after restore', () => {
+  const old = Object.fromEntries(CORE_DATA_KEYS.map(key => [key, records(1)[key]]));
+  const destination = source({ ...old, [VIEW_DATA_KEYS[1]]: '2' });
+  destination.setItem(ACTIVE_DATA_KEY, JSON.stringify({ version: 1, epoch: 'old', records: old }));
+  assert.equal(createAppStorage(() => destination).getItem(VIEW_DATA_KEYS[1]), '2');
+  const current = records(1);
+  replaceArchiveRecords(current, { records: { ...current, [VIEW_DATA_KEYS[1]]: '2' }, token: archiveSourceToken(destination) }, destination);
+  assert.equal(createAppStorage(() => destination).getItem(VIEW_DATA_KEYS[1]), null);
 });
 
 test('portable backup keeps active entries and historical facts while filtering archives and room operations', async () => {

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { appStorage } from './app-storage.ts';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { DEFAULT_TARGET, getTargetProfile, isOnTargetInput, markTargetPoint, MISS_RING_WIDTH, outerRadius, scorePoint, shaftRadius, spotOffsets, spotPoint, targetInput, zoneColor } from './target.ts';
 import type { Point, Shot, TargetSpec, TargetSpot } from './target.ts';
@@ -31,12 +32,12 @@ const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) /
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const radiusOf = (size: Size) => Math.max(1, Math.min(size.width, size.height) * .44);
 
-const zoomKey = (scope: ZoomScope) => `app.fableshot.target-zoom.${scope}.v1`;
+const zoomKey = (scope: ZoomScope) => `app.fableshot.target-zoom.${scope}.v1` as const;
 
 function initialTargetView(scope?: ZoomScope): View {
   if (scope) {
     try {
-      const zoom = Number(window.localStorage.getItem(zoomKey(scope)));
+      const zoom = Number(appStorage.getItem(zoomKey(scope)));
       if (Number.isFinite(zoom) && zoom >= 1 && zoom <= MAX_TARGET_ZOOM) return { ...initialView, zoom };
     } catch { /* The target remains usable without local storage. */ }
   }
@@ -274,7 +275,10 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
 
   function rememberZoom() {
     if (!zoomScope || focusedView.current) return;
-    try { window.localStorage.setItem(zoomKey(zoomScope), String(viewRef.current.zoom)); }
+    try {
+      const zoom = viewRef.current.zoom;
+      void appStorage.updateView(zoomKey(zoomScope), () => String(zoom))?.catch(() => {});
+    }
     catch { /* Continue with the in-memory zoom when storage is unavailable. */ }
   }
 

@@ -22,6 +22,9 @@ function Summary({ summary }: { summary: ArchiveSummary }) {
     <div><dt>Тренировки</dt><dd>{summary.trainings}</dd></div><div><dt>Стрелы</dt><dd>{summary.arrows}</dd></div>
     <div><dt>Луки / наборы стрел</dt><dd>{summary.bows} / {summary.arrowSets}</dd></div>
     <div><dt>Комплекты / памятки</dt><dd>{summary.kits} / {summary.techniques}</dd></div>
+    {summary.tournaments > 0 && <div><dt>Турниры</dt><dd>{summary.tournaments}</dd></div>}
+    {summary.rooms > 0 && <div><dt>Групповые занятия</dt><dd>{summary.rooms}</dd></div>}
+    {summary.viewSettings > 0 && <div><dt>Настройки отображения</dt><dd>Сохранены</dd></div>}
     {summary.notes > 0 && <><div><dt>Заметки</dt><dd>{summary.notes}</dd></div>
       <div><dt>Заметки в архиве</dt><dd>{summary.archivedNotes}</dd></div></>}
   </dl>;
@@ -30,7 +33,7 @@ function Summary({ summary }: { summary: ArchiveSummary }) {
 export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: { onBack: () => void; restoreFirst?: boolean; onAchievement?: (id: 'MIND08') => void }) {
   const [preview, setPreview] = useState<WebArchivePreview | null>(null);
   const [includeArchived, setIncludeArchived] = useState(backupIncludesArchived);
-  const [restoreArchived, setRestoreArchived] = useState(false);
+  const [restoreArchived, setRestoreArchived] = useState(true);
   const [confirmedPreview, setConfirmedPreview] = useState<WebArchivePreview | null>(null);
   const [hasAndroidSource, setHasAndroidSource] = useState(false);
   const [nativePreview, setNativePreview] = useState<{ conversion: NativeConversion; bytes: Uint8Array; projection: ReturnType<typeof buildNativeRecords> } | null>(null);
@@ -76,7 +79,7 @@ export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: {
     });
   }
   async function checkFile(file: File) {
-    setPreview(null); setConfirmedPreview(null); setNativePreview(null); setExpected(null); setRestoreArchived(false);
+    setPreview(null); setConfirmedPreview(null); setNativePreview(null); setExpected(null); setRestoreArchived(true);
     if (!file.size) throw new Error('Выбранный файл пуст. Сохрани копию на телефон и выбери её повторно.');
     if (file.size > MAX_ARCHIVE_BYTES) throw new Error('Размер резервной копии должен быть не больше 76 МБ.');
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -167,8 +170,10 @@ export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: {
     <div className="conditions-content archive-content">
       {restoreFirst && <p className="archive-caption">Перед восстановлением можно сверить тренировки и стрелы.</p>}
       {(!restoreFirst || driveBackupAvailable) && <section className="archive-panel" aria-label="Состав резервной копии">
+        <h2>{includeArchived ? 'Полная копия' : 'Копия без архивов'}</h2>
+        <p>Тренировки, турниры, группы, снаряжение, заметки, памятки, достижения, профиль и настройки, включая отчёты и мишень.</p>
         <div className="preference-row">
-          <span className="preference-title">Сохранить архивированные данные?</span>
+          <span className="preference-title">Включать архивы</span>
           <button type="button" className="preference-switch" role="switch" aria-label="Сохранить архивированные данные?"
             disabled={busy} aria-checked={includeArchived} onClick={() => {
               setError('');
@@ -176,7 +181,7 @@ export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: {
               catch { setError('Не удалось сохранить настройку резервной копии.'); }
             }}><span /></button>
         </div>
-        <p>Тумблер добавляет в файл и копии на Диске корзину, архивные памятки и снаряжение.</p>
+        <p>С архивами сохраняются корзина, архивные данные и исходный ZIP Android. Авторизация и действующие ключи комнат не переносятся.</p>
         {hasAndroidSource && !includeArchived &&
           <p>Исходный ZIP Android останется на этом устройстве. Старые версии FableShot, которым требуется этот ZIP для чтения перенесённых тренировок, не откроют новую копию.</p>}
       </section>}
@@ -185,7 +190,7 @@ export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: {
         setConfirmedPreview(null);
         setNativePreview(null);
         setExpected(null);
-        setRestoreArchived(false);
+        setRestoreArchived(true);
         const original = captureArchiveState(true);
         const candidate = await load();
         if (alive.current) { setExpected(original); setPreview(candidate); }
@@ -203,7 +208,7 @@ export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: {
       {shownPreview && <section className="archive-panel" data-testid="archive-preview">
         <h2>Содержимое копии</h2><p>{new Date(shownPreview.manifest.createdAt).toLocaleString('ru-RU')} · {shownPreview.manifest.appVersion}</p>
         {canRestoreArchived && <div className="preference-row">
-          <span className="preference-title">Восстановить архивированные данные?</span>
+          <span className="preference-title">Восстановить архивы</span>
           <button type="button" className="preference-switch" role="switch" aria-label="Восстановить архивированные данные?"
             disabled={busy || !!confirm} aria-checked={restoreArchived} onClick={() => setRestoreArchived(value => !value)}><span /></button>
         </div>}

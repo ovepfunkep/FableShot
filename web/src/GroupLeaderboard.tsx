@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { BottomSheet } from './ConditionsScreen.tsx';
 import { BOW_CATEGORIES } from './equipment.ts';
-import { readRoomHistory, roomComparison, roomConditionChoices, roomShotLabel, roomShotPoints } from './group-leaderboard.ts';
-import type { GroupScoring, RoomHistory, RoomScope } from './group-leaderboard.ts';
+import { readRoomHistory, roomComparison, roomConditionChoices, roomShotLabel, roomShotPoints, roomClassicTable, roomRoundChoices } from './group-leaderboard.ts';
+import type { GroupScoring, RoomHistory, RoomScope, RoomClassicColumn, RoomDivision } from './group-leaderboard.ts';
 import { loadRoomMembership, readRoomName, roomSnapshot } from './group-room-membership.ts';
 import { displayCompositeScore } from './composite-scoring.ts';
 import { scoreColor } from './score-appearance.ts';
@@ -54,6 +54,9 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
   const [scope, setScope] = useState<RoomScope>('through');
   const [category, setCategory] = useState('all');
   const [mode, setMode] = useState<GroupScoring>('classic');
+  const [classicSort, setClassicSort] = useState<RoomClassicColumn>('total');
+  const [division, setDivision] = useState<RoomDivision>('all');
+  const [roundChoice, setRoundChoice] = useState('');
   const [condition, setCondition] = useState('');
   const [sameConditions, setSameConditions] = useState(false);
   const [error, setError] = useState('');
@@ -112,13 +115,25 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
   const rows = useMemo(() => roomComparison(series, participants, { ordinal, scope, sort: mode, sameConditions, ownId: entryId,
     bow: category === 'all' ? undefined : category === 'unknown' ? null : category, conditions: conditionFilter }),
   [series, participants, ordinal, scope, mode, sameConditions, entryId, category, conditionFilter]);
+  const rounds = useMemo(() => roomRoundChoices(series), [series]);
+  const roundSlice = mode === 'classic' ? rounds.find(item => item.round + ':' + item.series === roundChoice) : undefined;
+  const classicOptions = { ordinal, roundSlice, sort: classicSort, division, sameConditions, ownId: entryId,
+    bow: category === 'all' ? undefined : category === 'unknown' ? null : category, conditions: conditionFilter };
+  const preliminaryRows = roomClassicTable(series, participants, { ...classicOptions, division: 'all' });
+  const genders = new Set(preliminaryRows.flatMap(row => row.category ? [row.category] : []));
+  const hasGenderDivision = genders.size > 1;
+  const effectiveDivision = division === 'category' && !hasGenderDivision ? 'bow' : division;
+  const classicRows = effectiveDivision === 'all' ? preliminaryRows : roomClassicTable(series, participants, { ...classicOptions, division: effectiveDivision });
+  const presentBows = new Set(preliminaryRows.map(row => row.bow).filter(Boolean));
+  const classicColumns = [{ id: 'series', label: 'Серия' }, { id: 'round', label: 'Раунд' }, { id: 'total', label: 'Всего' }] as const;
+  const hasRound = !!roundSlice || classicRows.some(row => row.current?.table);
   const filtersActive = category !== 'all' || !!conditionFilter;
-  const name = (row: RoomRow) => row.name || (row.id === entryId ? 'Вы' : 'Стрелок ' + row.id.slice(0, 5).toUpperCase());
+  const name = (row: Pick<RoomRow, 'id' | 'name'>) => row.name || (row.id === entryId ? 'Вы' : 'Стрелок ' + row.id.slice(0, 5).toUpperCase());
   const count = new Set([...series, ...participants].map(end => end.entryId)).size;
   const index = choices.indexOf(ordinal);
   const before = index > 0 ? choices[index - 1] : undefined;
   const after = choices[index + 1];
-  const canShare = finalizedAt && scope === 'through' && rows.some(row => row.arrows);
+  const canShare = finalizedAt && !roundSlice && (mode === 'classic' ? classicRows.some(row => row.cells.total.arrows) : scope === 'through' && rows.some(row => row.arrows));
   return <BottomSheet title={roomName || 'Таблица комнаты'} onClose={onClose} tag="room-leaderboard" startAtTop
     className={'room-leaderboard-sheet' + (expanded ? ' is-expanded' : '')}
     headerAction={<div className="room-header-actions">
@@ -140,7 +155,7 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
             const selection = [conditionFilter && conditions.get(conditionFilter), category !== 'all' && bowName(category),
               sameConditions && 'Одинаковые условия'].filter(Boolean).join(' · ');
             const file = roomResultCard(roomName || 'Групповая тренировка', finalizedAt, label, ordinal, selection,
-              rows.filter(row => row.arrows).map(row => ({ name: name(row), bow: bowName(row.bow), place: row.metrics[mode].place, score: scoreLabel(row, mode) })));
+              mode === 'classic' ? classicRows.filter(row => row.cells.total.arrows).map(row => ({ name: name(row), bow: bowName(row.bow) + (effectiveDivision === 'category' ? ' · ' + (row.category === 'male' ? 'Мужчины' : row.category === 'female' ? 'Женщины' : 'Категория не указана') : ''), place: row.cells.total.place, score: row.cells.total.points + '/' + row.cells.total.arrows * 10 })) : rows.filter(row => row.arrows).map(row => ({ name: name(row), bow: bowName(row.bow), place: row.metrics[mode].place, score: scoreLabel(row, mode) })));
             const result = await shareReport([file], 'FableShot — итоги комнаты');
             if (result === 'downloaded') setShareStatus('Карточка скачана.');
           } catch { setShareStatus('Не удалось подготовить карточку. Попробуйте ещё раз.'); }
@@ -159,20 +174,26 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
           .filter(Boolean).join(' · ')}
       </small>}
       <div className="room-toolbar room-scope-toolbar">
-        <div className="room-scope" role="group" aria-label="Режим сравнения">
+        {mode !== 'classic' && <div className="room-scope" role="group" aria-label="Режим сравнения">
           <button type="button" aria-pressed={scope === 'through'} onClick={() => setScope('through')}>До серии</button>
           <button type="button" aria-pressed={scope === 'single'} onClick={() => setScope('single')}>Только серия</button>
-        </div>
+        </div>}
+        {mode === 'classic' && <ChoicePicker label="Зачёт" value={effectiveDivision}
+          options={[{ value: 'all', label: 'Все вместе' }, { value: 'bow', label: 'По классам лука' }, ...(hasGenderDivision ? [{ value: 'category', label: 'По классу и категории' }] : [])]}
+          onChange={value => setDivision(value as RoomDivision)} />}
         <div className="room-ordinal">
           <button type="button" className="icon-button" aria-label="Предыдущая серия" disabled={before === undefined}
-            onClick={() => setSelected(before!)}><Icon name="left" /></button>
+            onClick={() => { setRoundChoice(''); setSelected(before!); }}><Icon name="left" /></button>
           <ChoicePicker label="Серия" value={selected === null ? '' : String(selected)}
             options={[{ value: '', label: `${automatic || '—'} · авто` }, ...choices.map(value => ({ value: String(value), label: String(value) }))]}
-            onChange={value => setSelected(value ? Number(value) : null)} />
+            onChange={value => { setRoundChoice(''); setSelected(value ? Number(value) : null); }} />
           <button type="button" className="icon-button" aria-label="Следующая серия" disabled={after === undefined}
-            onClick={() => setSelected(after)}><Icon name="right" /></button>
+            onClick={() => { setRoundChoice(''); setSelected(after); }}><Icon name="right" /></button>
         </div>
       </div>
+      {mode === 'classic' && rounds.length > 0 && <ChoicePicker label="Раунд и серия" value={roundChoice}
+        options={[{ value: '', label: 'Сквозные серии' }, ...rounds.map(item => ({ value: item.round + ':' + item.series, label: 'Р' + item.round + ' · серия ' + item.series }))]}
+        onChange={setRoundChoice} />}
       <div className="room-toolbar">
         <button type="button" className="room-conditions-toggle" role="switch" aria-checked={sameConditions} onClick={() => setSameConditions(!sameConditions)}>
           <span>Одинаковые условия</span><span className="preference-switch" aria-hidden="true"><span /></span>
@@ -183,7 +204,7 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
       {filtersOpen && <BottomSheet title="Фильтры таблицы" onClose={() => setFiltersOpen(false)}>
         <div className="room-leaderboard-filters">
           <ChoicePicker label="Лук" value={category} onChange={setCategory}
-            options={[{ value: 'all', label: 'Все луки' }, { value: 'unknown', label: 'Без категории' }, ...BOW_CATEGORIES]} />
+            options={[{ value: 'all', label: 'Все луки' }, ...(preliminaryRows.some(row => row.bow === null) || category === 'unknown' ? [{ value: 'unknown', label: 'Без категории' }] : []), ...BOW_CATEGORIES.filter(item => presentBows.has(item.value) || category === item.value)]} />
           {conditions.size > 0 && <ChoicePicker label="Условия" value={conditionFilter ?? ''} onChange={setCondition}
             options={[{ value: '', label: 'Все условия' }, ...[...conditions].map(([value, label]) => ({ value, label }))]} />}
           {filtersActive && <button type="button" className="room-pill" onClick={() => { setCategory('all'); setCondition(''); }}>Сбросить</button>}
@@ -196,7 +217,38 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
           <Icon name={icon} />{label}
         </button>)}
       </div>
-      <div className="room-table-scroll">
+      {mode === 'classic' ? <div className="room-table-scroll room-classic-scroll">
+        <div className="room-classic-heading"><span>Участник</span><div className="room-metric-row room-classic-columns" role="group" aria-label="Сортировка личного зачёта">
+          {classicColumns.map(({ id, label }) => <button key={id} type="button" aria-pressed={classicSort === id}
+            disabled={id === 'round' && !hasRound} onClick={() => setClassicSort(id)}>{label}{classicSort === id && ' ↓'}</button>)}
+        </div></div>
+        {!hasRound && <small className="room-caption">В этой комнате нет данных о границах раундов.</small>}
+        {history && !classicRows.length && <p>На этом срезе нет результатов.</p>}
+        <ul className="room-standing-cards room-classic-cards">
+          {classicRows.map((row, i) => <li key={row.id} data-own={row.id === entryId} data-room-member={row.id}>
+            {effectiveDivision !== 'all' && (i === 0 || classicRows[i - 1].divisionKey !== row.divisionKey) &&
+              <div className="room-division-label">{bowName(row.bow)}{effectiveDivision === 'category' && ' · ' + (row.category === 'male' ? 'Мужчины' : row.category === 'female' ? 'Женщины' : 'Не указана')}</div>}
+            <button type="button" className="room-standing-person" onClick={() => {
+              if (row.current && !roundSlice) setViewer({ initialId: row.id, ids: classicRows.map(person => person.id) });
+              else setOpenMember(openMember === row.id ? undefined : row.id);
+            }}><span><strong>{name(row)}</strong>{row.id === entryId && row.name && <small>Вы</small>}
+              <small className="room-bow-class">{bowName(row.bow)}</small></span><Icon name="target" /></button>
+            <div className="room-metric-row room-classic-values">
+              {classicColumns.map(({ id, label }) => {
+                const cell = row.cells[id];
+                return <div key={id} data-testid={'room-classic-' + id} data-current={classicSort === id || undefined} aria-label={label}>
+                  <span className="room-reading"><strong>{cell.points === null ? '—' : cell.points + '/' + cell.arrows * 10}</strong>
+                    {cell.place !== null && <span className="room-place" data-place={Math.min(4, cell.place)} aria-label={'Место ' + cell.place}>{cell.place}</span>}</span>
+                  {cell.average !== null && <small>Ø {cell.average.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</small>}
+                  {cell.hint && <small>{cell.hint}</small>}
+                </div>;
+              })}
+            </div>
+            {row.current?.scores && <SeriesShots scores={row.current.scores} />}
+            {openMember === row.id && row.current?.conditions && <small>{row.current.conditions.distanceMeters} м · {row.current.conditions.targetDiameterMm / 10} см</small>}
+          </li>)}
+        </ul>
+      </div> : <div className="room-table-scroll">
         {!ordinal && !!choices.length && <small className="room-caption">Выбери принятую серию.</small>}
         {history && !rows.length && <p>{filtersActive ? 'На этом срезе нет результатов по выбранным фильтрам.' : 'Здесь появятся участники комнаты.'}</p>}
         <ul className="room-standing-cards">
@@ -241,7 +293,7 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
             </li>;
           })}
         </ul>
-      </div>
+      </div>}
       {viewer && history && <RoomTargetViewer history={history} ids={viewer.ids} initialId={viewer.initialId} ownId={entryId}
         ordinal={ordinal} choices={choices} onSeries={setSelected} onClose={() => setViewer(undefined)} />}
     </section>

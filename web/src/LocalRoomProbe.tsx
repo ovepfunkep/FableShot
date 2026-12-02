@@ -72,7 +72,7 @@ export default function LocalRoomProbe({ native, onTraining, unavailableReason, 
   const [verified, setVerified] = useState('');
   const [name, setName] = useState(displayName ?? '');
   const [roomTitle, setRoomTitle] = useState('');
-  const [joinedRoom, setJoinedRoom] = useState<{ code: string; title?: string; cg3: boolean; pg1: boolean; shotPositions: boolean; finalized: boolean }>();
+  const [joinedRoom, setJoinedRoom] = useState<{ code: string; title?: string; cg3: boolean; pg1: boolean; shotPositions: boolean; tableV2: boolean; finalized: boolean }>();
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -175,7 +175,7 @@ export default function LocalRoomProbe({ native, onTraining, unavailableReason, 
           {room.participantCount !== undefined ? <span>Участников · {room.participantCount}</span> : <span>Серий · {room.acceptedSeries ?? 0}</span>}
           {!room.finalizedAt && !!room.finishedCount && <span>Завершили · {room.finishedCount}</span>}
         </div>
-        {onTraining && !room.finalizedAt && nameField}
+        {onTraining && !room.finalizedAt && <>{nameField}<small>В табло видны имя, тип лука, спортивная категория и результаты.</small></>}
         {onTraining && !room.finalizedAt && <button type="button" className="primary" disabled={busy} onClick={() => void run(async () => {
           const membership = await createRoomMembership(room.invitation!, name, room.roomName, room);
           if (alive.current) onTraining(membership);
@@ -227,8 +227,9 @@ export default function LocalRoomProbe({ native, onTraining, unavailableReason, 
             const cg3 = !!snapshot && typeof snapshot === 'object' && 'cg3' in snapshot && snapshot.cg3 === true;
             const pg1 = !!snapshot && typeof snapshot === 'object' && 'pg1' in snapshot && snapshot.pg1 === true;
             const shotPositions = !!snapshot && typeof snapshot === 'object' && 'shotPositions' in snapshot && snapshot.shotPositions === true;
+            const tableV2 = !!snapshot && typeof snapshot === 'object' && 'tableV2' in snapshot && snapshot.tableV2 === true;
             const finalized = !!readRoomHistory(snapshot).finalizedAt;
-            if (alive.current) setJoinedRoom({ code, title, cg3, pg1, shotPositions, finalized });
+            if (alive.current) setJoinedRoom({ code, title, cg3, pg1, shotPositions, tableV2, finalized });
           } catch { /* Old hosts can answer the connectivity check without room metadata. */ }
           setVerified(code);
           if (alive.current) setMessage('Связь установлена');
@@ -239,7 +240,7 @@ export default function LocalRoomProbe({ native, onTraining, unavailableReason, 
       {joinedRoom?.code === verified && joinedRoom.finalized && <p>Итоги уже зафиксированы. Участники могут открыть таблицу из своей тренировки.</p>}
       {onTraining && verified && verified === invitation.trim() && !(joinedRoom?.code === verified && joinedRoom.finalized) && <>{nameField}
         {joinedRoom?.code === verified && joinedRoom.title && <strong>{joinedRoom.title}</strong>}
-        <p>Участники увидят ваше имя, тип лука, результаты и мишени закрытых серий.</p>
+        <p>Участники увидят ваше имя, тип лука, выбранную спортивную категорию, результаты и мишени закрытых серий.</p>
         <button type="button" className="primary" disabled={busy} onClick={() => void run(async () => {
         const metadata = joinedRoom?.code === verified ? joinedRoom : undefined;
         const membership = await createRoomMembership(verified, name, metadata?.title, metadata);

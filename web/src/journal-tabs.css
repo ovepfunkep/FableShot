@@ -144,6 +144,21 @@
 .history-tools input, .history-filter-fields input:not([type=checkbox]), .history-filter-fields select { color: inherit; background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; padding: 10px; font: inherit; min-height: 44px; width: 100%; }
 .history-filter-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .history-filter-fields label { min-width: 0; display: grid; gap: 4px; font-size: 13px; }
+.history-filter-fields input[type=date] { box-sizing: border-box; min-width: 0; max-width: 100%; }
+@media (max-width: 360px) {
+  .history-filter-fields input[type=date], .progress-filter-dates input[type=date] { padding-inline: 5px; font-size: .75rem; }
+}
 .history-filter-fields .history-trash-toggle { display: flex; align-items: center; }
-.history-trash-label { color: #f5b2ae; font-size: 12px; }
+.history-active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin-top: -6px; }
+.history-filter-chip { display: inline-flex; gap: 8px; align-items: center; min-height: 36px; max-width: 100%; padding: 6px 11px; border: 1px solid var(--edge); border-radius: 999px; background: var(--raised); color: var(--accent); font-size: .8125rem; overflow-wrap: anywhere; text-align: left; }
+.history-filter-chip span { flex: none; font-size: 1rem; line-height: 1; }
+.history-filter-trash { color: #d97770; }
+.history-filter-reset { min-height: 36px; padding: 4px 8px; font-size: .8125rem; }
+.history-filter-field { display: grid; gap: 5px; min-width: 0; }
+.history-filter-field > span { color: var(--muted); font-size: .8125rem; }
+.history-filter-field .choice-picker-trigger { min-width: 0; width: 100%; }
+.history-filter-wide { grid-column: 1 / -1; }
+.history-period-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.history-period-options > button { flex: 1 1 auto; min-height: 40px; padding: 6px 9px; border-radius: 10px; border: 1px solid var(--edge); background: var(--surface); color: var(--muted); font-size: .8125rem; }
+.history-period-options > button[aria-pressed=true] { border-color: var(--accent); background: var(--raised); color: var(--accent); font-weight: 650; }
 .journal-tab-history-card.is-deleted { background: color-mix(in srgb, var(--surface) 86%, #f5b2ae); }

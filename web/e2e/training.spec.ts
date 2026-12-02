@@ -379,7 +379,6 @@ test('one hold reaches off-screen spots at 8× in training and in the series edi
   await expect(lens).toHaveCount(0);
   await page.getByRole('button', { name: 'Завершить тренировку' }).click();
   await page.getByTestId('training-confirm').click();
-  await page.getByTestId('hit-map-mode-points').click();
   const hit = page.getByTestId('hit-map-hit');
   await expect(hit).toHaveAttribute('fill', '#fff');
   await expect(hit).toHaveAttribute('stroke', 'none');
@@ -395,7 +394,6 @@ test('one hold reaches off-screen spots at 8× in training and in the series edi
   await page.getByTestId('shot-1').click();
   await page.getByRole('button', { name: 'Закрыть редактор', exact: true }).click();
   await expect(page.getByTestId('report-round-total-1')).toContainText('7/10');
-  await page.getByTestId('hit-map-mode-points').click();
   await expect.poll(async () => Number(await hit.getAttribute('cy'))).toBeGreaterThan(topY);
 });
 

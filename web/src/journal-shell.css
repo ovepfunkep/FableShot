@@ -86,13 +86,19 @@
 .journal-home-conditions dd { margin: 0; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
 .journal-home-conditions .home-kit-info { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .home-arrow-diameter { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; border: 0; background: none; color: inherit; font: inherit; padding: 0; min-height: 32px; text-decoration: underline dotted; text-underline-offset: 4px; }
-.journal-home-history { color: inherit; font: inherit; text-align: left; }
+.journal-home-history, .journal-home-arrows { color: inherit; font: inherit; text-align: left; }
 
 .journal-home-primary { display: flex; align-items: center; justify-content: center; gap: 8px; }
 
 .journal-home-card { min-width: 0; border: 1px solid var(--edge); border-radius: 22px; background: var(--surface); padding: 16px; }
+.journal-home-activity { display: grid; gap: 8px; min-width: 0; }
+.journal-home-activity-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.journal-home-activity-header h2 { margin: 0; font-size: .9375rem; font-weight: 700; }
+.journal-home-activity-header .choice-picker-trigger { min-height: 36px; max-width: 58%; color: var(--accent); font-size: .8125rem; border-radius: 12px; }
 .journal-home-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.journal-home-totals > :is(div, button) { display: flex; align-items: center; gap: 12px; }
+.journal-home-totals > button { display: flex; align-items: center; gap: 10px; min-height: 78px; }
+.journal-home-totals > button:active { background-color: var(--raised); }
+.journal-home-totals > button > span { min-width: 0; }
 .journal-home-card svg { flex: none; color: var(--accent); }
 .journal-home-totals span { display: grid; gap: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .journal-home-totals strong { color: #f2f6ee; font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
@@ -144,6 +150,8 @@
 }
 .journal-timeline-point button strong { overflow-wrap: anywhere; }
 .journal-timeline-point button span { color: var(--muted); font-size: 11px; }
+#root .journal-timeline-point button .journal-tournament-corner { position: absolute; z-index: 2; top: -9px; right: -3px; display: grid; place-items: center; width: 19px; height: 19px; border: 1px solid var(--tournament-border); border-radius: 7px; background: var(--surface); color: var(--tournament-gold); pointer-events: none; }
+.journal-tournament-corner svg { width: 12px; height: 12px; }
 .journal-timeline-secondary { display: flex; justify-content: center; align-items: center; gap: 3px; flex-wrap: wrap; line-height: 1.1; }
 .journal-timeline-secondary em { color: var(--accent); font-size: 9px; font-style: normal; }
 .journal-timeline-entry:last-child button { border-color: #c6f43d8c; }
@@ -174,9 +182,47 @@
 @media (max-width: 359px) {
   .journal-home { gap: 16px; padding: 16px 16px 24px; }
   .journal-home-hero, .journal-home-card { padding: 14px; }
-  .journal-home-totals > div { gap: 8px; }
+  .journal-home-totals > button { gap: 8px; padding: 11px; }
+  .journal-home-activity-header h2 { font-size: .875rem; }
   .journal-home-totals strong { font-size: 22px; }
 }
+/* Compact only the launch and activity area; keep the recent-practice timeline intact. */
+.journal-home { gap: 12px; padding-block: 10px 16px; }
+.journal-home-hero { padding: 14px; gap: 6px; border-radius: 20px; }
+.journal-home-eyebrow[hidden] { display: none; }
+.journal-home-hero h2 { font-size: clamp(17px, 4.7vw, 22px); }
+.journal-home-conditions { gap: 4px 10px; margin: 0; }
+.journal-home-conditions .home-kit-info { gap: 6px; }
+.journal-home-activity { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 2fr); align-items: stretch; gap: 0; border: 1px solid var(--edge); border-radius: 16px; background: var(--surface); padding: 5px 4px; }
+.journal-home-activity-header { justify-content: center; padding-inline: 4px; }
+#root .journal-home-activity-header .choice-picker-trigger { max-width: 100%; width: 100%; padding: 4px; min-height: 44px; font-size: .75rem; white-space: normal; gap: 4px; border: 0; border-radius: 0; background: transparent; justify-content: center; }
+.journal-home-activity-header .choice-picker-trigger > span:first-child { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; text-align: center; }
+.journal-home-totals { gap: 0; }
+#root .journal-home-activity .journal-home-totals > button.journal-home-card {
+  display: grid; grid-template-columns: clamp(13px, 4vw, 17px) minmax(0, 1fr);
+  min-height: 52px; padding: 5px clamp(4px, 2vw, 9px);
+  border: 0; border-inline-start: 1px solid var(--edge); border-radius: 0;
+  align-items: center; justify-items: start; text-align: left; gap: 6px; background: transparent;
+}
+#root .journal-home-activity .journal-home-totals > button > svg {
+  width: 100%; height: auto; aspect-ratio: 1; align-self: center; color: var(--muted);
+}
+#root .journal-home-activity .journal-home-totals > button > span {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+  min-width: 0; width: 100%; line-height: 1.15; text-align: left;
+}
+#root .journal-home-activity .journal-home-totals > button > span > strong {
+  display: block; width: 100%; color: var(--ink); text-align: left; margin: 0; padding: 0;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+@media (max-width: 340px) {
+  .journal-home-activity { grid-template-columns: minmax(0, .85fr) minmax(0, 2fr); }
+  #root .journal-home-activity .journal-home-totals > button.journal-home-card { gap: 4px; padding-inline: 4px; }
+}
+.journal-home-totals strong { font-size: clamp(16px, 5vw, 22px); }
+.journal-home-totals span { font-size: .6875rem; gap: 2px; }
+.journal-home-totals > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+.journal-upcoming { padding: 9px 12px; gap: 8px; }
 .journal-home-training-actions { display: flex; align-items: center; gap: 8px; }
 .journal-home-training-actions .journal-home-primary { flex: 1; min-width: 0; }
 .journal-home-mini {
@@ -199,7 +245,7 @@ html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell .jo
     radial-gradient(ellipse 55% 115% at 100% 57%, transparent calc(34% - 1px), var(--geometry-line) 34%, transparent calc(34% + 1px) calc(53% - 1px), var(--geometry-line) 53%, transparent calc(53% + 1px) calc(73% - 1px), var(--geometry-wash) 73%, transparent calc(73% + 1px)),
     var(--highlight-field);
 }
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-home-totals > div {
+html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-home-totals .journal-home-arrows {
   background-image: radial-gradient(ellipse 62% 110% at 111% 105%, transparent calc(62% - 1px), var(--geometry-line) 62%, transparent calc(62% + 1px));
 }
 html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-home-totals .journal-home-history {

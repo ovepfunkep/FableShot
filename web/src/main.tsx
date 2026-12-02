@@ -379,7 +379,7 @@ function App() {
             const category = currentSeries(entry.practice)?.series.conditions.equipment?.bow.category ?? null;
             if (membership.roomName && (!announcedRooms.current.has(journal.entryId) || announcedRooms.current.get(journal.entryId) !== category)) {
               try {
-                await announceRoomEntry(membership, category);
+                await announceRoomEntry(membership, category, journal.category);
                 announcedRooms.current.set(journal.entryId, category);
               } catch { /* Older hosts can still accept classic series. */ }
             }
@@ -397,7 +397,7 @@ function App() {
             if (person?.finished) continue;
             if (!person) {
               const bow = currentSeries(finished.practice)?.series.conditions.equipment?.bow.category ?? null;
-              await announceRoomEntry(membership, bow);
+              await announceRoomEntry(membership, bow, latest.category);
             }
             if (diaryRef.current !== current) continue;
             await finishRoomTraining(membership, latest.ends.reduce((sum, end) => sum + end.revision, 0));
@@ -569,7 +569,7 @@ function App() {
         ...(candidate.trainingTime ? { trainingTime: stopTrainingTime(candidate.trainingTime, Date.parse(startedAt)) } : {}),
       } : candidate) : previous.entries;
       const draft = { ...previous, achievementLedger, lastSetup: trainingSetup(next), entries: [...existing, item] };
-      if (roomSetup) draft.groupSeries = [...(previous.groupSeries ?? []), { ...newGroupSeriesJournal(roomSetup.roomId, roomSetup.entryId, item.practice), trainingId: id }];
+      if (roomSetup) draft.groupSeries = [...(previous.groupSeries ?? []), { ...newGroupSeriesJournal(roomSetup.roomId, roomSetup.entryId, item.practice, { tableV2: roomSetup.tableV2, category: preferences.rankCategory }), trainingId: id }];
       return tournament ? linkTournamentSession(draft, tournament, id) : draft;
     })) return false;
     setSetupMemo(null);
@@ -609,7 +609,7 @@ function App() {
         const groupRoomName = membership.roomName ?? 'Групповая тренировка';
         return { ...previous, entries: previous.entries.map(item => item.id === id ? { ...item, groupRoomName,
           ...(item.achievementEnrollment ? { achievementEnrollment: { ...item.achievementEnrollment, roomAwards: true as const } } : {}) } : item),
-          groupSeries: [...(previous.groupSeries ?? []), { ...newGroupSeriesJournal(membership.roomId, membership.entryId, own.practice), trainingId: id }] };
+          groupSeries: [...(previous.groupSeries ?? []), { ...newGroupSeriesJournal(membership.roomId, membership.entryId, own.practice, { tableV2: membership.tableV2, category: preferences.rankCategory }), trainingId: id }] };
       });
       const attached = joined && diaryRef.current?.entries.find(item => item.id === id);
       if (attached) {
@@ -1181,7 +1181,7 @@ function App() {
       <p>Текущая тренировка будет приостановлена, когда ты начнёшь турнир.</p>
       <button type="button" className="primary" onClick={() => prepareTournament(confirmTournament)}>Перейти к условиям</button>
     </BottomSheet>}
-    {tab === 'progress' && <JournalProgress entries={recent} onOpen={openSaved} onPractice={() => setTab('home')} view={progressView} onView={setProgressView} />}
+    {tab === 'progress' && <JournalProgress entries={recent} tournaments={tournaments} onOpen={openSaved} onPractice={() => setTab('home')} view={progressView} onView={setProgressView} />}
     {tab === 'equipment' && <EquipmentCatalog history={recent} />}
     {releaseNotes}
     {notice}
@@ -1396,7 +1396,7 @@ function App() {
         if (!membership || membership.roomId !== roomJournal.roomId) throw new Error('Приглашение недоступно.');
         return refreshRoomHistory(entry.id, membership, true);
       } : undefined} />}
-    <ReportOverview key={sessionId} practice={practice} entries={entries} entryId={sessionId} onBack={leaveReport} onSelectSeries={openSeriesEditor}
+    <ReportOverview key={sessionId} practice={practice} entries={entries} entryId={sessionId} tournaments={tournaments} onBack={leaveReport} onSelectSeries={openSeriesEditor}
       navigation={(reportIndex >= 0 && recent.length > 1) || reportPosition.current?.id === sessionId ? {
         previous: reportIndex >= 0 ? recent[reportIndex + 1]?.id : undefined, next: reportIndex >= 0 ? recent[reportIndex - 1]?.id : undefined,
         position: reportPosition.current?.id === sessionId ? reportPosition.current?.position : undefined,

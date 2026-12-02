@@ -3,7 +3,7 @@ import type { DiaryEntry } from './persistence.ts';
 import { formatAverage } from './preferences.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { BottomSheet } from './ConditionsScreen.tsx';
-import { availableTimelineMetrics, buildProgressTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressPeriodRange, TIMELINE_METRICS, TIMELINE_VISIBLE_DAYS, timelineComparison, timelineDate, timelineViewport } from './progress-timeline.ts';
+import { availableTimelineMetrics, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressPeriodRange, progressFilterOptions, summarizeProgress, TIMELINE_METRICS, timelineComparison, timelineDate } from './progress-timeline.ts';
 import { chartLabel, chartScale, rankAverageScale } from './chart-metrics.ts';
 import { progressTone } from './progress-scoring.ts';
 import type { ProgressFilters, ProgressPeriod, TimelineGroup, TimelineMetric } from './progress-timeline.ts';
@@ -16,17 +16,18 @@ const DAY = 86_400_000;
 const dateLabel = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 const fullDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
 const label = (day: number, full = false) => (full ? fullDate : dateLabel).format(new Date(Math.floor(day) * DAY));
-function TimelinePlot({ group, metric, onOpen, selectedId, onSelect, focusId }: {
-  group: TimelineGroup; metric: TimelineMetric; onOpen: (id: string) => void;
+function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, focusId, tournamentIds }: {
+  group: TimelineGroup; metric: TimelineMetric; onOpen: (id: string) => void; tournamentIds: ReadonlySet<string>;
   selectedId: string | null; onSelect: (id: string) => void; focusId: string | null;
 }) {
   const { preferences } = useTrainingPreferences();
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320), [scrollLeft, setScrollLeft] = useState(0);
+  const group = useMemo(() => ({ ...source, points: source.points.map((point, index) => ({ ...point, x: index + .5 })) }), [source]);
   const points = group.points.filter(point => point.values[metric] !== null);
-  const bounds = timelineViewport(group.points);
-  const trackWidth = Math.max(width, (bounds.latestEnd - bounds.firstDay) / TIMELINE_VISIBLE_DAYS * width);
-  const start = bounds.firstDay + scrollLeft / width * TIMELINE_VISIBLE_DAYS, end = start + TIMELINE_VISIBLE_DAYS;
+  const windowSize = Math.min(6, Math.max(1, group.points.length));
+  const trackWidth = Math.max(width, group.points.length / windowSize * width);
+  const start = scrollLeft / width * windowSize, end = start + windowSize;
   const visible = points.filter(point => point.x >= start && point.x <= end);
   const compatible = (point: TimelineGroup['points'][number], prior: TimelineGroup['points'][number]) =>
     (group.comparable || !!point.comparisonKey && point.comparisonKey === prior.comparisonKey) &&
@@ -42,25 +43,28 @@ function TimelinePlot({ group, metric, onOpen, selectedId, onSelect, focusId }: 
     return count ? { value: sum / count, joins } : null;
   });
   const chartValues = [
-    ...visible.map(point => point.values[metric]!),
-    ...cumulative.flatMap((point, i) => point && group.points[i].x >= start && group.points[i].x <= end ? [point.value] : []),
+    ...points.map(point => point.values[metric]!),
+    ...cumulative.flatMap(point => point ? [point.value] : []),
   ];
   const exercises = new Map(visible.flatMap(point => point.rank ? [[point.rank.exercise.id, point.rank.exercise] as const] : []));
   const rankAxis = metric === 'rank' ? rankAverageScale(chartValues, exercises.size === 1 ? exercises.values().next().value : undefined) : null;
   const { lower, upper, ticks } = rankAxis ?? chartScale(chartValues, metric);
   const axisTicks = ticks.length > 5
     ? ticks.filter((_, index) => index === 0 || index === ticks.length - 1 || index % Math.ceil(ticks.length / 4) === 0) : ticks;
-  const selected = points.find(point => point.id === selectedId) ?? visible.at(-1);
+  const selected = visible.find(point => point.id === selectedId) ?? visible.at(-1);
   const definition = TIMELINE_METRICS.find(item => item.key === metric)!;
-  const x = (day: number) => (day - bounds.firstDay) / TIMELINE_VISIBLE_DAYS * width;
+  const x = (index: number) => index / windowSize * width;
   const y = (value: number) => 148 - (value - lower) / (upper - lower) * 128;
-  const path = group.points.map((point, i) => {
-    const value = point.values[metric];
-    if (value === null || point.x < start || point.x > end) return '';
-    const previous = group.points[i - 1];
-    const joins = previous && previous.x >= start && previous.values[metric] !== null && compatible(point, previous);
-    return `${joins ? 'L' : 'M'} ${x(point.x)} ${y(value)}`;
-  }).join(' ');
+  const segments = group.points.flatMap((point, i) => {
+    const prior = group.points[i - 1];
+    const value = point.values[metric], before = prior?.values[metric];
+    if (!prior || before == null || value === null || point.x < start || prior.x > end) return [];
+    return [{ d: `M ${x(prior.x)} ${y(before)} L ${x(point.x)} ${y(value)}`, comparable: compatible(point, prior) }];
+  });
+  const comparablePath = segments.filter(segment => segment.comparable).map(segment => segment.d).join(' ');
+  // Scores are still chronological observations when the class is unknown or
+  // conditions change. A dashed link is descriptive, not a comparable trend.
+  const historyPath = group.comparable ? '' : segments.filter(segment => !segment.comparable).map(segment => segment.d).join(' ');
   const guide = cumulative.map((point, i) => {
     if (!point) return '';
     const current = group.points[i];
@@ -91,7 +95,7 @@ function TimelinePlot({ group, metric, onOpen, selectedId, onSelect, focusId }: 
     const restored = points.find(point => point.id === restoredPoint.current);
     node.scrollLeft = restored ? Math.max(0, x(restored.x) - width / 2) : Math.max(0, trackWidth - width);
     setScrollLeft(node.scrollLeft);
-  }, [width, trackWidth, metric]);
+  }, [width, trackWidth, metric, points.at(-1)?.id]);
   useLayoutEffect(() => {
     const node = scroller.current;
     const point = points.find(point => point.id === focusId);
@@ -110,7 +114,7 @@ function TimelinePlot({ group, metric, onOpen, selectedId, onSelect, focusId }: 
     onSelect(nearest.id);
   }, scroll);
   return <>
-    <div className="progress-timeline-range" data-testid="progress-trend-range">{label(start, true)} — {label(end - 1, true)}</div>
+    <div className="progress-timeline-range" data-testid="progress-trend-range">{visible.length ? `${label(visible[0].day, true)} — ${label(visible.at(-1)!.day, true)}` : 'Нет измерений в этом отрезке'}</div>
     <div className="progress-timeline-plot">
       <div className="progress-timeline-scale" aria-hidden="true">{axisTicks.map(value => <span key={value}
         style={{ top: y(value) }}>{axisLabel(value)}</span>)}</div>
@@ -130,30 +134,32 @@ function TimelinePlot({ group, metric, onOpen, selectedId, onSelect, focusId }: 
         <svg className="progress-timeline-svg" width={trackWidth} height="184" viewBox={`0 0 ${trackWidth} 184`} role="group" aria-label={definition.label}>
           {axisTicks.map(value => <line key={value} x1="0" x2={trackWidth} y1={y(value)} y2={y(value)} className="progress-timeline-grid" />)}
           {guide.includes('C ') && <path className="progress-cumulative-line" d={guide} />}
-          {visible.length > 1 && path && <path className="progress-timeline-line" d={path} />}
-          {visible.map(point => <g key={point.id} role="button" tabIndex={0} aria-label={`${label(point.day, true)} · ${point.title}: ${pointLabel(point)} ${definition.unit}`}
+          {historyPath && <path className="progress-history-line" d={historyPath} />}
+          {comparablePath && <path className="progress-timeline-line" d={comparablePath} />}
+          {visible.map(point => <g key={point.id} data-tournament={tournamentIds.has(point.sessionId) || undefined} role="button" tabIndex={0} aria-label={`${tournamentIds.has(point.sessionId) ? "Турнир · " : ""}${label(point.day, true)} · ${point.title}: ${pointLabel(point)} ${definition.unit}`}
             aria-pressed={selected?.id === point.id}
             onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(point.id); } }}>
             <circle cx={x(point.x)} cy={y(point.values[metric]!)} r="14" className="progress-timeline-hit" />
-            <circle cx={x(point.x)} cy={y(point.values[metric]!)} r={selected?.id === point.id ? 5 : 3.5} className={selected?.id === point.id ? 'progress-timeline-dot selected' : 'progress-timeline-dot'} />
+            <circle cx={x(point.x)} cy={y(point.values[metric]!)} r={tournamentIds.has(point.sessionId) ? (selected?.id === point.id ? 6 : 5) : (selected?.id === point.id ? 5 : 3.5)} className={selected?.id === point.id ? 'progress-timeline-dot selected' : 'progress-timeline-dot'} />
           </g>)}
-          {[start, start + 15, end - 1].map((day, index) => <text key={index} x={x(day) + (index === 0 ? 3 : index === 2 ? -3 : 0)} y="175" textAnchor={index === 0 ? 'start' : index === 2 ? 'end' : 'middle'}>{label(day)}</text>)}
+          {group.points.filter(point => point.x >= start && point.x <= end).map(point => <text key={point.id} x={x(point.x)} y="175" textAnchor="middle">{Math.floor(point.x) + 1}</text>)}
         </svg>
       </div>
     </div>
-    <div className="progress-timeline-selected" aria-live="polite" data-testid="progress-trend-value">
+    <div className="progress-timeline-selected" data-tournament={!!selected && tournamentIds.has(selected.sessionId) || undefined} aria-live="polite" data-testid="progress-trend-value">
       {selected ? <><span><time dateTime={selected.date}>{label(selected.day, true)}</time><small>{selected.title}</small></span>
         <strong data-progress-tone={metric === 'progress' ? progressTone(selected.values.progress!) : undefined}>
           {metric === 'progress' && selected.values.progress! > 0 ? '+' : ''}{pointLabel(selected)} <small>{definition.unit}</small>
         </strong><button type="button" className="text-action progress-open-training" onClick={() => onOpen(selected.sessionId)}>Открыть тренировку</button>
       </> : <span>В этом отрезке нет результатов. Пролистай график к тренировкам.</span>}
     </div>
+    {historyPath && <p className="progress-history-legend">Пунктир — условия различаются или не указаны</p>}
     {guide.includes('C ') && <p className="progress-cumulative-legend">{metric === 'average' || metric === 'rank' || metric.endsWith('Share') ? 'Накопительное среднее' : 'Среднее по тренировкам'}</p>}
   </>;
 }
 
-export function ProgressTimeline({ groups, history, comparisonKey, onCompare, onOpen, selectedId, onSelect }: {
-  groups: readonly TimelineGroup[]; history: TimelineGroup; comparisonKey: string | null; onCompare: (key: string) => void; onOpen: (id: string) => void;
+export function ProgressTimeline({ groups, history, comparisonKey, onCompare, onOpen, selectedId, onSelect, tournamentIds = new Set<string>() }: {
+  groups: readonly TimelineGroup[]; history: TimelineGroup; tournamentIds?: ReadonlySet<string>; comparisonKey: string | null; onCompare: (key: string | null) => void; onOpen: (id: string) => void;
   selectedId: string | null; onSelect: (id: string) => void;
 }) {
   const { preferences, update } = useTrainingPreferences();
@@ -161,11 +167,13 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   const [help, setHelp] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
   const view = preferences.statisticsView?.progressView === 'compare' ? 'compare' : 'history';
-  const setView = (progressView: 'history' | 'compare') => { void update({ ...preferences, statisticsView: { ...preferences.statisticsView, progressView } }); };
+  const setView = (progressView: 'history' | 'compare') => {
+    void update({ ...preferences, statisticsView: { ...preferences.statisticsView, progressView } });
+  };
   const supported = groups.filter(group => availableTimelineMetrics(group, preferences).length > 0);
   const historyMetrics = availableTimelineMetrics(history, preferences);
   if (!historyMetrics.length && !supported.length) return null;
-  const comparing = view === 'compare' || !historyMetrics.length;
+  const comparing = supported.length > 0 && (view === 'compare' || !historyMetrics.length);
   const group = comparing ? supported.find(item => item.key === comparisonKey) ?? supported[0] : history;
   const metrics = group ? availableTimelineMetrics(group, preferences) : [];
   const metric = metrics.includes(requestedMetric) ? requestedMetric : metrics[0];
@@ -184,14 +192,14 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
       <button type="button" aria-pressed={!comparing} onClick={() => setView('history')} data-testid="progress-view-history">Все тренировки</button>
       <button type="button" aria-pressed={comparing} onClick={() => setView('compare')} data-testid="progress-view-compare">По условиям</button>
     </div>}
-    {comparing && (supported.length > 1 ? <ChoicePicker label="Условия сравнения" value={group?.key ?? ''}
-      options={supported.map(item => ({ value: item.key, label: item.label }))} onChange={onCompare} /> : <p className="progress-timeline-condition-label">
-      {group?.label ?? 'Для сравнения нужны тренировки с указанным классом лука и одинаковыми условиями.'}
-    </p>)}
+    {comparing && <p className="progress-timeline-condition-label">{group?.label}</p>}
+    {comparing && group && supported.length > 1 && <ChoicePicker label="Условия графика" value={group.key}
+      options={supported.map(item => ({ value: item.key, label: item.label }))} onChange={onCompare} />}
+    {view === 'compare' && !comparing && <p className="progress-timeline-condition-label">Для сравнения нужны тренировки с указанным классом лука и одинаковыми условиями. Показаны доступные результаты.</p>}
     {group && metric && <><ChoicePicker label="Показатель графика" variant="ghost" value={metric}
       options={TIMELINE_METRICS.filter(item => metrics.includes(item.key)).map(item => ({ value: item.key, label: item.label }))}
       onChange={progressMetric => { void update({ ...preferences, statisticsView: { ...preferences.statisticsView, progressMetric } }); }} />
-    <TimelinePlot key={group.key} group={group} metric={metric} onOpen={onOpen} selectedId={selectedId}
+    <TimelinePlot key={group.key} group={group} metric={metric} tournamentIds={tournamentIds} onOpen={onOpen} selectedId={selectedId}
       onSelect={id => { setFocusId(null); if (id !== selectedId) onSelect(id); }} focusId={focusId} /></>}
     {comparisons.length > 0 && <div className="progress-insights" data-testid="progress-insights">
       <h3>Последняя тренировка · {label(comparisons[0].latest.day, true)}</h3>
@@ -224,7 +232,7 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   </section>
     {group && <section className="journal-tab-panel progress-training-list">
       <h2>Тренировки</h2>
-      {[...group.points].reverse().map(point => <div key={point.id} className="progress-training-row" data-selected={highlighted === point.id}>
+      {[...group.points].reverse().map(point => <div key={point.id} className="progress-training-row" data-tournament={tournamentIds.has(point.sessionId) || undefined} data-selected={highlighted === point.id}>
         <button type="button" onClick={() => { setFocusId(point.id); onSelect(point.id); }} aria-pressed={highlighted === point.id}
           disabled={!metric || point.values[metric] === null}>
           <time dateTime={point.date}>{label(point.day, true)}</time><span>{point.title}</span>
@@ -237,28 +245,30 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   </>;
 }
 
-export function ProgressFiltersSheet({ entries, value, onApply, onClose }: {
-  entries: readonly DiaryEntry[]; value: ProgressFilters; onApply: (next: ProgressFilters) => void; onClose: () => void;
+export function ProgressFiltersSheet({ entries, tournamentIds, value, onApply, onClose }: {
+  entries: readonly DiaryEntry[]; tournamentIds?: ReadonlySet<string>; value: ProgressFilters; onApply: (next: ProgressFilters) => void; onClose: () => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [choosing, setChoosing] = useState(false);
   const [visible, setVisible] = useState(40);
   const range = progressPeriodRange(draft);
-  const dated = useMemo(() => filterProgressEntries(entries, { ...DEFAULT_PROGRESS_FILTERS, period: draft.period, from: draft.from, to: draft.to })
-    .sort((a, b) => (timelineDate(b) ?? '').localeCompare(timelineDate(a) ?? '') || a.id.localeCompare(b.id)),
-  [entries, draft.period, draft.from, draft.to]);
+  const dated = useMemo(() => filterProgressEntries(entries, { ...draft, sessionIds: null }, undefined, tournamentIds)
+    .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length)))
+    .sort((a, b) => (timelineDate(b) ?? '').localeCompare(timelineDate(a) ?? '') || a.id.localeCompare(b.id)), [entries, draft, tournamentIds]);
   const selected = new Set(draft.sessionIds ?? dated.map(entry => entry.id));
-  const conditionEntries = useMemo(() => filterProgressEntries(entries, { ...draft, conditionKey: null }),
-    [entries, draft.period, draft.from, draft.to, draft.sessionIds]);
+  const conditionEntries = useMemo(() => filterProgressEntries(entries, { ...draft, conditionKey: null, equipmentId: null }, undefined, tournamentIds),
+    [entries, draft, tournamentIds]);
   const equipment = new Map<string, string>();
   for (const entry of conditionEntries) for (const round of entry.practice.rounds) for (const series of round.series) {
     const kit = series.conditions.equipment;
     if (series.shots.length && kit && !equipment.has(kit.id)) equipment.set(kit.id, kit.name);
   }
-  const groups = useMemo(() => buildProgressTimeline(filterProgressEntries(conditionEntries, { ...DEFAULT_PROGRESS_FILTERS, equipmentId: draft.equipmentId })),
+  const groups = useMemo(() => summarizeProgress(filterProgressEntries(conditionEntries, { ...DEFAULT_PROGRESS_FILTERS, equipmentId: draft.equipmentId })).geometry,
     [conditionEntries, draft.equipmentId]);
-  const count = filterProgressEntries(entries, draft).length;
-  const periods: readonly [ProgressPeriod, string][] = [[0, 'Всё время'], [7, '7 дней'], [30, '30 дней'], [90, '90 дней'], [-1, 'Свои даты']];
+  const facets = useMemo(() => progressFilterOptions(entries, { ...draft, conditionKey: null }, tournamentIds), [entries, draft, tournamentIds]);
+  const count = filterProgressEntries(entries, draft, undefined, tournamentIds)
+    .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length))).length;
+  const periods: readonly [ProgressPeriod, string][] = [[0, 'Всё время'], [7, '7 дней'], [30, '30 дней'], [90, '90 дней'], [365, 'Год'], [-1, 'Свои даты']];
 
   return <BottomSheet title="Критерии прогресса" tag="progress-filter-sheet" onClose={onClose}>
     <form className="progress-filter-form" onSubmit={event => { event.preventDefault(); if (range.valid) onApply(draft); }}>
@@ -285,8 +295,22 @@ export function ProgressFiltersSheet({ entries, value, onApply, onClose }: {
         </div>
         {!range.valid && <p className="progress-filter-error" role="alert">Укажи обе даты. Начало должно быть не позже окончания.</p>}
       </>}
+      <div className="progress-filter-dates">
+        <label>Дистанция<ChoicePicker label="Дистанция" value={draft.distance ?? ''}
+          options={[{ value: '', label: 'Любая' }, ...facets.distances.map(value => ({ value: String(value), label: `${value} м` }))]}
+          onChange={distance => setDraft(current => ({ ...current, distance, conditionKey: null }))} /></label>
+        <label>Класс лука<ChoicePicker label="Класс лука" value={draft.bow ?? ''}
+          options={[{ value: '', label: 'Любой' }, ...facets.bows]}
+          onChange={bow => setDraft(current => ({ ...current, bow, conditionKey: null }))} /></label>
+        <label>Участие<ChoicePicker label="Участие" value={draft.participation ?? ''}
+          options={[{ value: '', label: 'Все' }, { value: 'personal', label: 'Личные' }, { value: 'group', label: 'Групповые' }]}
+          onChange={value => setDraft(current => ({ ...current, participation: value === 'personal' || value === 'group' ? value : undefined, conditionKey: null }))} /></label>
+        <label>Тип записи<ChoicePicker label="Тип записи" value={draft.tournament ?? ''}
+          options={[{ value: '', label: 'Все' }, { value: 'ordinary', label: 'Тренировки' }, { value: 'linked', label: 'Турниры' }]}
+          onChange={value => setDraft(current => ({ ...current, tournament: value === 'ordinary' || value === 'linked' ? value : undefined, conditionKey: null }))} /></label>
+      </div>
       {(equipment.size > 0 || draft.equipmentId) && <ChoicePicker label="Комплект" value={draft.equipmentId ?? ''}
-        onChange={value => setDraft(current => ({ ...current, equipmentId: value || null }))}
+        onChange={value => setDraft(current => ({ ...current, equipmentId: value || null, conditionKey: null }))}
         options={[{ value: '', label: 'Все комплекты' },
           ...(draft.equipmentId && !equipment.has(draft.equipmentId) ? [{ value: draft.equipmentId, label: 'Выбранный комплект · нет результатов' }] : []),
           ...[...equipment].map(([value, label]) => ({ value, label }))]} />}
@@ -320,7 +344,7 @@ export function ProgressFiltersSheet({ entries, value, onApply, onClose }: {
       </fieldset>}
       <p className="progress-filter-count" data-testid="analytics-count">Завершённых занятий {count}</p>
       <details className="progress-filter-help"><summary>Как выбрать данные</summary>
-        <p>Период включает обе даты. Занятия с неизвестной датой доступны за всё время. Ручной выбор сохраняется при смене периода. График показывает 30 дней и листается вбок. При выборе условий в расчёты входят соответствующие серии.</p>
+        <p>Период включает обе даты. Занятия с неизвестной датой доступны за всё время. Ручной выбор сохраняется при смене периода. График показывает до шести тренировок одновременно и листается вбок. При выборе условий в расчёты входят соответствующие серии.</p>
       </details>
       <button type="button" className="text-action" onClick={() => { setDraft(DEFAULT_PROGRESS_FILTERS); setChoosing(false); }}>Сбросить фильтры</button>
       <div className="progress-filter-actions">

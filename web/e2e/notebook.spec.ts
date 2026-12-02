@@ -30,7 +30,10 @@ test('notebook creates and deletes standalone notes while preserving hidden data
   await page.getByTestId('note-body').fill('Выдох перед выстрелом');
   await page.getByTestId('note-tags').fill('дыхание');
   await page.getByTestId('note-save').click();
+  await expect(page.getByTestId('diary-notes-sheet')).toHaveCount(0);
+  await expect(page.getByTestId('notebook-item')).toHaveCount(2);
   await page.getByTestId('notebook-search').fill('выдох');
+  await expect(page.getByTestId('notebook-search')).toHaveValue('выдох');
   const item = page.getByTestId('notebook-item');
   await expect(item).toHaveCount(1);
   await expect(item).toContainText('Выдох перед выстрелом');
@@ -38,6 +41,7 @@ test('notebook creates and deletes standalone notes while preserving hidden data
   await item.getByRole('button').click();
   await page.getByTestId('note-delete').click();
   await page.getByTestId('note-delete-confirm').click();
+  await expect(page.getByTestId('diary-notes-sheet')).toHaveCount(0);
   await expect(page.getByTestId('notebook-item')).toHaveCount(0);
   await page.reload();
   await open();

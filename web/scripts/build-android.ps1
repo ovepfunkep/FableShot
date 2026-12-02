@@ -169,7 +169,7 @@ if ($GoogleDriveBackup -and !$appGradle.Contains('com.google.android.gms:play-se
 
 $iconDirectory = Join-Path $shell 'app/src/main/res/drawable-nodpi'
 New-Item -ItemType Directory -Path $iconDirectory -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $repoRoot 'android/app/src/main/res/drawable-nodpi/fableshot_icon.png') -Destination $iconDirectory -Force
+Copy-Item -LiteralPath (Join-Path $nativeSource 'fableshot_icon.png') -Destination $iconDirectory -Force
 $manifestPath = Join-Path $shell 'app/src/main/AndroidManifest.xml'
 $manifest = [IO.File]::ReadAllText($manifestPath)
 $manifest = $manifest.Replace('@mipmap/ic_launcher_round', '@drawable/fableshot_icon').Replace('@mipmap/ic_launcher', '@drawable/fableshot_icon').Replace('android:allowBackup="true"', 'android:allowBackup="false"')

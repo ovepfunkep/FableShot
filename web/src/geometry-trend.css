@@ -43,8 +43,10 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--analytics-dot);
+  border: 1px solid var(--analytics-yellow);
 }
+.geometry-trend-points button[data-tournament]::after { box-shadow: 0 0 0 2px var(--tournament-border); }
 .geometry-trend-points button[aria-pressed="true"]::after { width: 12px; height: 12px; }
 .geometry-trend-reading {
   display: grid;

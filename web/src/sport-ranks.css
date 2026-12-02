@@ -45,8 +45,9 @@ button.rank-tag:active { background: var(--raised); }
 }
 .rank-dialog__header h2 { margin: 0; font-size: 1.25rem; }
 .rank-dialog__header button { font-size: 1.6rem; }
-.rank-detail, .rank-reference { display: grid; gap: 10px; }
+.rank-detail, .rank-reference { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; }
 .rank-detail h3, .rank-detail p { margin: 0; }
+.rank-detail p { overflow-wrap: anywhere; }
 .rank-detail h3 { font-size: 1.4rem; }
 .rank-muted, .rank-reason { color: var(--muted); }
 .rank-muted { font-size: .875rem; }

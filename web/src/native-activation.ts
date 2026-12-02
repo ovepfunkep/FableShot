@@ -166,6 +166,7 @@ export function buildNativeRecords(conversion: NativeConversion, archive: { sha2
     ...(conversion.notebookNotes.length && { notes: conversion.notebookNotes }),
     ...(grants.length && { achievementLedger: { epoch: archive.sha256, grants } }) };
   const records: DataRecords = {
+    ...Object.fromEntries(DATA_KEYS.map(key => [key, null])),
     [DIARY_KEY]: JSON.stringify(diary),
     [DATA_KEYS[1]]: catalogs.equipment ? JSON.stringify(catalogs.equipment) : null,
     [DATA_KEYS[2]]: catalogs.presets ? JSON.stringify({ version: 1, presets: catalogs.presets }) : null,

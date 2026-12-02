@@ -1,5 +1,6 @@
 .exercise-rank {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 10px;
   padding: 14px;
@@ -21,9 +22,10 @@
 .exercise-rank__summary p { margin: 0; }
 .exercise-rank__level { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: .875rem; font-weight: 800; }
 .exercise-rank__level .rank-medal { width: 18px; height: 18px; flex: none; }
-.exercise-rank__score { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.exercise-rank__score { color: var(--muted); font-size: .8rem; min-width: 0; overflow-wrap: anywhere; }
+.exercise-rank__summary .exercise-rank__score { white-space: nowrap; }
 .exercise-rank__score strong { color: var(--ink, #f2f6ee); }
-.exercise-rank__table-wrap { overflow-x: auto; }
+.exercise-rank__table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; }
 .exercise-rank__table { width: 100%; min-width: 248px; table-layout: fixed; border-spacing: 0; font-size: .75rem; }
 .exercise-rank__table th, .exercise-rank__table td { padding: 0 1px; height: 27px; text-align: center; white-space: nowrap; }
 .exercise-rank__table th:first-child { position: sticky; left: 0; z-index: 1; width: 55px; padding-right: 4px; text-align: left; font-size: .625rem; color: var(--muted); background: var(--surface); }

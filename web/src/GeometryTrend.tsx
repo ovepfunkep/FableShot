@@ -18,7 +18,7 @@ const number = (value: number, digits = 1) => value.toLocaleString('ru-RU', { ma
 const WINDOW = 12;
 const NOISE = 1e-9;
 
-export function GeometryTrend({ group }: { group: TimelineGroup }) {
+export function GeometryTrend({ group, tournamentIds = new Set<string>() }: { group: TimelineGroup; tournamentIds?: ReadonlySet<string> }) {
   const { preferences } = useTrainingPreferences();
   const [requested, setRequested] = useState<'rms' | 'offset'>('rms');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export function GeometryTrend({ group }: { group: TimelineGroup }) {
               points={shown.map((point, position) => `${x(position)},${y(point.mm)}`).join(' ')} />}
             <line x1={x(index)} x2={x(index)} y1="6" y2="94" className="geometry-trend-guide" />
           </svg>
-          {shown.map((point, position) => <button type="button" key={point.id} aria-pressed={point.id === selected.id}
+          {shown.map((point, position) => <button type="button" key={point.id} data-tournament={tournamentIds.has(point.sessionId) || undefined} aria-pressed={point.id === selected.id}
             aria-label={`${date(point.date)} · ${point.title} · ${number(point.mm, 2)} мм`}
             style={{ left: `${x(position)}%`, top: `${y(point.mm)}%` }}
             onClick={() => setSelectedId(point.id)} data-testid="geometry-trend-point" />)}

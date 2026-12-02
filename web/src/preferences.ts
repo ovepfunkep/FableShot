@@ -40,6 +40,7 @@ export type TrainingPreferences = {
   statisticsView?: { distributionView?: 'mosaic' | 'pie'; hitMapMode?: 'points' | 'density';
     seriesMetric?: string; progressMetric?: string; progressView?: 'history' | 'compare' };
   recentPracticeLimit?: number;
+  homeActivityPeriod?: 0 | 7 | 30 | 365;
   reportOrder?: ReportBlock[];
   reportComposition?: { png?: ReportComposition; pdf?: ReportComposition };
   displayName?: string;
@@ -85,6 +86,8 @@ export function valid(value: unknown): value is TrainingPreferences {
     (record.recentPracticeLimit === undefined || typeof record.recentPracticeLimit === 'number' &&
       Number.isInteger(record.recentPracticeLimit) && record.recentPracticeLimit >= RECENT_PRACTICE_LIMIT.min &&
       record.recentPracticeLimit <= RECENT_PRACTICE_LIMIT.max) &&
+    (record.homeActivityPeriod === undefined || record.homeActivityPeriod === 0 || record.homeActivityPeriod === 7 ||
+      record.homeActivityPeriod === 30 || record.homeActivityPeriod === 365) &&
     (record.reportOrder === undefined || isReportOrder(record.reportOrder)) &&
     (record.displayName === undefined || typeof record.displayName === 'string' && record.displayName.length <= 40) &&
     (record.rankAssignments === undefined || isRankAssignments(record.rankAssignments)) &&

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { appendShot, applyConditions, emptyPractice } from '../src/practice.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 
-test('progress scrolls across the full history and compares equipment aliases within the same bow class', async ({ page }) => {
+test('progress compares equipment aliases within the same bow class and selects workouts', async ({ page }) => {
   const entries = ['2026-01-05', '2026-06-12', '2026-10-25', '2026-11-01'].map((date, i) => {
     let practice = applyConditions(emptyPractice(), { ...DEFAULT_CONDITIONS, equipment: {
       id: `kit-${i}`, name: `Комплект ${i}`, bow: { name: 'Баребоу', category: 'barebow' }, arrows: { name: 'Стрелы', diameterMm: null },
@@ -32,16 +32,16 @@ test('progress scrolls across the full history and compares equipment aliases wi
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('progress-filter-sheet')).toHaveCount(0);
   const chart = page.getByTestId('progress-trend-chart');
-  await expect.poll(() => chart.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await expect.poll(() => chart.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await expect(chart.locator('.progress-timeline-line')).toHaveAttribute('d', /L /);
   await expect(page.getByTestId('progress-trend-value')).toContainText('10,0');
   await page.getByRole('button', { name: 'Показатель графика' }).click();
   await page.getByRole('button', { name: 'Доля десяток', exact: true }).click();
   await expect(page.getByTestId('progress-trend-value')).toContainText('100');
-  await chart.evaluate(node => { node.scrollLeft = 0; });
   await expect(page.getByTestId('progress-trend-range')).toContainText('05.01.2026');
   await page.getByRole('button', { name: 'Показатель графика' }).click();
   await page.getByRole('button', { name: 'Средний балл', exact: true }).click();
-  await chart.evaluate(node => { node.scrollLeft = 0; });
+  await chart.getByRole('button').first().press('Enter');
   await expect(page.getByTestId('progress-trend-value')).toContainText('7,0');
   await timeline.screenshot({ path: '../artifacts/web-0.15.0-progress.png' });
   await page.getByTestId('analytics-filters').click();
@@ -68,6 +68,29 @@ test('progress scrolls across the full history and compares equipment aliases wi
   expect((await readDiary(page)).entries).toEqual(entries);
 });
 
+test('progress starts at the latest six workouts and scrolls back to older data', async ({ page }) => {
+  const entries = Array.from({ length: 10 }, (_, index) => {
+    const date = '2026-11-' + String(index + 1).padStart(2, '0');
+    const practice = appendShot(emptyPractice(), { code: '9', points: 9, point: null, imported: true });
+    return { id: 'scroll-' + index, localDate: date, startedAt: date + 'T12:00:00Z',
+      practice: { ...practice, savedAt: date + 'T13:00:00Z' } };
+  });
+  await page.addInitScript(entries => localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries })), entries);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('./');
+  await page.getByTestId('nav-progress').click();
+  const chart = page.getByTestId('progress-trend-chart');
+  await expect.poll(() => chart.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await expect(page.getByTestId('progress-trend-range')).toContainText('10.11.2026');
+  await chart.evaluate(node => { node.scrollLeft = 0; });
+  await expect(page.getByTestId('progress-trend-range')).toContainText('01.11.2026');
+  await expect(page.getByTestId('progress-trend-value')).toContainText('06.11.2026');
+  await chart.getByRole('button').first().press('Enter');
+  await expect(page.getByTestId('progress-trend-value')).toContainText('01.11.2026');
+  const documentSize = await page.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+  expect(documentSize.scroll).toBeLessThanOrEqual(documentSize.width + 1);
+});
+
 test('the default graph shows every dated workout with an unspecified bow class', async ({ page }) => {
   const entries = ['2026-11-07', '2026-11-08', '2026-11-09'].map((date, index) => {
     const points = 8 + index;
@@ -81,8 +104,26 @@ test('the default graph shows every dated workout with an unspecified bow class'
   const graph = page.getByTestId('progress-trend');
   await expect(graph.getByTestId('progress-view-history')).toHaveAttribute('aria-pressed', 'true');
   await expect(graph.getByTestId('progress-trend-chart').getByRole('button')).toHaveCount(3);
+  await expect(graph.locator('.progress-history-line')).toHaveAttribute('d', /L /);
+  await expect(graph.getByText('Пунктир — условия различаются или не указаны')).toBeVisible();
   await expect(graph).not.toContainText('private-import-id');
   await graph.getByTestId('progress-view-compare').click();
   await expect(graph).toContainText('Для сравнения нужны тренировки с указанным классом лука');
   await expect(graph.getByTestId('progress-insights')).toHaveCount(0);
+  await expect(graph.getByTestId('progress-trend-chart').getByRole('button')).toHaveCount(3);
+  await page.getByTestId('analytics-filters').click();
+  await page.getByTestId('analytics-conditions').click();
+  const options = page.getByRole('dialog', { name: 'Сопоставимые условия' });
+  await options.locator('.choice-picker-options button').nth(1).click();
+  await page.getByTestId('analytics-apply').click();
+  await expect(graph.getByTestId('progress-trend-chart').getByRole('button')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Открыть тренировку / })).toHaveCount(1);
+  await graph.getByTestId('progress-view-history').click();
+  await expect(graph.getByTestId('progress-trend-chart').getByRole('button')).toHaveCount(1);
+  await page.getByTestId('progress-period').click();
+  await page.getByRole('button', { name: 'Свои даты', exact: true }).click();
+  await expect(page.getByTestId('analytics-from')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('progress-filter-sheet')).toHaveCount(0);
+  await expect(graph.getByTestId('progress-trend-chart').getByRole('button')).toHaveCount(1);
 });

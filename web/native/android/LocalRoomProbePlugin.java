@@ -162,7 +162,7 @@ public class LocalRoomProbePlugin extends Plugin {
     private JSObject roomStatus() {
         if (room != null) return new JSObject().put("invitation", invitation).put("checks", room.checks())
             .put("acceptedSeries", store.acceptedSeries()).put("participantCount", store.participantCount())
-            .put("roomName", roomName).put("cg3", true).put("pg1", true).put("shotPositions", true)
+            .put("roomName", roomName).put("cg3", true).put("pg1", true).put("shotPositions", true).put("tableV2", true)
             .put("roomId", store.roomId()).put("trainingCompletion", true).put("finishedCount", store.finishedCount())
             .put("finalizedAt", store.finalizedAt());
         SharedPreferences saved = savedRoom();

@@ -58,6 +58,8 @@ test('home starts the expanded practice timeline at the newest training and open
   await expect(limit).toHaveValue('6');
   await limit.fill('10');
   await limit.press('Enter');
+  // IndexedDB persistence is asynchronous. Reload only after the setting is committed.
+  await expect.poll(async () => JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences.recentPracticeLimit).toBe(10);
   await page.reload();
 
   await expect(sessions).toHaveCount(10);
@@ -115,7 +117,20 @@ test('Home uses recorded dates and asks for a kit when the habitual kit is archi
   await expect(page.getByTestId('home-practice-horizontal').locator('time')).toHaveAttribute('datetime', '2026-01-05');
   await expect(page.getByTestId('home-all-time-totals')).toContainText('2Тренировок');
   await expect(page.getByTestId('home-conditions-grid')).not.toContainText('3 в серии');
-  await page.getByRole('button', { name: 'Открыть историю тренировок', exact: true }).click();
+  const period = page.getByTestId('home-activity-period');
+  await page.getByTestId('home-arrow-count').click();
+  await expect(period).toHaveAttribute('data-choice-value', '365');
+  await page.getByTestId('home-training-count').click();
+  await expect(period).toHaveAttribute('data-choice-value', '30');
+  await period.click();
+  await page.getByRole('button', { name: 'За неделю', exact: true }).click();
+  await expect(period).toHaveAttribute('data-choice-value', '7');
+  await page.reload();
+  await expect(period).toHaveAttribute('data-choice-value', '7');
+  await page.getByTestId('home-training-count').click();
+  await expect(period).toHaveAttribute('data-choice-value', '0');
+  await expect(page.getByTestId('home-all-time-totals')).toContainText('2Тренировок');
+  await page.getByTestId('nav-history').click();
   await expect(page.getByTestId('history-screen')).toBeVisible();
   await page.getByTestId('nav-home').click();
   await expect(page.getByTestId('home-start-training')).toHaveText('Выбрать снаряжение');

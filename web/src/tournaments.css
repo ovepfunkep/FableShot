@@ -39,6 +39,20 @@
 .history-tournament-actions :is(button, select) { min-height: 40px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
 .history-tournament-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .history-tournament-actions svg { width: 18px; height: 18px; color: light-dark(#795210, #e8c577); }
-.journal-tab-history-card.is-tournament { box-shadow: inset 3px 0 #c19a47; }
+/* Competition identity is an accent, never a replacement for the score outline. */
+#root :is(.journal-upcoming, .tournament-card, .journal-tab-history-card.is-tournament, .journal-timeline-point button[data-tournament], .progress-training-row[data-tournament], .progress-timeline-selected[data-tournament]) {
+  background-color: var(--surface);
+  border-color: var(--tournament-border);
+  color: var(--ink);
+}
+#root .journal-tab-history-card.is-tournament { box-shadow: inset 3px 0 var(--tournament-border); }
+#root .journal-timeline-point button[data-tournament] { background-color: var(--raised); box-shadow: 0 0 8px color-mix(in srgb, var(--tournament-border) 16%, transparent); }
+#root .journal-tab-history-card.is-tournament .journal-tab-card-title span[aria-label^="Турнир"] { color: var(--tournament-gold); }
+#root :is(.journal-upcoming, .tournament-card) > :is(svg, b), #root .tournament-card > header > svg,
+#root .journal-tab-history-card.is-tournament .journal-tab-card-icons svg { color: var(--tournament-gold); }
+#root .journal-upcoming small, #root .tournament-card p, #root .journal-timeline-point button[data-tournament] span { color: var(--tournament-muted); }
+#root .journal-timeline-entry[data-tournament] .journal-timeline-point::after { background: var(--analytics-dot); box-shadow: 0 0 0 1px var(--tournament-border); }
+#root .journal-timeline-entry[data-tournament] .journal-timeline-point::before { background: var(--tournament-border); }
+#root .history-tournament-badge { background: var(--surface); color: var(--tournament-gold); border: 1px solid var(--tournament-border); }
 .history-tournament-badge { display: inline-flex; align-self: start; align-items: center; gap: 5px; border-radius: 8px; padding: 3px 7px; background: light-dark(#f2e3bd, #4c3e22); color: light-dark(#67460d, #f0ce80); font-size: 12px; font-weight: 700; }
 .history-tournament-badge svg { width: 15px; height: 15px; flex: none; }

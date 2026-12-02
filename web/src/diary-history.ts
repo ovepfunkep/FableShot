@@ -1,8 +1,72 @@
 import type { Diary, DiaryEntry } from './persistence.ts';
+import type { Conditions } from './conditions.ts';
+import { BOW_CATEGORIES } from './equipment.ts';
+import { isLocalDate } from './import-source.ts';
 
-export type HistoryFilters = { query: string; from: string; to: string; distance: string; bow: string; deleted: boolean; tournament?: 'linked' | 'ordinary' };
+export type ParticipationFilter = 'personal' | 'group';
+export type CalendarPeriod = 0 | 7 | 30 | 365;
+export const CALENDAR_PERIODS: readonly { value: CalendarPeriod; label: string }[] = [
+  { value: 0, label: 'Всё время' }, { value: 365, label: 'Год' }, { value: 30, label: 'Месяц' }, { value: 7, label: 'Неделя' },
+];
+export type HistoryFilters = { query: string; from: string; to: string; distance: string; bow: string; deleted: boolean; tournament?: 'linked' | 'ordinary'; participation?: ParticipationFilter };
 export const DEFAULT_HISTORY_FILTERS: HistoryFilters = { query: '', from: '', to: '', distance: '', bow: '', deleted: false };
 const localDateFormat = new Intl.DateTimeFormat('sv-SE');
+
+export function entryCalendarDate(entry: Pick<DiaryEntry, 'localDate' | 'startedAt'>): string | null {
+  if (entry.localDate !== undefined) return entry.localDate;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(entry.startedAt)) return isLocalDate(entry.startedAt) ? entry.startedAt : null;
+  return Number.isFinite(Date.parse(entry.startedAt)) ? localDateFormat.format(new Date(entry.startedAt)) : null;
+}
+
+export function calendarPeriodRange(days: number, today = localDateFormat.format(new Date())): { from: string; to: string } {
+  if (!days) return { from: '', to: '' };
+  const date = new Date(`${today}T12:00:00Z`);
+  if (!Number.isSafeInteger(days) || days < 1 || !Number.isFinite(date.getTime())) return { from: '', to: '' };
+  date.setUTCDate(date.getUTCDate() - days + 1);
+  return { from: date.toISOString().slice(0, 10), to: today };
+}
+
+export function homeActivityCounts(entries: readonly DiaryEntry[], period: CalendarPeriod, today?: string) {
+  const { from, to } = calendarPeriodRange(period, today);
+  let trainings = 0, arrows = 0;
+  for (const entry of entries) {
+    if (entry.deletedAt || entry.practice.savedAt === null) continue;
+    const date = entryCalendarDate(entry);
+    if (period && (!date || date < from || date > to)) continue;
+    trainings++;
+    for (const round of entry.practice.rounds) for (const series of round.series) arrows += series.shots.length;
+  }
+  return { trainings, arrows };
+}
+
+export function isGroupTraining(entry: Pick<DiaryEntry, 'groupRoomName' | 'groupRoomHistory'>): boolean {
+  return !!(entry.groupRoomName || entry.groupRoomHistory);
+}
+
+export function trainingConditions(entry: DiaryEntry): Conditions[] {
+  const series = entry.practice.rounds.flatMap(round => round.series);
+  const used = series.filter(item => item.shots.length > 0);
+  return (used.length ? used : series).map(item => item.conditions);
+}
+
+export function matchesTrainingConditions(conditions: Conditions, filters: { distance?: string; bow?: string }): boolean {
+  return (!filters.distance || String(conditions.distanceMeters) === filters.distance) &&
+    (!filters.bow || (conditions.equipment?.bow.category ?? 'unknown') === filters.bow);
+}
+
+export function trainingConditionOptions(conditions: readonly Conditions[]) {
+  const distances = [...new Set(conditions.map(item => item.distanceMeters))].filter(Number.isFinite).sort((a, b) => a - b);
+  const bows = new Set(conditions.map(item => item.equipment?.bow.category ?? 'unknown'));
+  return { distances, bows: [...BOW_CATEGORIES, { value: 'unknown', label: 'Не указан' }].filter(item => bows.has(item.value)) };
+}
+
+export function historyFilterOptions(entries: readonly DiaryEntry[], filters: HistoryFilters, tournamentIds?: ReadonlySet<string>) {
+  const conditions = (field: 'distance' | 'bow') => {
+    const criteria = { ...filters, [field]: '' };
+    return filterDiary(entries, criteria, tournamentIds).flatMap(entry => trainingConditions(entry).filter(item => matchesTrainingConditions(item, criteria)));
+  };
+  return { distances: trainingConditionOptions(conditions('distance')).distances, bows: trainingConditionOptions(conditions('bow')).bows };
+}
 
 export function compareDiaryDate(left: DiaryEntry, right: DiaryEntry): number {
   const time = (entry: DiaryEntry) => {
@@ -26,18 +90,16 @@ export function frequentTrainingTitles(entries: readonly DiaryEntry[]): string[]
   return [...titles.values()].sort((a, b) => b.count - a.count).slice(0, 5).map(item => item.title);
 }
 
-export function filterDiary(entries: readonly DiaryEntry[], filters: HistoryFilters): DiaryEntry[] {
+export function filterDiary(entries: readonly DiaryEntry[], filters: HistoryFilters, tournamentIds?: ReadonlySet<string>): DiaryEntry[] {
   const query = filters.query.trim().toLocaleLowerCase('ru-RU');
   return entries.filter(entry => {
     if (!!entry.deletedAt !== filters.deleted) return false;
-    const conditions = query || filters.distance || filters.bow
-      ? entry.practice.rounds.flatMap(round => round.series.map(series => series.conditions)) : [];
-    const date = entry.localDate !== undefined ? entry.localDate : Number.isFinite(Date.parse(entry.startedAt))
-      ? localDateFormat.format(new Date(entry.startedAt)) : null;
+    if (filters.participation && isGroupTraining(entry) !== (filters.participation === 'group')) return false;
+    if (filters.tournament && (filters.tournament === 'linked') !== !!tournamentIds?.has(entry.id)) return false;
+    const conditions = query || filters.distance || filters.bow ? trainingConditions(entry) : [];
+    const date = entryCalendarDate(entry);
     if ((filters.from && (!date || date < filters.from)) || (filters.to && (!date || date > filters.to))) return false;
-    if ((filters.distance || filters.bow) && !conditions.some(item =>
-      (!filters.distance || String(item.distanceMeters) === filters.distance) &&
-      (!filters.bow || (item.equipment?.bow.category ?? 'unknown') === filters.bow))) return false;
+    if ((filters.distance || filters.bow) && !conditions.some(item => matchesTrainingConditions(item, filters))) return false;
     if (query && ![entry.title ?? '', date ?? '', ...conditions.flatMap(item => [item.equipment?.name ?? '', item.equipment?.bow.name ?? '', item.equipment?.arrows.name ?? '']),
       ...(entry.notes ?? []).filter(note => note.deletedAtMs == null).flatMap(note => [note.body, note.place, note.feeling, note.conditions, ...note.tags])]
       .some(text => text.toLocaleLowerCase('ru-RU').includes(query))) return false;

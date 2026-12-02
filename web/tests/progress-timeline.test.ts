@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { availableTimelineMetrics, buildProgressTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressPeriodRange, timelineCeiling, timelineConditionKey, timelineDate, timelineViewport } from '../src/progress-timeline.ts';
+import { availableTimelineMetrics, buildProgressTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressBestExerciseRanks, progressPeriodRange, progressFilterOptions, summarizeProgress, timelineCeiling, timelineConditionKey, timelineDate, timelineViewport } from '../src/progress-timeline.ts';
 import type { DiaryEntry } from '../src/persistence.ts';
 import type { Conditions } from '../src/conditions.ts';
 import type { Series } from '../src/practice.ts';
@@ -30,6 +30,70 @@ test('timeline calculates scored average, ten share including X, and physical RM
   close(point.values.rms, Math.sqrt(.02 / 3) * 200);
   assert.equal(point.arrows, 3); assert.equal(point.sessionId, 'session');
   assert.ok(group.label.includes('18 м')); assert.ok(group.label.includes('40 см')); assert.ok(group.label.includes('Классический'));
+});
+
+test('period geometry separates within-session spread from centroid drift', () => {
+  const perfect = (x: number) => series(2, { shots: Array.from({ length: 3 }, () => ({ code: '9', points: 9, point: { x, y: 0 } })) });
+  const a = entry('a', '2026-11-01', [perfect(-.1)]), b = entry('b', '2026-11-02', [perfect(.1)]);
+  const noCoordinates = entry('c', '2026-11-03', [series(2, { shots: [{ code: 'M', points: 0, point: null }] })]);
+  const summary = summarizeProgress([a, b, noCoordinates]);
+  assert.equal(summary.arrows, 7);
+  close(summary.average, 54 / 7);
+  assert.equal(summary.sessions.length, 3);
+  const [geometry] = summary.geometry;
+  close(geometry.withinRms, 0); close(geometry.centerDrift, 20); close(geometry.pooledRms, 20);
+  close(geometry.meanShift, 20); close(geometry.netShift, 0);
+  assert.equal(geometry.known, 6); assert.equal(geometry.measuredSessions, 2);
+  assert.equal(summarizeProgress([noCoordinates]).geometry[0].withinRms, null);
+  assert.equal(summarizeProgress([a]).geometry[0].centerDrift, null);
+});
+
+test('period offset uses small samples without admitting them into the RMS cohort', () => {
+  const one = entry('one', '2026-11-01', [series(2, { shots: [{ points: 8, code: '8', point: { x: .2, y: 0 } }] })]);
+  const two = entry('two', '2026-11-02', [series(2, { shots: [{ points: 8, code: '8', point: { x: .2, y: 0 } }, { points: 8, code: '8', point: { x: .4, y: 0 } }] })]);
+  const [small] = summarizeProgress([one, two]).geometry;
+  assert.equal(small.withinRms, null); assert.equal(small.pooledRms, null);
+  assert.equal(small.known, 0); assert.equal(small.measuredSessions, 0);
+  assert.equal(small.offsetKnown, 3); assert.equal(small.offsetSessions, 2);
+  close(small.meanShift, 160 / 3); close(small.netShift, 160 / 3);
+  const [mixed] = summarizeProgress([one, entry('full')]).geometry;
+  assert.equal(mixed.known, 3); assert.equal(mixed.offsetKnown, 4);
+  close(mixed.meanShift, 10); close(mixed.withinRms, Math.sqrt(.02 / 3) * 200);
+});
+
+test('best norms retain complete qualifying rounds after filtering and choose the best attempt', () => {
+  const indoor = { ...conditions, equipment: { ...conditions.equipment!, bow: { name: 'Barebow', category: 'barebow' } } };
+  const make = (id: number, points: number, distance = 18) => ({ id, series: Array.from({ length: 10 }, (_, i) =>
+    series(id * 100 + i, { conditions: { ...indoor, distanceMeters: distance },
+      shots: Array.from({ length: 3 }, () => ({ points, code: String(points), point: null })) })) });
+  const original = entry('ranked');
+  original.practice.roundRule = { unit: 'arrows', limit: 30 };
+  original.practice.rounds = [make(1, 8), make(2, 8), make(3, 10), make(4, 9, 30)];
+  const scoped = filterProgressEntries([original], { ...DEFAULT_PROGRESS_FILTERS, distance: '18' });
+  const ranks = progressBestExerciseRanks([original], scoped, 'male');
+  assert.equal(ranks.find(item => item.rank.evaluation.exercise.arrows === 30)?.rank.evaluation.points, 300);
+  assert.equal(ranks.find(item => item.rank.evaluation.exercise.arrows === 60)?.rank.evaluation.points, 480);
+  const partial = { ...scoped[0], practice: { ...scoped[0].practice, rounds: [{ ...scoped[0].practice.rounds[2], series: scoped[0].practice.rounds[2].series.slice(1) }] } };
+  assert.deepEqual(progressBestExerciseRanks([original], [partial], 'male'), []);
+});
+
+test('period CG3 and stability use complete series even if the last series is partial', () => {
+  const perfect = (id: number) => series(id, { shots: Array.from({ length: 3 }, () => ({ points: 10, code: '10', point: { x: 0, y: 0 } })) });
+  const full = [perfect(2), perfect(3), perfect(4)];
+  const partial = series(5, { shots: [{ points: 5, code: '5', point: { x: .5, y: 0 } }] });
+  const [geometry] = summarizeProgress([entry('partial-last', '2026-11-11', [...full, partial])]).geometry;
+  close(geometry.cg3, 105); close(geometry.stability, 100);
+  assert.equal(geometry.arrows, 10);
+});
+
+test('progress facets intersect conditions in the same series and preserve unknown dates in all time', () => {
+  const mixed = entry('mixed', '2026-11-01', [series(), series(3, { conditions: { ...conditions, distanceMeters: 30,
+    equipment: { ...conditions.equipment!, bow: { name: 'Barebow', category: 'barebow' } } } })]);
+  const filters = { ...DEFAULT_PROGRESS_FILTERS, distance: '18' };
+  assert.deepEqual(progressFilterOptions([mixed], filters).bows.map(item => item.value), ['recurve']);
+  assert.deepEqual(filterProgressEntries([mixed], { ...filters, bow: 'barebow' }), []);
+  assert.equal(summarizeProgress(filterProgressEntries([mixed], filters)).arrows, 3);
+  assert.equal(summarizeProgress([{ ...mixed, localDate: null }]).arrows, 6);
 });
 
 test('condition comparison ignores kit IDs, equipment names and arrow UUIDs', () => {

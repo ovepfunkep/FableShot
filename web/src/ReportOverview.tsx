@@ -3,6 +3,8 @@ import { currentSeries, findSeries, roundShots } from './practice.ts';
 import { StagePicker } from './StagePicker.tsx';
 import type { Practice } from './practice.ts';
 import type { DiaryEntry } from './persistence.ts';
+import { tournamentLinks, tournamentTitle } from './tournaments.ts';
+import type { Tournament } from './tournaments.ts';
 import { getTargetProfile, summarize } from './target.ts';
 import type { Conditions } from './conditions.ts';
 import type { Shot } from './target.ts';
@@ -81,11 +83,12 @@ function ReportDuration({ time }: { time: TrainingTime }) {
   </span>;
 }
 
-export function ReportOverview({ practice, entries, entryId, onBack, onSelectSeries, onResume, onTechnique, onChange, onOpenMemo, onRank, onRankReference, onRankProfile, onTrash, onNotes, onRename, grants, onAchievement, onOpenRecordSession, onPause, onRepeat, onDeleteStage, onRoomLeaderboard, roomFinalized, moment, onCorrectConditions, navigation }: {
+export function ReportOverview({ practice, entries, entryId, tournaments = [], onBack, onSelectSeries, onResume, onTechnique, onChange, onOpenMemo, onRank, onRankReference, onRankProfile, onTrash, onNotes, onRename, grants, onAchievement, onOpenRecordSession, onPause, onRepeat, onDeleteStage, onRoomLeaderboard, roomFinalized, moment, onCorrectConditions, navigation }: {
   onCorrectConditions?: () => void;
   practice: Practice;
   entries: readonly DiaryEntry[];
   entryId: string | null;
+  tournaments?: readonly Tournament[];
   onBack: () => void;
   onSelectSeries: (seriesId: number) => void;
   onResume: () => void;
@@ -136,6 +139,8 @@ export function ReportOverview({ practice, entries, entryId, onBack, onSelectSer
   const [conditionsOpen, setConditionsOpen] = useState(false);
   const [resumeOpen, setResumeOpen] = useState(false);
   const entry = entries.find(entry => entry.id === entryId);
+  const tournament = entryId ? tournamentLinks(tournaments).get(entryId) : undefined;
+  const tournamentName = tournament ? tournamentTitle(tournament.tournament) : undefined;
   const deleted = !!entry?.deletedAt;
   const [trashOpen, setTrashOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -162,11 +167,11 @@ export function ReportOverview({ practice, entries, entryId, onBack, onSelectSer
   const canResume = !!entry && !!(practice.savedAt || entry.paused) && !deleted;
   const start = entry && reportedTrainingStart(entry);
 
-  return <main className="report-page" data-testid="journal-report">
+  return <main className="report-page" data-testid="journal-report" data-tournament={tournament ? true : undefined}>
     <header className="report-header">
       <div className="report-bar">
         <button type="button" className="report-back" aria-label="Назад" onClick={onBack}><ReportIcon name="back" /></button>
-        <h1 title={entry?.title || undefined}>{entry?.title || 'Тренировка'}</h1>
+        <h1 title={tournamentName ?? entry?.title}>{tournament && <span className="report-tournament-mark" aria-label="Турнир"><Icon name="trophy" /></span>}{entry?.title || tournamentName || 'Тренировка'}</h1>
         <div className="report-heading-actions">
           {preferences.showAchievementNotices !== false && <SessionAchievements grants={grants} />}
           {onRoomLeaderboard && <button type="button" className="icon-button report-room-action" aria-haspopup="dialog"

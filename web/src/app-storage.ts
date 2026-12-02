@@ -5,22 +5,62 @@ import type { Diary } from './persistence.ts';
 
 export const ACTIVE_DATA_KEY = 'app.fableshot.active-data.v1';
 export const RECOVERY_DATA_KEY = 'app.fableshot.recovery-data.v1';
-export const DATA_KEYS = [
+export const CORE_DATA_KEYS = [
   'app.fableshot.practice-diary.v1', 'app.fableshot.equipment.v1', 'app.fableshot.training-presets.v1',
   'app.fableshot.techniques.v1', 'app.fableshot.training-preferences.v1',
   'app.fableshot.technique-settings.v1', 'app.fableshot.timer-settings.v1',
 ] as const;
+export const VIEW_DATA_KEYS = [
+  'app.fableshot.report-views.v1', 'app.fableshot.target-zoom.training.v1',
+  'app.fableshot.target-zoom.editor.v1', 'app.fableshot.target-zoom-position.v1',
+] as const;
+export type ViewDataKey = typeof VIEW_DATA_KEYS[number];
+export const DATA_KEYS = [...CORE_DATA_KEYS, ...VIEW_DATA_KEYS] as const;
 export const LEGACY_DATA_KEYS = ['app.fableshot.practice-pilot.v1', 'app.fableshot.practice-pilot.v2', 'app.fableshot.practice-pilot.v3'] as const;
 export type DataRecords = Record<string, string | null>;
 export type StoredData = { version: 1; epoch: string; records: DataRecords };
 const allowed = new Set<string>([...DATA_KEYS, ...LEGACY_DATA_KEYS]);
+
+export function isViewDataKey(key: string): key is ViewDataKey {
+  return (VIEW_DATA_KEYS as readonly string[]).includes(key);
+}
+
+export function validViewRecord(key: ViewDataKey, raw: string): boolean {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (key === VIEW_DATA_KEYS[0]) {
+      return Array.isArray(value) && value.length <= 20 && value.every(item =>
+        item && typeof item.id === 'string' && item.id.length <= 256 &&
+        item.fields && typeof item.fields === 'object' && !Array.isArray(item.fields) &&
+        Object.keys(item.fields).length <= 64 &&
+        Object.entries(item.fields).every(([name, field]) => name.length <= 80 &&
+          (field === null || typeof field === 'number' && Number.isFinite(field) ||
+            typeof field === 'string' && field.length <= 2048))) &&
+        new Set(value.map(item => item.id)).size === value.length;
+    }
+    if (key === VIEW_DATA_KEYS[3]) {
+      if (!value || typeof value !== 'object') return false;
+      const { x, y } = value as { x?: number; y?: number };
+      return typeof x === 'number' && typeof y === 'number' &&
+        Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+    }
+    return typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 8;
+  } catch { return false; }
+}
+
+function legacyViewValue(source: Pick<Storage, 'getItem'>, key: ViewDataKey): string | null {
+  try {
+    const raw = source.getItem(key);
+    return raw !== null && validViewRecord(key, raw) ? raw : null;
+  } catch { return null; }
+}
 
 export function decodeStoredData(raw: string): StoredData {
   const value = JSON.parse(raw) as Partial<StoredData> | null;
   if (!value || value.version !== 1 || typeof value.epoch !== 'string' || !value.epoch || !value.records ||
     typeof value.records !== 'object' || Array.isArray(value.records) ||
     Object.entries(value.records).some(([key, value]) => !allowed.has(key) || (value !== null && typeof value !== 'string')) ||
-    !DATA_KEYS.every(key => Object.hasOwn(value.records!, key))) throw new Error('Не удалось прочитать выбранный дневник. Исходные данные сохранены.');
+    !CORE_DATA_KEYS.every(key => Object.hasOwn(value.records!, key))) throw new Error('Не удалось прочитать выбранный дневник. Исходные данные сохранены.');
   return value as StoredData;
 }
 
@@ -40,6 +80,7 @@ export function createAppStorage(source: () => Pick<Storage, 'getItem' | 'setIte
     getItem(key: string): string | null {
       checkKey(key);
       const state = current();
+      if (isViewDataKey(key) && (!state || !Object.hasOwn(state.records, key))) return legacyViewValue(source(), key);
       return state ? state.records[key] ?? null : source().getItem(key);
     },
     setItem(key: string, value: string): void {
@@ -85,6 +126,14 @@ export async function initializeAppStorage(isDiary: (value: unknown) => value is
     if (loaded.diary && !isDiary(loaded.diary)) {
       throw new Error('Хранилище содержит неверный дневник. Исходные данные сохранены.');
     }
+    // Import previous local view settings once, not after a full archive restore.
+    if (VIEW_DATA_KEYS.some(key => !Object.hasOwn(loaded!.records, key))) {
+      const records = { ...loaded.records };
+      for (const key of VIEW_DATA_KEYS) if (!Object.hasOwn(records, key)) records[key] = legacyViewValue(localStorage, key);
+      const migrated = { ...loaded, records, revision: newRevision() };
+      await storage.write(migrated, loaded);
+      loaded = migrated;
+    }
     indexed = storage;
     active = loaded;
   } catch (cause) {
@@ -118,6 +167,18 @@ export const appStorage = {
     const expected = active.records[key];
     return commit(previous => {
       if (key !== DATA_KEYS[4] && previous.records[key] !== expected) throw new Error('Данные изменились. Повтори действие.');
+      return { ...previous, revision: newRevision(), records: { ...previous.records, [key]: value } };
+    });
+  },
+  updateView(key: ViewDataKey, update: (raw: string | null) => string): Promise<void> | void {
+    const validate = (raw: string | null) => {
+      const next = update(raw);
+      if (!validViewRecord(key, next)) throw new Error('Недопустимые настройки отображения.');
+      return next;
+    };
+    if (!active) return legacyStorage.setItem(key, validate(legacyStorage.getItem(key)));
+    return commit(previous => {
+      const value = validate(previous.records[key] ?? null);
       return { ...previous, revision: newRevision(), records: { ...previous.records, [key]: value } };
     });
   },

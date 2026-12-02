@@ -1,18 +1,28 @@
-import type { Point, Shot } from './target.ts';
-import { spotPoint } from './target.ts';
+import type { Point, Shot, TargetSpec } from './target.ts';
+import { acceptsDiameter, getTargetProfile, scorePoint, spotPoint } from './target.ts';
 
 export const HIT_MAP_GRID_SIZE = 24;
 
 export function knownHitPoints(shots: readonly Shot[], layout = false): Point[] {
   const points: Point[] = [];
-  for (const { point, spot } of shots) {
-    if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) points.push(layout ? spotPoint(point, spot) : point);
+  for (const { points: score, point, missPoint, spot } of shots) {
+    if (score > 0 && missPoint === undefined && point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
+      points.push(layout ? spotPoint(point, spot) : point);
+    }
   }
   return points;
 }
 
 export function knownMissPoints(shots: readonly Shot[], layout = false): Point[] {
-  return shots.flatMap(shot => shot.missPoint ? [layout ? spotPoint(shot.missPoint, shot.spot) : shot.missPoint] : []);
+  return shots.flatMap(({ points, point, missPoint, spot }) => points === 0 && point === null && missPoint &&
+    Number.isFinite(missPoint.x) && Number.isFinite(missPoint.y) ? [layout ? spotPoint(missPoint, spot) : missPoint] : []);
+}
+
+/** Bound only the plotted markers; all original points remain in geometry and scores. */
+export function boundedMapMarkers(points: readonly Point[], limit: number): readonly Point[] {
+  if (!Number.isSafeInteger(limit) || limit < 1) return [];
+  if (points.length <= limit) return points;
+  return Array.from({ length: limit }, (_, index) => points[Math.floor((index + .5) * points.length / limit)]);
 }
 
 export function hitCentroid(points: readonly Point[]): Point | null {
@@ -35,7 +45,7 @@ function hullHalf(points: readonly Point[]) {
 
 export function maximumSpread(shots: readonly Shot[], diameterMm: number): number | null {
   if (!Number.isFinite(diameterMm) || diameterMm <= 0) return null;
-  const points = knownHitPoints(shots.filter(shot => shot.points > 0));
+  const points = knownHitPoints(shots);
   if (points.length < 2) return null;
   let maximum = 0;
   if (points.length <= 200) {
@@ -81,8 +91,49 @@ export function hitGeometry(shots: readonly Shot[], diameterMm: number): {
   };
 }
 
+/**
+ * Translate every recorded arrow by the same vector, using the original
+ * scored-hit centroid (the map's existing offset reference).
+ * No prediction is made when the recorded score cannot be reproduced.
+ */
+export function centeredGroup(shots: readonly Shot[], spec: TargetSpec): {
+  points: Point[];
+  misses: Point[];
+  score: number;
+  actual: number;
+  delta: number;
+} | null {
+  const profile = getTargetProfile(spec.profileId);
+  if (!profile || !acceptsDiameter(profile, spec.diameterMm) ||
+    !Number.isFinite(spec.shaftDiameterMm) || spec.shaftDiameterMm < 1 || spec.shaftDiameterMm > 20) return null;
+  const positions: Point[] = [];
+  const hits: Point[] = [];
+  let actual = 0;
+  for (const shot of shots) {
+    if (shot.points === 0 ? shot.point !== null : shot.missPoint !== undefined) return null;
+    const point = shot.points > 0 ? shot.point : shot.missPoint;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+      scorePoint(point, spec).points !== shot.points) return null;
+    positions.push(point);
+    if (shot.points > 0) hits.push(point);
+    actual += shot.points;
+  }
+  if (hits.length < 3) return null;
+  const center = hitCentroid(hits)!;
+  const points: Point[] = [], misses: Point[] = [];
+  let score = 0;
+  for (const point of positions) {
+    const shifted = { x: point.x - center.x, y: point.y - center.y };
+    const result = scorePoint(shifted, spec);
+    score += result.points;
+    (result.points > 0 ? points : misses).push(shifted);
+  }
+  return { points, misses, score, actual, delta: score - actual };
+}
+
 export function hitMapLimit(points: readonly Point[], minimum = 1.15): number {
-  return points.reduce((limit, { x, y }) => Math.max(limit, Math.max(Math.abs(x), Math.abs(y)) + .1), minimum);
+  return points.reduce((limit, { x, y }) => Number.isFinite(x) && Number.isFinite(y)
+    ? Math.max(limit, Math.max(Math.abs(x), Math.abs(y)) + .1) : limit, minimum);
 }
 
 export function hitDensity(points: readonly Point[], limit: number) {

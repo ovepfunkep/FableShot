@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
+import { appStorage, VIEW_DATA_KEYS } from './app-storage.ts';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { Point } from './target.ts';
 
 export const MAX_TARGET_ZOOM = 8;
 export const TARGET_ZOOM_STEP = 1.5;
-const positionKey = 'app.fableshot.target-zoom-position.v1';
+const positionKey = VIEW_DATA_KEYS[3];
 
 type ZoomControls = {
   zoom: number;
@@ -41,7 +42,7 @@ export function TargetZoom({ className = 'zoom', ...controls }: ZoomControls & {
 
 function readPosition(): Point | null {
   try {
-    const point = JSON.parse(window.localStorage.getItem(positionKey) ?? 'null') as Point | null;
+    const point = JSON.parse(appStorage.getItem(positionKey) ?? 'null') as Point | null;
     if (point && [point.x, point.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) return point;
   } catch { /* The panel starts in its usual position if the saved position is unreadable. */ }
   return null;
@@ -70,7 +71,7 @@ export function MovableTargetZoom({ onOpenLensSettings, ...controls }: ZoomContr
 
   function savePosition(point: Point) {
     setSavedPosition(point);
-    try { window.localStorage.setItem(positionKey, JSON.stringify(point)); }
+    try { void appStorage.updateView(positionKey, () => JSON.stringify(point))?.catch(() => {}); }
     catch { /* Keep the new position on screen when storage is unavailable. */ }
   }
 

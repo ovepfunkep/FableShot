@@ -4,7 +4,7 @@ import { useId, useMemo, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { BottomSheet } from './ConditionsScreen.tsx';
 import type { Conditions } from './conditions.ts';
-import { HIT_MAP_GRID_SIZE, hitCentroid, hitDensity, hitGeometry, hitMapLimit, knownHitPoints, knownMissPoints, maximumSpread } from './hit-map.ts';
+import { boundedMapMarkers, centeredGroup, hitCentroid, hitGeometry, hitMapLimit, knownHitPoints, knownMissPoints, maximumSpread } from './hit-map.ts';
 import { zoneColor } from './target.ts';
 import { getTargetProfile, MISS_RING_WIDTH, summarize } from './target.ts';
 import type { Point, Shot, TargetProfile, TargetSpot } from './target.ts';
@@ -17,31 +17,31 @@ import { ReportRoundFilter } from './ReportRoundFilter.tsx';
 import { useReportView } from './report-view.ts';
 
 type MapSeries = { id: number; round: number; roundId?: number; number: number; shots: readonly Shot[] };
-type MapMode = 'density' | 'points';
-
-const densityColors = ['#d0e8d2', '#8dba97', '#417b55', '#123e28'];
-const densityOpacity = .65;
 const side = 260;
 const center = side / 2;
 const gridRadius = side * .46;
-const cellSize = 2 * gridRadius / HIT_MAP_GRID_SIZE;
 const millimeters = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const initialView = { zoom: 1, x: center, y: center };
 
-function HitMapPlot({ points, misses, profile, limit, mode, density, showOffset, layerKey, reportId }: {
+function HitMapPlot({ points, misses, profile, limit, showOffset, centered, layerKey, reportId, previous, next, reserveEmptySpace, aggregate }: {
   points: readonly Point[];
   misses: readonly Point[];
   profile: TargetProfile;
   limit: number;
-  mode: MapMode;
-  density: ReturnType<typeof hitDensity>;
+  previous: ReactNode;
+  next: ReactNode;
+  reserveEmptySpace: boolean;
+  aggregate: boolean;
   showOffset: boolean;
+  centered: boolean;
   layerKey: string;
   reportId?: string;
 }) {
   const radius = gridRadius / limit;
   const at = (coordinate: number) => center + coordinate * radius;
-  const centroid = hitCentroid(points);
+  const centroid = useMemo(() => centered ? { x: 0, y: 0 } : hitCentroid(points), [points, centered]);
+  const plottedPoints = useMemo(() => aggregate ? boundedMapMarkers(points, 1200) : points, [points, aggregate]);
+  const plottedMisses = useMemo(() => aggregate ? boundedMapMarkers(misses, 300) : misses, [misses, aggregate]);
   const [saved, saveView] = useReportView<string | null>(reportId, 'mapViewport', null);
   const [view, setView] = useState(() => {
     const [zoom, x, y] = typeof saved === 'string' ? saved.split(',').map(Number) : [];
@@ -52,6 +52,7 @@ function HitMapPlot({ points, misses, profile, limit, mode, density, showOffset,
   const currentView = useRef(view);
   const pointers = useRef(new Map<number, Point>());
   const span = side / view.zoom;
+  const hasCoordinates = points.length + misses.length > 0;
 
   function rememberView() {
     const { zoom, x, y } = currentView.current;
@@ -101,27 +102,24 @@ function HitMapPlot({ points, misses, profile, limit, mode, density, showOffset,
   }
 
   return <div className="hit-map-viewport">
-    <svg viewBox={`${view.x - span / 2} ${view.y - span / 2} ${span} ${span}`} className="hit-map-plot" role="img"
+    {hasCoordinates ? <svg viewBox={`${view.x - span / 2} ${view.y - span / 2} ${span} ${span}`} className="hit-map-plot" role="img"
     data-zoomed={view.zoom > 1}
     onPointerDown={trackPointer} onPointerMove={movePointer} onPointerUp={forgetPointer}
     onPointerCancel={forgetPointer} onLostPointerCapture={forgetPointer}
-    aria-label={mode === 'density' ? 'Плотность попаданий на мишени' : 'Точки попаданий на мишени'}
+    aria-label={centered ? 'Точки попаданий на мишени · симуляция без смещения' : 'Точки попаданий на мишени'}
     data-testid="hit-map-plot">
     {!!misses.length && <circle cx={center} cy={center} r={radius * (profile.zones.at(-1)!.outerRadius + MISS_RING_WIDTH)}
       fill="#536052" stroke="#758175" strokeWidth={.75} />}
     {[...profile.zones].reverse().map(zone => <circle key={zone.code} cx={center} cy={center} r={radius * zone.outerRadius}
       fill={zoneColor(zone.points)} stroke="#30352c" strokeWidth={.75} />)}
     <g key={layerKey} className="hit-map-layer">
-    {mode === 'density' ? density.cells.map(({ column, row, count }) => <rect key={`${column},${row}`}
-      x={center - gridRadius + column * cellSize} y={center - gridRadius + row * cellSize} width={cellSize} height={cellSize}
-      fill={densityColors[Math.ceil(count / density.peak * densityColors.length) - 1]} fillOpacity={densityOpacity} />)
-      : points.map(({ x, y }, index) => {
+    {plottedPoints.map(({ x, y }, index) => {
         const zone = profile.zones.find(zone => Math.hypot(x, y) <= zone.outerRadius + 1e-9);
         const light = zone !== undefined && zone.points >= 3 && zone.points <= 8;
         return <circle key={index} data-testid="hit-map-hit" cx={at(x)} cy={at(y)} r={2.7}
           fill={light ? '#fff' : '#111811'} stroke={light ? 'none' : '#fff'} strokeWidth={.6} />;
       })}
-    {misses.map(({ x, y }, index) => <g key={index} transform={`translate(${at(x)} ${at(y)})`} data-testid="hit-map-miss">
+    {plottedMisses.map(({ x, y }, index) => <g key={index} transform={`translate(${at(x)} ${at(y)})`} data-testid="hit-map-miss">
       <circle r={4} fill="#536052" stroke="white" strokeWidth={.8} />
       <path d="M-2-2 2 2 M2-2-2 2" fill="none" stroke="white" strokeWidth={1.1} />
     </g>)}
@@ -130,19 +128,26 @@ function HitMapPlot({ points, misses, profile, limit, mode, density, showOffset,
       <circle cx={at(centroid.x)} cy={at(centroid.y)} r={7} stroke="white" strokeWidth={1} />
     </g>}
     </g>
-    </svg>
-    <div className="hit-map-zoom-row"><span>Масштаб мишени</span>
-      <TargetZoom className="zoom hit-map-zoom" zoom={view.zoom}
+    </svg> : <p className={`hit-map-empty${reserveEmptySpace ? ' hit-map-empty--plot' : ''}`}
+      data-testid="hit-map-empty">Нет подтверждённых координат.</p>}
+    {plottedPoints.length + plottedMisses.length < points.length + misses.length &&
+      <small className="report-metrics-muted" data-testid="hit-map-sampled">На карте {plottedPoints.length + plottedMisses.length} из {points.length + misses.length} отметок. В расчётах учтены все стрелы.</small>}
+    <div className="hit-map-actions">
+      {previous}
+      {hasCoordinates ? <TargetZoom className="zoom hit-map-zoom" zoom={view.zoom}
         onStep={factor => changeView(clampTargetZoom(view.zoom * factor), view.x, view.y, true)}
-        onReset={() => changeView(1, center, center, true)} />
+        onReset={() => changeView(1, center, center, true)} /> : <span />}
+      {next}
     </div>
   </div>;
 }
 
-export function TrainingHitMap({ series, conditions, rememberView = false, reportId }: { series: readonly MapSeries[]; conditions: Conditions; rememberView?: boolean; reportId?: string }) {
-  const { preferences, update } = useTrainingPreferences();
+export function TrainingHitMap({ series, conditions, reportId, aggregate = false }: { series: readonly MapSeries[]; conditions: Conditions; reportId?: string; aggregate?: boolean }) {
+  const { preferences } = useTrainingPreferences();
   const visible = (feature: Parameters<typeof statisticVisible>[1]) => statisticVisible(preferences, feature);
   const titleId = useId();
+  const deltaId = useId();
+  const simulationHintId = useId();
   const [selectedRound, setSelectedRound] = useReportView<number | null>(reportId, 'mapRound', null);
   const rounds = useMemo(() => [...new Set(series.map(entry => entry.round))], [series]);
   const round = selectedRound === null ? null : series.find(item => (item.roundId ?? item.round) === selectedRound)?.round ?? null;
@@ -150,13 +155,8 @@ export function TrainingHitMap({ series, conditions, rememberView = false, repor
   const [selectedId, setSelectedId] = useReportView<number | null>(reportId, 'mapSeries', null);
   const [storedSpot, setSelectedSpot] = useReportView<TargetSpot | null>(reportId, 'mapSpot', null);
   const selectedSpot = storedSpot === 0 || storedSpot === 1 || storedSpot === 2 ? storedSpot : null;
-  const [localMode, setLocalMode] = useState<MapMode>('points');
-  const mode = rememberView ? preferences.statisticsView?.hitMapMode === 'density' ? 'density' : 'points' : localMode;
-  function setMode(value: MapMode) {
-    if (rememberView) void update({ ...preferences, statisticsView: { ...preferences.statisticsView, hitMapMode: value } });
-    else setLocalMode(value);
-  }
   const [help, setHelp] = useState(false);
+  const [simulation, setSimulation] = useReportView<string>(reportId, 'mapSimulation', 'actual');
   const allShots = useMemo(() => roundSeries.flatMap(entry => entry.shots), [roundSeries]);
   const allPoints = useMemo(() => knownHitPoints(allShots), [allShots]);
   const allMisses = useMemo(() => knownMissPoints(allShots), [allShots]);
@@ -167,27 +167,30 @@ export function TrainingHitMap({ series, conditions, rememberView = false, repor
   const selected = roundSeries[index];
   const baseShots = selected?.shots ?? allShots;
   const shots = profile.vertical && selectedSpot !== null ? baseShots.filter(shot => shot.spot === selectedSpot) : baseShots;
-  const points = knownHitPoints(shots);
-  const misses = knownMissPoints(shots);
-  const limit = hitMapLimit([...allPoints, ...allMisses], profile.zones.at(-1)!.outerRadius + MISS_RING_WIDTH);
-  const density = hitDensity(points, limit);
+  const potential = !aggregate && visible('result') && visible('offset') ? centeredGroup(shots, {
+    profileId: conditions.targetProfileId, diameterMm: conditions.targetDiameterMm,
+    shaftDiameterMm: conditions.equipment?.arrows.diameterMm ?? 6,
+  }) : null;
+  const centered = simulation === 'centered' && potential !== null;
+  const points = centered ? potential.points : knownHitPoints(shots);
+  const misses = centered ? potential.misses : knownMissPoints(shots);
+  const limit = hitMapLimit([...allPoints, ...allMisses, ...(potential?.points ?? []), ...(potential?.misses ?? [])],
+    profile.zones.at(-1)!.outerRadius + MISS_RING_WIDTH);
   const geometry = hitGeometry(shots, conditions.targetDiameterMm);
   const spread = preferences.maximumSpread ? maximumSpread(shots, conditions.targetDiameterMm) : geometry?.rmsMm;
   const score = summarize(shots);
   const millimeterValue = (value?: number | null) => value == null ? '—' : `${millimeters.format(value)} мм`;
-  const modeControls = <div className="hit-map-modes" role="group" aria-label="Вид карты">
-    {allPoints.length > 0 && <><button type="button" aria-pressed={mode === 'density'} onClick={() => setMode('density')}
-      data-testid="hit-map-mode-density">Плотность</button>
-    <button type="button" aria-pressed={mode === 'points'} onClick={() => setMode('points')}
-      data-testid="hit-map-mode-points">Попадания</button></>}
-  </div>;
+  const previous = <button type="button" className="icon-button" aria-label="Предыдущая серия на карте" data-testid="hit-map-previous"
+    disabled={index < 0} onClick={() => setSelectedId(roundSeries[index - 1]?.id ?? null)}><Icon name="left" /></button>;
+  const next = <button type="button" className="icon-button" aria-label="Следующая серия на карте" data-testid="hit-map-next"
+    disabled={index >= roundSeries.length - 1} onClick={() => setSelectedId(roundSeries[index + 1].id)}><Icon name="right" /></button>;
 
   return <section className="training-hit-map" aria-labelledby={titleId} data-testid="training-hit-map">
     <header>
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
         <circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" />
       </svg>
-      <h3 id={titleId}>Карта попаданий</h3>
+      <h3 id={titleId}>{aggregate ? 'Карта попаданий выборки' : 'Карта попаданий'}</h3>
       <button type="button" className="hit-map-help" aria-label="О карте попаданий" onClick={() => setHelp(true)}>?</button>
     </header>
     {profile.vertical && <div className="hit-map-spots" role="group" aria-label="Мишени светофора">
@@ -195,7 +198,7 @@ export function TrainingHitMap({ series, conditions, rememberView = false, repor
         data-testid={`hit-map-spot-${spot ?? 'all'}`} onClick={() => setSelectedSpot(spot)}>
         {spot === null ? 'Все вместе' : ['Верхняя', 'Средняя', 'Нижняя'][spot]}</button>)}
     </div>}
-    <div className="hit-map-series-controls">
+    {!aggregate && <div className="hit-map-series-controls">
       <ReportRoundFilter rounds={rounds} value={round} label="Раунд карты попаданий" onChange={value => {
         const item = series.find(end => end.round === value);
         setSelectedRound(item?.roundId ?? item?.round ?? null);
@@ -205,38 +208,35 @@ export function TrainingHitMap({ series, conditions, rememberView = false, repor
         options={[{ value: '', label: 'Все серии' }, ...roundSeries.map(entry => ({
           value: String(entry.id), label: `${round === null ? `Р${entry.round} · ` : ''}Серия ${entry.number}`,
         }))]} onChange={value => setSelectedId(value === '' ? null : Number(value))} />
-    </div>
-    {(visible('result') || visible('grouping') || visible('offset')) && <dl className="report-metric-grid hit-map-readings" aria-live="polite">
-      {visible('result') && <div><dt>Очки</dt><dd data-testid="hit-map-score">{score.points}/{score.maximum}</dd></div>}
-      {visible('grouping') && <div><dt>{preferences.maximumSpread ? 'Макс. разброс' : 'Разброс RMS'}</dt><dd data-testid="hit-map-rms">{millimeterValue(spread)}</dd></div>}
-      {visible('offset') && <div><dt>Смещение</dt><dd data-testid="hit-map-shift">{millimeterValue(geometry?.shiftMm)}</dd></div>}
-    </dl>}
-    <div className="hit-map-actions">
-      <button type="button" className="icon-button" aria-label="Предыдущая серия на карте" data-testid="hit-map-previous"
-        disabled={index < 0} onClick={() => setSelectedId(roundSeries[index - 1]?.id ?? null)}><Icon name="left" /></button>
-      {modeControls}
-      <button type="button" className="icon-button" aria-label="Следующая серия на карте" data-testid="hit-map-next"
-        disabled={index >= roundSeries.length - 1} onClick={() => setSelectedId(roundSeries[index + 1].id)}><Icon name="right" /></button>
-    </div>
-    {points.length + misses.length > 0 ? <HitMapPlot points={points} misses={misses} profile={profile} limit={limit} mode={mode} density={density}
-      showOffset={visible('offset')} reportId={reportId} layerKey={`${round}:${selected?.id}:${selectedSpot}:${mode}`} /> : <p className={`hit-map-empty${allPoints.length ? ' hit-map-empty--plot' : ''}`}
-      data-testid="hit-map-empty">Нет подтверждённых координат.</p>}
-    {mode === 'density' && density.peak > 0 && <div className="hit-map-legend">
-      <div className="hit-map-density-bands" aria-hidden="true">
-        {densityColors.map((color, index) => <span key={color}>
-          <i style={{ backgroundColor: color, opacity: densityOpacity }} />
-          {index * 25}–{(index + 1) * 25}%
-        </span>)}
-      </div>
-      <span>Темнее — чаще.{visible('volume') && ` Максимум в ячейке ${density.peak}.`}</span>
     </div>}
+    {(visible('result') || visible('grouping') || visible('offset')) && <div className="hit-map-summary">
+      <dl className="report-metric-grid hit-map-readings" aria-live="polite">
+        {visible('result') && <div><dt>{centered ? 'Расчётные очки' : 'Очки'}</dt><dd data-testid="hit-map-score">{centered ? potential.score : score.points}/{score.maximum}</dd></div>}
+        {visible('grouping') && <div><dt>{preferences.maximumSpread ? 'Макс. разброс' : aggregate ? 'Общий RMS' : 'Разброс RMS'}</dt><dd data-testid="hit-map-rms">{millimeterValue(spread)}</dd></div>}
+        {visible('offset') && <div><dt>Смещение</dt><dd data-testid="hit-map-shift">{millimeterValue(centered ? 0 : geometry?.shiftMm)}</dd></div>}
+      </dl>
+      {potential && <button type="button" className="hit-map-simulation-toggle" role="switch" aria-checked={centered}
+        aria-label="Без смещения" aria-describedby={`${deltaId} ${simulationHintId}`} onClick={() => setSimulation(centered ? 'actual' : 'centered')} data-testid="hit-map-centered">
+        <span className="hit-map-simulation-copy">
+          <span className="hit-map-simulation-title">Без смещения <strong className="hit-map-potential-delta" data-direction={potential.delta > 0 ? 'gain' : 'neutral'}
+            id={deltaId} data-testid="hit-map-potential-delta">{potential.delta > 0 ? '+' : potential.delta < 0 ? '−' : ''}{Math.abs(potential.delta)} очк.</strong></span>
+          <small id={simulationHintId}>{centered ? 'Симуляция · исходная кучность' : 'Показать потенциал группы'}</small>
+        </span>
+        <span className="hit-map-switch-track" aria-hidden="true"><i /></span>
+      </button>}
+    </div>}
+    <HitMapPlot aggregate={aggregate} points={points} misses={misses} profile={profile} limit={limit}
+      showOffset={visible('offset')} centered={centered} reportId={reportId} previous={aggregate ? <span /> : previous} next={aggregate ? <span /> : next}
+      reserveEmptySpace={allPoints.length + allMisses.length > 0}
+      layerKey={`${round}:${selected?.id}:${selectedSpot}:${centered}`} />
     {help && <BottomSheet title="Карта попаданий" onClose={() => setHelp(false)}>
-      <p>Карта показывает, куда легли стрелы. Режим «Плотность» выделяет места, куда они попадали чаще.</p>
+      <p>{aggregate ? 'Карта объединяет попадания выбранных тренировок при сопоставимых условиях. Общий разброс включает перемещение центра группы между занятиями.' : 'Карта показывает, куда легли стрелы. Стрелки под мишенью перелистывают серии.'}</p>
       <StatisticRules>
-        <p>Крестики отмечают промахи с координатами. Кучность, смещение и плотность учитывают только зачётные попадания с известными координатами.</p>
+        <p>Крестики отмечают промахи с координатами. Кучность и смещение учитывают только зачётные попадания с известными координатами.</p>
         {profile.vertical && <p>«Все вместе» совмещает пятна по их центрам. Выбор пятна учитывает только его стрелы. Записи без номера пятна видны в общей выборке.</p>}
         <p>Белое кольцо показывает среднюю точку. Смещение — расстояние от неё до центра мишени. RMS — корень из среднего квадрата расстояний от попаданий до средней точки, от трёх координат.</p>
-        <p>Плотность делит попадания на сетку {HIT_MAP_GRID_SIZE} × {HIT_MAP_GRID_SIZE}. Цвет показывает долю от самой заполненной ячейки.</p>
+        <p>«Без смещения» — симуляция, а не новый результат. Средняя точка исходных зачётных попаданий переносится в центр; все стрелы, включая промахи с координатами, сдвигаются одинаково. Очки пересчитываются по профилю мишени и диаметру стрелы (6 мм, если не указан). Кучность исходной группы остаётся прежней, даже если изменилось число зачётных попаданий. Результат может снизиться. Это не поиск максимума и не прогноз будущей стрельбы.</p>
+        <p>Симуляция доступна от трёх попаданий, когда координаты всех стрел выбранного среза известны и их оценки воспроизводятся по геометрии. Фактические очки, нормативы, рекорды и дневник не меняются.</p>
       </StatisticRules>
     </BottomSheet>}
   </section>;

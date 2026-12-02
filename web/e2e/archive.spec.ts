@@ -1,7 +1,7 @@
 import { readDiary } from './stored-journal.ts';
 import { openSettingsCategory } from './journal-navigation.ts';
 import { expect, test } from '@playwright/test';
-import { DATA_KEYS } from '../src/app-storage.ts';
+import { DATA_KEYS, VIEW_DATA_KEYS } from '../src/app-storage.ts';
 import type { DataRecords } from '../src/app-storage.ts';
 import { createWebArchive, inspectWebArchive } from '../src/web-archive.ts';
 import { appendShot, emptyPractice } from '../src/practice.ts';
@@ -33,9 +33,7 @@ test('checked archive replaces all data after confirmation and can return to the
   const preview = page.getByTestId('archive-preview');
   const trainings = preview.locator('div').filter({ has: page.getByText('Тренировки', { exact: true }) }).locator('dd');
   const restoreArchived = preview.getByRole('switch', { name: 'Восстановить архивированные данные?' });
-  await expect(restoreArchived).toHaveAttribute('aria-checked', 'false');
-  await expect(trainings).toHaveText('2');
-  await restoreArchived.click();
+  await expect(restoreArchived).toHaveAttribute('aria-checked', 'true');
   await expect(trainings).toHaveText('3');
   await restoreArchived.click();
   await expect(trainings).toHaveText('2');
@@ -56,6 +54,23 @@ test('checked archive replaces all data after confirmation and can return to the
   await expect(page.getByTestId('home-screen')).toBeVisible();
   await page.getByTestId('nav-history').click();
   await expect(page.locator('[data-testid^="session-archive-"]')).toHaveCount(1);
+});
+
+test('full file backup includes migrated view preferences', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('app.fableshot.target-zoom.training.v1', '2.25');
+    localStorage.setItem('app.fableshot.report-views.v1', JSON.stringify([{ id: 'archive-0', fields: { mapSeries: 2 } }]));
+  });
+  await page.goto('./');
+  await page.getByTestId('open-settings').click();
+  await openSettingsCategory(page, 'data', 'settings-archive');
+  await page.getByTestId('settings-archive').click();
+  await expect(page.getByRole('heading', { name: 'Полная копия' })).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByTestId('archive-save').click();
+  const full = await inspectWebArchive(await readFile((await (await download).path())!));
+  expect(full.records[VIEW_DATA_KEYS[1]]).toBe('2.25');
+  expect(JSON.parse(full.records[VIEW_DATA_KEYS[0]]!)).toEqual([{ id: 'archive-0', fields: { mapSeries: 2 } }]);
 });
 
 test('a second tab cannot race the writer or overwrite the diary', async ({ page, context }) => {
@@ -83,7 +98,8 @@ test('profile reset first exports a backup and the local copy can restore its en
   await page.getByTestId('open-settings').click();
   await openSettingsCategory(page, 'data', 'settings-archive');
   await page.getByTestId('settings-archive').click();
-  await expect(page.getByRole('switch', { name: 'Сохранить архивированные данные?' })).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByRole('switch', { name: 'Сохранить архивированные данные?' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('switch', { name: 'Сохранить архивированные данные?' }).click();
   await page.getByTestId('account-reset').click();
   await expect(page.getByText('полный страховочный ZIP', { exact: false })).toBeVisible();
   const backup = page.waitForEvent('download');
@@ -209,7 +225,8 @@ test('Android diary activates after confirmation and round-trips the original ZI
   await expect(page.getByRole('heading', { name: 'Резервная копия' })).toBeVisible();
   await expect(page.getByTestId('native-archive-original')).toHaveCount(0);
   const saveArchived = page.getByRole('switch', { name: 'Сохранить архивированные данные?' });
-  await expect(saveArchived).toHaveAttribute('aria-checked', 'false');
+  await expect(saveArchived).toHaveAttribute('aria-checked', 'true');
+  await saveArchived.click();
   await expect(page.getByText('Исходный ZIP Android останется на этом устройстве.', { exact: false })).toBeVisible();
   const shortDownload = page.waitForEvent('download');
   await page.getByTestId('archive-save').click();
@@ -239,15 +256,14 @@ test('Android diary activates after confirmation and round-trips the original ZI
     await restored.getByTestId('settings-archive').click();
     await restored.getByTestId('archive-file').setInputFiles({ name: 'restored.zip', mimeType: 'application/zip', buffer: backup });
     const restoreArchived = restored.getByRole('switch', { name: 'Восстановить архивированные данные?' });
-    await expect(restoreArchived).toHaveAttribute('aria-checked', 'false');
-    await restoreArchived.click();
+    await expect(restoreArchived).toHaveAttribute('aria-checked', 'true');
     await restored.getByTestId('archive-restore').click();
     await restored.getByTestId('archive-confirm-apply').click();
     await expect(restored.getByTestId('home-screen')).toBeVisible();
     await restored.getByTestId('open-settings').click();
     await openSettingsCategory(restored, 'data', 'settings-archive');
     await restored.getByTestId('settings-archive').click();
-    await restored.getByRole('switch', { name: 'Сохранить архивированные данные?' }).click();
+    await expect(restored.getByRole('switch', { name: 'Сохранить архивированные данные?' })).toHaveAttribute('aria-checked', 'true');
     const transferred = restored.waitForEvent('download');
     await restored.getByTestId('archive-save').click();
     const restoredBackup = await readFile((await (await transferred).path())!);

@@ -9,6 +9,16 @@
 }
 
 .report-header { flex: none; background: transparent; }
+#root .report-page .report-header .report-bar { background: var(--app-bg); border-bottom: 1px solid var(--edge); }
+#root .report-page .report-header .report-bar h1 { color: var(--accent); }
+#root .report-page[data-tournament] .report-header { background: var(--app-bg); border-bottom: 1px solid var(--tournament-border); }
+#root .report-page[data-tournament] .report-header :is(.report-bar, .report-start) { background: transparent; }
+#root .report-page[data-tournament] .report-header .report-bar h1 { color: var(--tournament-gold); }
+#root .report-page[data-tournament] .report-header .report-start { color: var(--tournament-muted); }
+#root .report-page[data-tournament] .report-metrics-result { border-color: var(--tournament-border); }
+#root .report-page[data-tournament] .report-metrics-score strong { color: var(--tournament-gold); }
+.report-tournament-mark { display: inline-flex; vertical-align: middle; margin-inline-end: 6px; }
+.report-tournament-mark svg { width: 18px; height: 18px; }
 .report-bar { display: flex; align-items: center; min-height: 56px; gap: 4px; padding-inline: 8px; background: var(--app-bg); }
 .report-bar h1 {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;

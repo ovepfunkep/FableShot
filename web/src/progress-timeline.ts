@@ -1,10 +1,10 @@
 import type { Conditions } from './conditions.ts';
-import { calculateCompositeScore, conditionsKey } from './composite-scoring.ts';
+import { calculateCompositeScore } from './composite-scoring.ts';
 import { BOW_CATEGORIES } from './equipment.ts';
-import { hitGeometry, maximumSpread } from './hit-map.ts';
-import { confirmedExerciseRanks, exerciseRank } from './exercise-rank.ts';
+import { hitCentroid, hitGeometry, knownHitPoints, maximumSpread } from './hit-map.ts';
+import { confirmedExerciseRanks, exerciseRank, personalBestExerciseCandidates } from './exercise-rank.ts';
 import { sameRankConditions } from './sport-ranks.ts';
-import type { RankEvaluation } from './sport-ranks.ts';
+import type { RankCategory, RankEvaluation } from './sport-ranks.ts';
 import { calculateProgress } from './progress-scoring.ts';
 import { isLocalDate } from './import-source.ts';
 import type { DiaryEntry } from './persistence.ts';
@@ -13,6 +13,8 @@ import type { Series } from './practice.ts';
 import { progressConditionKey } from './progress-scoring.ts';
 import { statisticVisible } from './statistics-visibility.ts';
 import { acceptsDiameter, getTargetProfile } from './target.ts';
+import { isGroupTraining, matchesTrainingConditions, trainingConditionOptions } from './diary-history.ts';
+import type { ParticipationFilter } from './diary-history.ts';
 
 export const TIMELINE_VISIBLE_DAYS = 30;
 const DAY = 86_400_000;
@@ -27,7 +29,7 @@ export const TIMELINE_METRICS = [
   { key: 'xShare', feature: 'zone_trend', label: 'Доля X', unit: '%' },
   { key: 'missShare', feature: 'zone_trend', label: 'Доля промахов', unit: '%' },
   { key: 'cg3', feature: 'general_score', label: 'Общие очки CG3', unit: '%' },
-  { key: 'stability', feature: 'grouping', label: 'Стабильность', unit: '%' },
+  { key: 'stability', feature: 'stability', label: 'Стабильность', unit: '%' },
   { key: 'progress', feature: 'progress_score', label: 'Прогресс к своей базе', unit: '%' },
 ] as const;
 export type TimelineMetric = typeof TIMELINE_METRICS[number]['key'];
@@ -39,9 +41,10 @@ export type TimelinePoint = {
   rank?: RankEvaluation;
 };
 export type TimelineGroup = { key: string; label: string; comparable: boolean; points: TimelinePoint[] };
-export type ProgressPeriod = 0 | 7 | 30 | 90 | -1;
+export type ProgressPeriod = 0 | 7 | 30 | 90 | 365 | -1;
 export type ProgressFilters = { period: ProgressPeriod; from: string; to: string; sessionIds: readonly string[] | null;
-  conditionKey: string | null; equipmentId: string | null };
+  conditionKey: string | null; equipmentId: string | null; distance?: string; bow?: string;
+  participation?: ParticipationFilter; tournament?: 'linked' | 'ordinary' };
 export const DEFAULT_PROGRESS_FILTERS: ProgressFilters = { period: 0, from: '', to: '', sessionIds: null, conditionKey: null, equipmentId: null };
 
 function localToday(): string {
@@ -65,23 +68,118 @@ export function timelineConditionKey(entry: Pick<DiaryEntry, 'id'>, series: Seri
 }
 
 /** View projection only. Manual IDs are retained by the caller when the period changes. */
-export function filterProgressEntries(entries: readonly DiaryEntry[], filters: ProgressFilters, today = localToday()): DiaryEntry[] {
+export function filterProgressEntries(entries: readonly DiaryEntry[], filters: ProgressFilters, today = localToday(), tournamentIds?: ReadonlySet<string>): DiaryEntry[] {
   const range = progressPeriodRange(filters, today);
   if (!range.valid) return [];
   const selected = filters.sessionIds === null ? null : new Set(filters.sessionIds);
   return entries.flatMap(entry => {
     if (entry.deletedAt || entry.practice.savedAt === null || selected && !selected.has(entry.id)) return [];
+    if (filters.participation && isGroupTraining(entry) !== (filters.participation === 'group')) return [];
+    if (filters.tournament && (filters.tournament === 'linked') !== !!tournamentIds?.has(entry.id)) return [];
     const date = timelineDate(entry);
     if (range.from !== null && (!date || date < range.from || date > range.to!)) return [];
-    if (filters.conditionKey === null && filters.equipmentId === null) return [entry];
+    if (filters.conditionKey === null && filters.equipmentId === null && !filters.distance && !filters.bow) return [entry];
     const rounds = entry.practice.rounds.flatMap(round => {
-      const series = round.series.filter(item => item.shots.length &&
+      const series = round.series.filter(item => item.shots.length && matchesTrainingConditions(item.conditions, filters) &&
         (filters.conditionKey === null || timelineConditionKey(entry, item) === filters.conditionKey) &&
         (filters.equipmentId === null || item.conditions.equipment?.id === filters.equipmentId));
       return series.length ? [{ ...round, series }] : [];
     });
     return rounds.length ? [{ ...entry, practice: { ...entry.practice, rounds } }] : [];
   });
+}
+
+export function progressFilterOptions(entries: readonly DiaryEntry[], filters: ProgressFilters, tournamentIds?: ReadonlySet<string>) {
+  const conditions = (field: 'distance' | 'bow') => filterProgressEntries(entries, { ...filters, [field]: '' }, undefined, tournamentIds)
+    .flatMap(entry => entry.practice.rounds.flatMap(round => round.series.filter(series => series.shots.length).map(series => series.conditions)));
+  return { distances: trainingConditionOptions(conditions('distance')).distances, bows: trainingConditionOptions(conditions('bow')).bows };
+}
+
+/** Evaluate original completed exercises, not a projected practice that may have lost series.
+ * A candidate survives only if every scored series of every contributing round remains selected. */
+export function progressBestExerciseRanks(entries: readonly DiaryEntry[], scoped: readonly DiaryEntry[], category: RankCategory | null) {
+  const best = new Map<string, { entry: DiaryEntry; rank: ReturnType<typeof personalBestExerciseCandidates>[number] }>();
+  const selection = new Map(scoped.map(entry => [entry.id, entry]));
+  for (const entry of entries) {
+    const selected = selection.get(entry.id);
+    if (!selected || entry.deletedAt || entry.practice.savedAt === null) continue;
+    const completeRounds = new Set(entry.practice.rounds.filter(round => {
+      const kept = selected.practice.rounds.find(item => item.id === round.id);
+      return !!kept && round.series.every(series => !series.shots.length ||
+        kept.series.some(item => item.id === series.id && item.shots.length === series.shots.length));
+    }).map(round => round.id));
+    for (const rank of personalBestExerciseCandidates(entry.practice, category)) {
+      if (!rank.evaluation.result || !rank.coverage.rounds.every(round => completeRounds.has(round.id))) continue;
+      const id = rank.evaluation.exercise.id;
+      if (!best.has(id) || best.get(id)!.rank.evaluation.points < rank.evaluation.points) best.set(id, { entry, rank });
+    }
+  }
+  return [...best.values()];
+}
+
+/** A cohort uses the same scoring geometry, distance and bow class. Geometry
+ * from different sessions is decomposed into within-session and centroid drift. */
+export function summarizeProgress(entries: readonly DiaryEntry[], preferences: ChartPreferences = {}) {
+  const sessions = entries.filter(entry => !entry.deletedAt && entry.practice.savedAt !== null)
+    .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length)));
+  const series = sessions.flatMap(entry => entry.practice.rounds.flatMap(round => round.series.filter(item => item.shots.length)));
+  const shots = series.flatMap(item => item.shots);
+  const counts = Array<number>(11).fill(0);
+  for (const shot of shots) counts[shot.points]++;
+  const cohorts = new Map<string, { conditions: Conditions; slices: { entry: DiaryEntry; series: Series[] }[] }>();
+  for (const entry of sessions) {
+    const groups = new Map<string, Series[]>();
+    for (const item of entry.practice.rounds.flatMap(round => round.series)) {
+      if (!item.shots.length) continue;
+      const key = timelineConditionKey(entry, item);
+      const slice = groups.get(key) ?? [];
+      slice.push(item); groups.set(key, slice);
+    }
+    for (const [key, items] of groups) {
+      const group = cohorts.get(key) ?? { conditions: items[0].conditions, slices: [] };
+      group.slices.push({ entry, series: items }); cohorts.set(key, group);
+    }
+  }
+  const geometry = [...cohorts].map(([key, { conditions, slices }]) => {
+    const radius = conditions.targetDiameterMm / 2;
+    const profile = getTargetProfile(conditions.targetProfileId);
+    const valid = !!profile && acceptsDiameter(profile, conditions.targetDiameterMm);
+    const samples = valid ? slices.flatMap(slice => {
+      const points = knownHitPoints(slice.series.flatMap(item => item.shots));
+      const center = hitCentroid(points);
+      if (!center) return [];
+      // Offset is defined for any known hit; RMS needs at least three in a session.
+      const variance = points.length < 3 ? null :
+        points.reduce((sum, p) => sum + ((p.x - center.x) ** 2 + (p.y - center.y) ** 2) * radius ** 2, 0) / points.length;
+      return [{ n: points.length, x: center.x * radius, y: center.y * radius, variance }];
+    }) : [];
+    const rmsSamples = samples.filter(sample => sample.variance !== null);
+    const known = rmsSamples.reduce((sum, sample) => sum + sample.n, 0);
+    const offsetKnown = samples.reduce((sum, sample) => sum + sample.n, 0);
+    const mean = (f: (s: typeof samples[number]) => number) => known ? rmsSamples.reduce((sum, s) => sum + f(s) * s.n, 0) / known : null;
+    const offsetMean = (f: (s: typeof samples[number]) => number) => offsetKnown ? samples.reduce((sum, s) => sum + f(s) * s.n, 0) / offsetKnown : null;
+    const x = mean(s => s.x), y = mean(s => s.y);
+    const offsetX = offsetMean(s => s.x), offsetY = offsetMean(s => s.y);
+    const within = mean(s => s.variance!);
+    const drift = x === null || y === null ? null : mean(s => (s.x - x) ** 2 + (s.y - y) ** 2);
+    const values = slices.map(slice => measurements(slice.entry, slice.series, preferences));
+    const averageMetric = (metric: TimelineMetric) => {
+      const available = values.filter(item => item.values[metric] !== null);
+      return available.length ? available.reduce((sum, item) => sum + item.values[metric]!, 0) / available.length : null;
+    };
+    return { key, label: conditionLabel(conditions), conditions, sessions: slices.length, measuredSessions: rmsSamples.length, known, offsetSessions: samples.length, offsetKnown,
+      arrows: slices.reduce((sum, slice) => sum + slice.series.reduce((n, item) => n + item.shots.length, 0), 0),
+      withinRms: within === null ? null : Math.sqrt(within),
+      pooledRms: within === null || drift === null ? null : Math.sqrt(within + drift),
+      centerDrift: rmsSamples.length < 2 || drift === null ? null : Math.sqrt(drift),
+      meanShift: offsetMean(s => Math.hypot(s.x, s.y)),
+      netShift: offsetX === null || offsetY === null ? null : Math.hypot(offsetX, offsetY),
+      cg3: averageMetric('cg3'), pg1: averageMetric('progress'), stability: averageMetric('stability'),
+      ranks: values.flatMap(item => item.rank ? [item.rank] : []),
+    };
+  });
+  return { sessions, series, shots, counts, arrows: shots.length, points: shots.reduce((sum, shot) => sum + shot.points, 0),
+    average: shots.length ? shots.reduce((sum, shot) => sum + shot.points, 0) / shots.length : null, geometry };
 }
 
 export function timelineComparison(group: TimelineGroup, metric: 'average' | 'rms') {
@@ -91,7 +189,8 @@ export function timelineComparison(group: TimelineGroup, metric: 'average' | 'rm
   if (!latest || current == null) return null;
   const earlier = group.points.filter(point => point.day < latest.day && point.values[metric] !== null).slice(-5);
   if (earlier.length < 3) return null;
-  const baseline = earlier.reduce((sum, point) => sum + point.values[metric]!, 0) / earlier.length;
+  const weight = (point: TimelinePoint) => metric === 'average' ? point.arrows : 1;
+  const baseline = earlier.reduce((sum, point) => sum + point.values[metric]! * weight(point), 0) / earlier.reduce((sum, point) => sum + weight(point), 0);
   return { latest, earlier, baseline, current, delta: current - baseline };
 }
 
@@ -134,12 +233,12 @@ export function buildTrainingHistoryTimeline(entries: readonly DiaryEntry[], pre
     const shots = series.flatMap(item => item.shots);
     if (!shots.length) continue;
     const day = Date.parse(`${date}T00:00:00Z`) / DAY;
-    const key = conditionsKey(series[0].conditions);
-    const comparable = key !== null && series.every(item => conditionsKey(item.conditions) === key);
+    const key = timelineConditionKey(entry, series[0]);
+    const comparable = series.every(item => timelineConditionKey(entry, item) === key);
     const measures = comparable ? measurements(entry, series, preferences)
       : { arrows: shots.length, geometry: null, values: { ...basicMeasurements(shots),
         cg3: null, rms: null, xShare: null, spread: null, shift: null, rank: null, stability: null, progress: null } };
-    const comparisonKey = comparable && progressConditionKey(series[0].conditions) !== null ? key : undefined;
+    const comparisonKey = comparable ? progressConditionKey(series[0].conditions) ?? undefined : undefined;
     group.points.push({ id: entry.id, sessionId: entry.id, title: entry.title || 'Тренировка', date, day, x: day, comparisonKey, ...measures });
   }
   sortTimelinePoints(group.points);
@@ -152,7 +251,10 @@ function measurements(entry: DiaryEntry, series: readonly Series[], preferences:
   const verifiedTarget = !!profile && acceptsDiameter(profile, conditions.targetDiameterMm);
   const measured = verifiedTarget ? hitGeometry(shots, conditions.targetDiameterMm) : null;
   const geometry = measured && measured.rmsMm !== null ? { rmsMm: measured.rmsMm, shiftMm: measured.shiftMm, known: measured.known } : null;
-  const ends = series.map((item, index) => ({ id: item.id, number: index + 1, plannedCount: item.plannedCount ?? Math.max(3, item.shots.length), closed: true, shots: item.shots }));
+  const ends = series.filter(item => {
+    const planned = item.plannedCount ?? Math.max(3, item.shots.length);
+    return planned >= 1 && item.shots.length === planned;
+  }).map((item, index) => ({ id: item.id, number: index + 1, plannedCount: item.plannedCount ?? Math.max(3, item.shots.length), closed: true, shots: item.shots }));
   const composite = calculateCompositeScore(ends, ends.length, profile ? Math.max(...profile.zones.map(zone => zone.points)) : null, verifiedTarget);
   const share = (matches: (shot: Series['shots'][number]) => boolean) =>
     shots.length ? 100 * shots.filter(matches).length / shots.length : null;

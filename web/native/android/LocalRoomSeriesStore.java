@@ -114,13 +114,14 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
             }
             if (finalizedAt > 0) throw new IOException("Room results are finalized");
             if ("join".equals(end.optString("action"))) {
-                if (end.length() != (end.has("displayName") ? 5 : 4)) throw new IOException("Invalid participant fields");
+                if (end.length() != 4 + (end.has("displayName") ? 1 : 0) + (end.has("category") ? 1 : 0)) throw new IOException("Invalid participant fields");
                 Object bow = end.get("bowCategory");
                 if (bow != JSONObject.NULL && (!(bow instanceof String) || !((String) bow).matches("barebow|recurve|compound|traditional|longbow|other"))) {
                     throw new IOException("Invalid bow category");
                 }
                 JSONObject participant = new JSONObject().put("entryId", entryId).put("bowCategory", bow);
                 if (end.has("displayName")) participant.put("displayName", end.getString("displayName"));
+                if (end.has("category")) participant.put("category", validateCategory(end.get("category")));
                 ContentValues values = new ContentValues();
                 values.put("room", roomId);
                 values.put("entry", entryId);
@@ -167,6 +168,7 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
                         .put("hits", scores.replace("0", "").length());
                     if (result.has("progressBase")) projected.put("progressBase", result.getJSONObject("progressBase"));
                     if (result.has("shotPositions")) projected.put("shotPositions", result.getJSONArray("shotPositions"));
+                    if (result.has("table")) projected.put("table", result.getJSONObject("table"));
                     end.put("result", projected);
                 }
                 series.put(end);
@@ -181,7 +183,7 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
                 participants.put(participant);
             }
         }
-        JSONObject result = new JSONObject().put("roomName", roomName).put("cg3", true).put("pg1", true).put("shotPositions", true)
+        JSONObject result = new JSONObject().put("roomName", roomName).put("cg3", true).put("pg1", true).put("shotPositions", true).put("tableV2", true)
             .put("trainingCompletion", true)
             .put("series", series).put("participants", participants);
         if (finalizedAt > 0) result.put("finalizedAt", finalizedAt);
@@ -291,7 +293,7 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
 
     private static void validateResult(JSONObject result) throws JSONException, IOException {
         if (result.length() != 5 + (result.has("spread") ? 1 : 0) + (result.has("progressBase") ? 1 : 0) +
-            (result.has("shotPositions") ? 1 : 0)) throw new IOException("Unexpected result fields");
+            (result.has("shotPositions") ? 1 : 0) + (result.has("table") ? 1 : 0)) throw new IOException("Unexpected result fields");
         String scores = result.getString("scores");
         String profile = result.getString("targetProfileId");
         String codes;
@@ -337,11 +339,23 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
                 throw new IOException("Invalid progress baseline");
             }
         }
+        if (result.has("table")) {
+            JSONObject table = result.getJSONObject("table");
+            if (table.length() != 3 + (table.has("category") ? 1 : 0)) throw new IOException("Invalid table metadata fields");
+            long round = positive(table, "round"), series = positive(table, "series"), planned = positive(table, "planned");
+            if (round > 1_000_000 || series > 1_000_000 || planned > 1_000_000 || planned < scores.length()) throw new IOException("Invalid table metadata");
+            if (table.has("category")) validateCategory(table.get("category"));
+        }
         if (result.has("shotPositions")) {
             boolean vertical = profile.startsWith("wa-indoor-triple-");
             double limit = (codes.startsWith("06") ? .5 : codes.startsWith("05") ? .6 : 1.0) + .1001;
             validatePositions(result.getJSONArray("shotPositions"), scores.length(), vertical, limit);
         }
+    }
+
+    private static String validateCategory(Object value) throws IOException {
+        if (!(value instanceof String) || !((String) value).matches("male|female")) throw new IOException("Invalid sport category");
+        return (String) value;
     }
 
     private static void validatePositions(JSONArray positions, int count, boolean vertical, double limit) throws JSONException, IOException {

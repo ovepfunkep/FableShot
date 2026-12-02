@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 import { openHistoryEntry, openTraining } from './journal-navigation.ts';
 import { advanceSeries, appendShot, applyConditions, completePractice, emptyPractice } from '../src/practice.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
+import { DEFAULT_PREFERENCES } from '../src/preferences.ts';
+import type { Practice } from '../src/practice.ts';
 
 test('switching completed trainings keeps the same statistics block in view', async ({ page }) => {
   let practice = emptyPractice();
@@ -174,7 +176,8 @@ test('map and zone distribution share conditions while the map can isolate one s
   await openTraining(page);
   await page.getByRole('button', { name: 'Статистика', exact: true }).click();
   const map = page.getByTestId('training-hit-map');
-  await expect(map.getByTestId('hit-map-mode-points')).toHaveAttribute('aria-pressed', 'true');
+  await expect(map.getByTestId('hit-map-mode-points')).toHaveCount(0);
+  await expect(map.getByTestId('hit-map-hit')).toHaveCount(4);
   await expect(map.getByTestId('hit-map-score')).toHaveText('39/50');
   await expect(page.getByTestId('report-result-score')).toHaveText(/49\s*\/\s*60/);
   await expect(map.getByRole('list', { name: 'Попадания по зонам' })).toHaveCount(0);
@@ -186,8 +189,7 @@ test('map and zone distribution share conditions while the map can isolate one s
   await expect(map.getByTestId('hit-map-score')).toHaveText('30/30');
   await expect(map.getByTestId('hit-map-rms')).toHaveText('3,3 мм');
   await expect(map.getByTestId('hit-map-shift')).toHaveText('8,0 мм');
-  await map.getByTestId('hit-map-mode-points').click();
-  await expect(map.getByTestId('hit-map-mode-points')).toHaveAttribute('aria-pressed', 'true');
+  await expect(map.getByTestId('hit-map-hit')).toHaveCount(3);
   const target = map.getByTestId('hit-map-plot');
   const resetZoom = map.getByRole('button', { name: 'Сбросить приближение' });
   await expect(target).toHaveCSS('touch-action', 'pan-y');
@@ -206,7 +208,7 @@ test('map and zone distribution share conditions while the map can isolate one s
   await map.getByTestId('hit-map-series').click();
   await page.getByRole('button', { name: 'Все серии', exact: true }).click();
   await expect(map.getByTestId('hit-map-score')).toHaveText('39/50');
-  await expect(map.getByTestId('hit-map-mode-points')).toHaveAttribute('aria-pressed', 'true');
+  await expect(map.getByTestId('hit-map-hit')).toHaveCount(4);
   await expect(resetZoom).toHaveText('1,5×');
   await resetZoom.click();
   await expect(target).toHaveAttribute('viewBox', '0 0 260 260');
@@ -225,11 +227,10 @@ test('map and zone distribution share conditions while the map can isolate one s
     await expect(resetZoom).toHaveText('2,0×');
   }
 
-  await map.getByTestId('hit-map-mode-density').click();
-  await expect(map.getByTestId('hit-map-mode-density')).toHaveAttribute('aria-pressed', 'true');
+  await expect(map.getByTestId('hit-map-mode-density')).toHaveCount(0);
   await page.getByTestId('report-metrics-scope').click();
   await page.getByRole('dialog', { name: 'Условия расчёта' }).locator('.choice-picker-options button').nth(1).click();
-  await expect(map.getByTestId('hit-map-mode-density')).toHaveAttribute('aria-pressed', 'true');
+  await expect(map.getByTestId('hit-map-hit')).toHaveCount(1);
   await expect(map.getByTestId('hit-map-score')).toHaveText('10/10');
   await expect(page.getByTestId('report-result-score')).toHaveText(/49\s*\/\s*60/);
   await expect(page.getByTestId('report-result-average')).toHaveText('8,2');
@@ -237,4 +238,52 @@ test('map and zone distribution share conditions while the map can isolate one s
   await expect(page.getByTestId('report-result-grouping')).toHaveCount(0);
   await expect(page.getByTestId('report-zone-M')).toHaveCount(0);
   await expect(page.getByTestId('cg3-card')).toHaveCount(0);
+});
+
+
+test('norms stay inside narrow statistics with an excluded partial round', async ({ page }) => {
+  const conditions = { ...DEFAULT_CONDITIONS, equipment: {
+    id: 'rank-kit', name: 'Комплект', bow: { name: 'Баребоу', category: 'barebow' as const },
+    arrows: { name: 'Стрелы', diameterMm: null },
+  } };
+  const practice: Practice = {
+    rounds: [30, 18].map((count, index) => ({
+      id: index * 100 + 1,
+      series: Array.from({ length: count / 3 }, (_, series) => ({
+        id: index * 100 + series + 2, conditions, plannedCount: 3,
+        shots: Array.from({ length: 3 }, () => ({ code: '8', points: 8, point: null, imported: true })),
+      })),
+    })),
+    nextId: 1000, roundRule: { unit: 'arrows', limit: 30 }, savedAt: '2026-11-12T12:05:00Z',
+  };
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.addInitScript(({ practice, preferences }) => {
+    localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+    localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries: [
+      { id: 'wide-norms', startedAt: '2026-11-12T12:00:00Z', title: 'Норматив и неполный раунд', practice },
+    ] }));
+  }, { practice, preferences: { ...DEFAULT_PREFERENCES, rankCategory: 'male' } });
+  await page.goto('./');
+  await openHistoryEntry(page, 'wide-norms');
+  const card = page.getByTestId('report-exercise-rank');
+  const explanation = card.getByText(/^Вне зачёта:/);
+  await expect(explanation).toContainText('раунд 2');
+  await expect(card.getByText('30 стрел · раунд 1', { exact: true })).toBeVisible();
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect.poll(() => card.evaluate(element => {
+      const cardRect = element.getBoundingClientRect();
+      const wrap = element.querySelector('.exercise-rank__table-wrap')!;
+      const explanation = Array.from(element.querySelectorAll('p')).find(p => p.textContent?.startsWith('Вне зачёта:'))!;
+      return cardRect.left >= -1 && cardRect.right <= document.documentElement.clientWidth + 1 &&
+        element.scrollWidth <= element.clientWidth + 1 &&
+        wrap.getBoundingClientRect().right <= cardRect.right + 1 &&
+        explanation.scrollWidth <= explanation.clientWidth + 1;
+    })).toBe(true);
+    await expect(explanation).toBeVisible();
+  }
+  await card.getByTestId('exercise-rank-open').click();
+  const dialog = page.getByTestId('rank-details');
+  await expect(dialog.getByText(/^Вне зачёта:/)).toContainText('раунд 2');
+  await expect.poll(() => dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });

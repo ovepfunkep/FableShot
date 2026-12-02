@@ -1,8 +1,8 @@
 import { acceptsDiameter, getTargetProfile } from './target.ts';
 import { calculateCompositeFacts, displayCompositeScore } from './composite-scoring.ts';
 import type { CompositeScore } from './composite-scoring.ts';
-import { isRoomSpread, isRoomProgressBase, validRoomShotPositions } from './group-series.ts';
-import type { RoomProgressBase, RoomShotPosition, RoomSpread } from './group-series.ts';
+import { isRoomSpread, isRoomProgressBase, validRoomShotPositions, isRoomTableMetadata } from './group-series.ts';
+import type { RoomProgressBase, RoomShotPosition, RoomSpread, RoomTableMetadata } from './group-series.ts';
 import { calculateProgressTotals, MIN_SCORED_ARROWS } from './progress-scoring.ts';
 import type { ProgressResult } from './progress-scoring.ts';
 
@@ -14,9 +14,9 @@ export type RoomSeries = {
   revision?: number;
   displayName?: string;
   result: { points: number; arrows: number; bowCategory: string | null; conditions?: RoomConditions; hits?: number; spread?: RoomSpread;
-    progressBase?: RoomProgressBase; scores?: string; shotPositions?: RoomShotPosition[] } | null;
+    progressBase?: RoomProgressBase; scores?: string; shotPositions?: RoomShotPosition[]; table?: RoomTableMetadata } | null;
 };
-export type RoomParticipant = { entryId: string; displayName?: string; bowCategory: string | null; finished?: true };
+export type RoomParticipant = { entryId: string; displayName?: string; bowCategory: string | null; category?: RoomTableMetadata['category']; finished?: true };
 export type RoomHistory = { receivedAt: number; series: RoomSeries[]; participants: RoomParticipant[]; finalizedAt?: number; trainingCompletion?: true };
 export const roomShotPoints = (code: string) => code === 'T' || code === 'X' ? 10 : Number(code);
 export const roomShotLabel = (code: string) => code === 'T' ? '10' : code === '0' ? 'M' : code;
@@ -63,10 +63,11 @@ export function readRoomParticipants(snapshot: unknown): RoomParticipant[] {
   return snapshot.participants.map((item: RoomParticipant) => {
     if (!item || typeof item.entryId !== 'string' || !/^[a-f0-9]{64}$/.test(item.entryId) || ids.has(item.entryId) ||
       (item.displayName !== undefined && (typeof item.displayName !== 'string' || item.displayName.length > 60)) ||
-      (item.bowCategory !== null && typeof item.bowCategory !== 'string')) throw new Error('Некорректный участник комнаты.');
+      (item.bowCategory !== null && typeof item.bowCategory !== 'string') ||
+      (item.category !== undefined && item.category !== 'male' && item.category !== 'female')) throw new Error('Некорректный участник комнаты.');
     ids.add(item.entryId);
     return { entryId: item.entryId, displayName: item.displayName, bowCategory: item.bowCategory,
-      ...(item.finished === true ? { finished: true } : {}) };
+      ...(item.category ? { category: item.category } : {}), ...(item.finished === true ? { finished: true } : {}) };
   });
 }
 
@@ -108,12 +109,15 @@ export function readRoomSeries(snapshot: unknown): RoomSeries[] {
     const conditions = result?.conditions === undefined ? undefined : readConditions(result.conditions);
     const profile = conditions && getTargetProfile(conditions.targetProfileId);
     const shotPositions = result?.shotPositions;
+    const table = result?.table;
+    if (result && table !== undefined && !isRoomTableMetadata(table, result.arrows)) throw new Error('Некорректный раунд или категория.');
     if (result && shotPositions !== undefined && (!profile || !scores || !validRoomShotPositions(shotPositions, result.arrows, profile))) {
       throw new Error('Некорректные позиции стрел.');
     }
     return { entryId: value.entryId, ordinal: value.ordinal, revision: value.revision, displayName: value.displayName, result: result && {
       points: result.points, arrows: result.arrows, bowCategory: result.bowCategory,
       ...(scores === undefined ? {} : { scores }),
+      ...(table === undefined ? {} : { table: { ...table } }),
       ...(conditions === undefined ? {} : { conditions }),
       ...(shotPositions === undefined ? {} : { shotPositions: shotPositions.map(point => point && [...point] as RoomShotPosition) }),
       ...(base && { progressBase: { sessions: base.sessions, arrows: base.arrows, points: base.points } }),
@@ -122,6 +126,118 @@ export function readRoomSeries(snapshot: unknown): RoomSeries[] {
       } }),
     } };
   });
+}
+
+export type RoomClassicColumn = 'series' | 'round' | 'total';
+export type RoomDivision = 'all' | 'bow' | 'category';
+export type RoomRoundSlice = { round: number; series: number };
+export function roomRoundChoices(series: readonly RoomSeries[]): RoomRoundSlice[] {
+  const values = new Map<string, RoomRoundSlice>();
+  for (const end of series) if (end.result?.table) {
+    const { round, series } = end.result.table;
+    values.set(round + ':' + series, { round, series });
+  }
+  return [...values.values()].sort((a, b) => a.round - b.round || a.series - b.series);
+}
+
+type ClassicCell = { points: number | null; arrows: number; average: number | null; place: number | null; hint?: string; key: string | null };
+const classicColumns = ['series', 'round', 'total'] as const;
+function classicCell(ends: readonly RoomSeries[], complete: boolean, missing = 'Нет результатов'): ClassicCell {
+  const arrows = ends.reduce((sum, end) => sum + end.result!.arrows, 0);
+  const points = ends.reduce((sum, end) => sum + end.result!.points, 0);
+  const full = complete && ends.every(end => end.result!.spread?.complete !== false &&
+    (!end.result!.table || end.result!.table.planned === end.result!.arrows));
+  const known = ends.every(end => !!end.result!.conditions);
+  return { points: arrows ? points : null, arrows, average: arrows ? points / arrows : null, place: null,
+    hint: !arrows ? missing : !full ? 'Неполный срез' : !known ? 'Условия неизвестны' : undefined,
+    key: arrows && full && known ? JSON.stringify(ends.map(end => [roomConditionsKey(end.result!.conditions!), end.result!.arrows])) : null };
+}
+
+/** Personal standings use a historical slice, never results after the selected series.
+ * Every column has its own comparable cohort and competition ranking (1, 1, 3).
+ * Legacy snapshots do not contain round boundaries or a gender category. */
+export function roomClassicTable(series: readonly RoomSeries[], participants: readonly RoomParticipant[], options: {
+  ordinal: number; roundSlice?: RoomRoundSlice; sort: RoomClassicColumn; division: RoomDivision;
+  sameConditions: boolean; ownId?: string; bow?: string | null; conditions?: string;
+}) {
+  const { ordinal, roundSlice, sort, division, sameConditions, ownId } = options;
+  const grouped = new Map(participants.map(person => [person.entryId, { person, ends: [] as RoomSeries[] }]));
+  for (const end of series) {
+    if (!grouped.has(end.entryId)) grouped.set(end.entryId, { person: { entryId: end.entryId, bowCategory: null }, ends: [] });
+    grouped.get(end.entryId)!.ends.push(end);
+  }
+  const rows = [...grouped].flatMap(([id, { person, ends }]) => {
+    const slice = ends.filter(end => {
+      if (!end.result) return false;
+      const table = end.result.table;
+      if (!roundSlice) return end.ordinal <= ordinal;
+      return !!table && (table.round < roundSlice.round || table.round === roundSlice.round && table.series <= roundSlice.series);
+    }).sort((a, b) => a.ordinal - b.ordinal);
+    const chosen = slice.filter(end => (options.bow === undefined || end.result!.bowCategory === options.bow) &&
+      (options.conditions === undefined || !!end.result!.conditions && roomConditionsKey(end.result!.conditions!) === options.conditions));
+    const bow = chosen.length ? chosen.at(-1)!.result!.bowCategory : person.bowCategory;
+    if (!chosen.length && (options.conditions !== undefined || options.bow !== undefined && options.bow !== bow)) return [];
+    const categories = new Set(chosen.flatMap(end => end.result!.table?.category ? [end.result!.table.category] : []));
+    if (person.category) categories.add(person.category);
+    const category = categories.size === 1 ? categories.values().next().value : undefined;
+    const currentEnd = chosen.find(end => roundSlice ? end.result!.table?.round === roundSlice.round && end.result!.table.series === roundSlice.series : end.ordinal === ordinal);
+    const current = currentEnd?.result ?? null;
+    const round = roundSlice?.round ?? current?.table?.round;
+    const throughSeries = roundSlice?.series ?? current?.table?.series;
+    const roundEnds = round === undefined ? [] : chosen.filter(end => end.result!.table?.round === round);
+    const roundFull = throughSeries !== undefined && roundEnds.length === throughSeries &&
+      roundEnds.every((end, index) => end.result!.table?.series === index + 1);
+    const totalFull = !!currentEnd && chosen.length === currentEnd.ordinal &&
+      chosen.every((end, index) => end.ordinal === index + 1);
+    const divisionKey = division === 'all' ? 'all' : (bow ?? 'unknown') + (division === 'category' ? ':' + (category ?? 'unknown') : '');
+    const cell = (cellEnds: readonly RoomSeries[], complete: boolean, missing?: string): ClassicCell => {
+      const value = classicCell(cellEnds, complete, missing);
+      if (division === 'all' || value.points === null) return value;
+      if (cellEnds.some(end => end.result!.bowCategory !== bow)) {
+        return { ...value, key: null, hint: 'Разные классы лука' };
+      }
+      if (bow === null) return { ...value, key: null, hint: 'Класс лука неизвестен' };
+      return value;
+    };
+    const roundCell = cell(roundEnds, roundFull, round === undefined ? 'Раунд неизвестен' : 'Нет серий');
+    if (roundCell.key) roundCell.key = JSON.stringify([round, throughSeries, roundCell.key]);
+    return [{ id, name: person.displayName || ends.find(end => end.displayName)?.displayName, bow, category, divisionKey,
+      current, currentOrdinal: currentEnd?.ordinal, cells: {
+        series: cell(currentEnd ? [currentEnd] : [], !!currentEnd, 'Серия не получена'),
+        round: roundCell,
+        total: cell(chosen, totalFull),
+      } }];
+  });
+  const divisions = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const members = divisions.get(row.divisionKey) ?? [];
+    members.push(row); divisions.set(row.divisionKey, members);
+  }
+  for (const members of divisions.values()) for (const column of classicColumns) {
+    const cohorts = new Map<string, number>();
+    for (const row of members) {
+      const key = row.cells[column].key;
+      if (key) cohorts.set(key, (cohorts.get(key) ?? 0) + 1);
+    }
+    const own = members.find(row => row.id === ownId);
+    const key = sameConditions ? own?.cells[column].key ?? [...cohorts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0]
+      : cohorts.size === 1 ? cohorts.keys().next().value : null;
+    const ranked = members.filter(row => key && row.cells[column].key === key &&
+      (division === 'all' || row.bow !== null) && (division !== 'category' || row.category !== undefined))
+      .sort((a, b) => b.cells[column].points! - a.cells[column].points! || a.id.localeCompare(b.id));
+    let last: number | null = null, place = 0;
+    ranked.forEach((row, index) => {
+      const cell = row.cells[column];
+      if (last !== cell.points) place = index + 1;
+      cell.place = place; last = cell.points;
+    });
+    for (const row of members) if (row.cells[column].key && row.cells[column].place === null) {
+      row.cells[column].hint = division === 'category' && !row.category ? 'Категория неизвестна' : 'Несопоставимый зачёт';
+    }
+  }
+  return rows.sort((a, b) => a.divisionKey.localeCompare(b.divisionKey) ||
+    (a.cells[sort].place ?? Infinity) - (b.cells[sort].place ?? Infinity) ||
+    (b.cells[sort].points ?? -1) - (a.cells[sort].points ?? -1) || a.id.localeCompare(b.id));
 }
 
 export type GroupScoring = 'classic' | 'cg3' | 'pg1';

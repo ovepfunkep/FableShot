@@ -1,7 +1,52 @@
 import { readDiary } from './stored-journal.ts';
 import { expect, test } from '@playwright/test';
 import { createHash, createHmac, createPublicKey, verify } from 'node:crypto';
-import { advanceSeries, appendShot, emptyPractice } from '../src/practice.ts';
+import { advanceSeries, appendShot, completePractice, emptyPractice } from '../src/practice.ts';
+
+test('club table shows independent standings and fits mobile and desktop widths', async ({ page }) => {
+  const conditions = { distanceMeters: 18, targetProfileId: 'wa-indoor-outer-v1', targetDiameterMm: 400 };
+  const make = (id: string, name: string, category: 'male' | 'female', scores: string[]) => ({
+    participant: { entryId: id.repeat(64), displayName: name, bowCategory: 'barebow', category },
+    series: scores.map((score, index) => ({ entryId: id.repeat(64), displayName: name, ordinal: index + 1,
+      result: { points: [...score].reduce((sum, code) => sum + (code === 'T' ? 10 : Number(code)), 0),
+        arrows: score.length, bowCategory: 'barebow', conditions, scores: score,
+        table: { round: index + 1, series: 1, planned: 3, category } } })),
+  });
+  const athletes = [make('a', 'Лучник А', 'male', ['TTT', '999']), make('b', 'Лучник Б', 'male', ['888', 'TTT']),
+    make('c', 'Лучница В', 'female', ['999', 'TTT'])];
+  const savedAt = '2026-11-25T10:00:00Z';
+  const practice = completePractice(appendShot(emptyPractice(), { code: '10', points: 10, point: { x: 0, y: 0 } }), savedAt);
+  const diary = { version: 1, entries: [{ id: 'club-table', title: 'Клубная тренировка', startedAt: savedAt, practice,
+    groupRoomName: 'Клуб', groupRoomHistory: { receivedAt: Date.parse(savedAt), finalizedAt: Date.parse(savedAt),
+      participants: athletes.map(person => person.participant), series: athletes.flatMap(person => person.series) } }] };
+  await page.addInitScript(diary => localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify(diary)), diary);
+  await page.goto('./');
+  await page.getByTestId('nav-history').click();
+  await page.getByTestId('session-club-table').click();
+  await page.getByRole('button', { name: 'Итоги комнаты', exact: true }).click();
+  const table = page.getByTestId('room-leaderboard');
+  const rows = table.locator('.room-classic-cards > li');
+  await expect(rows).toHaveCount(3);
+  const a = rows.filter({ hasText: 'Лучник А' }), b = rows.filter({ hasText: 'Лучник Б' });
+  await expect(a.getByTestId('room-classic-total')).toContainText('57/60');
+  await expect(a.getByTestId('room-classic-series')).toContainText('27/30');
+  await expect(b.getByTestId('room-classic-round')).toContainText('30/30');
+  await expect(a.getByTestId('room-classic-total').getByLabel('Место 1')).toBeVisible();
+  await expect(b.getByTestId('room-classic-series').getByLabel('Место 1')).toBeVisible();
+  await table.getByRole('group', { name: 'Сортировка личного зачёта' }).getByRole('button', { name: 'Серия', exact: true }).click();
+  await expect(rows.first()).not.toContainText('Лучник А');
+  await table.getByRole('button', { name: 'Зачёт', exact: true }).click();
+  await page.getByRole('button', { name: 'По классу и категории', exact: true }).click();
+  await expect(table.getByText('Баребоу · Женщины', { exact: true })).toBeVisible();
+  await expect(table.getByText('Баребоу · Мужчины', { exact: true })).toBeVisible();
+  for (const width of [320, 360, 390, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const dimensions = await table.locator('.room-classic-scroll').evaluate(node => ({ width: node.clientWidth, scroll: node.scrollWidth }));
+    expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width + 1);
+    await expect(table.getByRole('group', { name: 'Сортировка личного зачёта' })).toBeVisible();
+    await table.screenshot({ path: '../artifacts/club-table-' + width + '.png' });
+  }
+});
 
 for (const closeEarly of [false, true]) {
   test(`hotspot host ${closeEarly ? 'can close early after a warning' : 'waits for the final participant before closing'}`, async ({ page }) => {
@@ -135,7 +180,7 @@ test('Android group training keeps its series queued during an outage and sends 
       nativePromise: async (_plugin: string, method: string, options?: { payload: string; publicKey: string; signature: string }) => {
         if (method === 'status') return { invitation: invite, checks: 1, roomName: 'Вольные стрелки' };
         if (method === 'snapshot') {
-          if (!navigator.onLine) throw new Error('Нет связи');
+          if (sessionStorage.getItem('mock-room-offline') === 'true') throw new Error('Нет связи');
           return { participants: [
           { entryId: 'b'.repeat(64), displayName: 'Новичок', bowCategory: 'recurve' },
         ], series: [
@@ -183,7 +228,10 @@ test('Android group training keeps its series queued during an outage and sends 
   await expect(help.getByText(/комната закроется автоматически/)).toBeVisible();
   await page.keyboard.press('Escape');
   const alexey = page.locator('[data-room-member]').filter({ hasText: 'Алексей' });
-  await expect(alexey.getByTestId('room-score-classic')).toHaveText('22/30');
+  await expect(alexey.getByTestId('room-classic-series')).toContainText('22/30');
+  await expect(alexey.getByTestId('room-classic-total')).toContainText('22/30');
+  await expect(alexey.getByTestId('room-classic-round')).toContainText('Раунд неизвестен');
+  await page.getByRole('button', { name: 'Общие', exact: true }).click();
   await expect(alexey.getByTestId('room-score-cg3')).toContainText('78,33');
   await alexey.getByRole('button').click();
   await expect(page.getByText('Попадания +73,33 · кучность +5,00')).toBeVisible();
@@ -199,17 +247,20 @@ test('Android group training keeps its series queued during an outage and sends 
   await targets.getByRole('button', { name: 'Следующий участник' }).click();
   await expect(targets.getByText('Серия не получена')).toBeVisible();
   await targets.getByRole('button', { name: 'Таблица', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Серия', exact: true })).toHaveText('2⌄');
+  await expect(page.locator('.room-ordinal .choice-picker-trigger')).toHaveAttribute('data-choice-value', '2');
   await page.getByRole('button', { name: 'До серии', exact: true }).click();
-  await page.getByRole('button', { name: 'Серия', exact: true }).click();
+  await page.getByRole('button', { name: 'Очки', exact: true }).click();
+  await page.locator('.room-ordinal .choice-picker-trigger').click();
   await page.getByRole('dialog', { name: 'Серия', exact: true }).getByRole('button', { name: '2', exact: true }).click();
-  await expect(alexey.getByTestId('room-score-classic')).toHaveText('47/60');
+  await expect(alexey.getByTestId('room-classic-total')).toContainText('47/60');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Статистика', exact: true }).click();
+  await page.evaluate(() => sessionStorage.setItem('mock-room-offline', 'true'));
   await page.context().setOffline(true);
   await page.locator('.report-heading-actions').getByRole('button', { name: 'Таблица комнаты' }).click();
   await expect(page.getByText(/Получено /)).toBeVisible();
   await expect(page.getByText('Новичок')).toBeVisible();
+  await page.getByRole('button', { name: 'Общие', exact: true }).click();
   await page.getByRole('button', { name: 'Только серия' }).click();
   await alexey.getByRole('button').click();
   await expect(targets.getByTestId('room-viewer-marker')).toHaveCount(3);
@@ -223,6 +274,7 @@ test('Android group training keeps its series queued during an outage and sends 
   await page.getByRole('button', { name: 'Готово' }).click();
   await expect(page.getByText('Новичок')).toHaveCount(0);
   await page.context().setOffline(false);
+  await page.evaluate(() => sessionStorage.removeItem('mock-room-offline'));
   await page.getByRole('button', { name: 'Обновить таблицу' }).click();
   await expect(page.getByText(/Не удалось обновить таблицу/)).toHaveCount(0);
 });

@@ -13,6 +13,7 @@ async function selectTarget(page: Page, profileId: string) {
 }
 
 async function hit(page: Page, radiusFraction = 0) {
+  await expect(page.getByTestId('target')).toBeVisible();
   const bounds = await page.getByTestId('target').boundingBox();
   if (!bounds) throw new Error('Target unavailable');
   const radius = Math.min(bounds.width, bounds.height) * .44;
@@ -36,7 +37,6 @@ test('traffic-light target records and displays hits on all three spots', async 
   await openTraining(page);
   await expect(page.getByTestId('series-score')).toHaveText('30/30');
   await page.getByRole('button', { name: 'Статистика', exact: true }).click();
-  await page.getByTestId('hit-map-mode-points').click();
   const hits = page.getByTestId('hit-map-hit');
   const coordinates = await hits.evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('cy'))));
   expect(coordinates).toHaveLength(3);
@@ -181,7 +181,9 @@ test('conditions can be corrected for all series in active and completed trainin
   await hit(page);
   await expect(page.getByTestId('series-score')).toHaveText('10/10');
   await page.getByTestId('next-end').click();
-  await hit(page);
+  await expect(page.getByTestId('training-series-open')).toContainText(/Серия\s*2/);
+  // The target remounts on series change; let Playwright wait for a stable target.
+  await page.getByTestId('target').tap();
   await expect(page.getByTestId('series-score')).toHaveText('10/10');
   await openConditions(page);
   await page.getByTestId('distance-30').click();

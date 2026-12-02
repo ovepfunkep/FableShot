@@ -40,6 +40,15 @@ export function isRoomSpread(value: unknown, hits: number): value is RoomSpread 
     squaredDistance <= positions * 2 && (positions >= 2 || squaredDistance === 0) && typeof complete === 'boolean';
 }
 
+export type RoomTableMetadata = { round: number; series: number; planned: number; category?: 'male' | 'female' };
+export function isRoomTableMetadata(value: unknown, arrows: number): value is RoomTableMetadata {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as RoomTableMetadata;
+  return Object.keys(item).every(key => ['round', 'series', 'planned', 'category'].includes(key)) &&
+    [item.round, item.series, item.planned].every(number => Number.isSafeInteger(number) && number > 0 && number <= 1_000_000) &&
+    item.planned >= arrows && (item.category === undefined || item.category === 'male' || item.category === 'female');
+}
+
 export type GroupSeriesResult = {
   scores: string;
   bowCategory: string | null;
@@ -49,6 +58,7 @@ export type GroupSeriesResult = {
   spread?: RoomSpread;
   progressBase?: RoomProgressBase;
   shotPositions?: RoomShotPosition[];
+  table?: RoomTableMetadata;
 };
 
 export type GroupSeriesRevision = {
@@ -62,6 +72,8 @@ export type GroupSeriesJournal = {
   roomId: string;
   entryId: string;
   trainingId?: string;
+  tableV2?: true;
+  category?: RoomTableMetadata['category'];
   ends: (GroupSeriesRevision & { acknowledged: number })[];
 };
 
@@ -87,13 +99,15 @@ export function isGroupSeriesRevision(value: unknown): value is GroupSeriesRevis
     typeof result.targetDiameterMm === 'number' && result.targetDiameterMm <= 10_000 && acceptsDiameter(profile, result.targetDiameterMm) &&
     (result.spread === undefined || isRoomSpread(result.spread, result.scores.replace(/0/g, '').length)) &&
     (result.progressBase === undefined || isRoomProgressBase(result.progressBase)) &&
-    (result.shotPositions === undefined || validRoomShotPositions(result.shotPositions, result.scores.length, profile));
+    (result.shotPositions === undefined || validRoomShotPositions(result.shotPositions, result.scores.length, profile)) &&
+    (result.table === undefined || isRoomTableMetadata(result.table, result.scores.length));
 }
 
 export function isGroupSeriesJournal(value: unknown): value is GroupSeriesJournal {
   if (!value || typeof value !== 'object') return false;
-  const { roomId, entryId, trainingId, ends } = value as Partial<GroupSeriesJournal>;
-  if (!identifier(roomId) || !identifier(entryId) || (trainingId !== undefined && !identifier(trainingId)) || !Array.isArray(ends)) return false;
+  const { roomId, entryId, trainingId, tableV2, category, ends } = value as Partial<GroupSeriesJournal>;
+  if (!identifier(roomId) || !identifier(entryId) || (trainingId !== undefined && !identifier(trainingId)) || !Array.isArray(ends) ||
+    (tableV2 !== undefined && tableV2 !== true) || (category !== undefined && (tableV2 !== true || category !== 'male' && category !== 'female'))) return false;
   const ids = new Set<number>();
   return ends.every((end, index) => {
     if (!isGroupSeriesRevision(end) || end.ordinal !== index + 1 || ids.has(end.endId) ||
@@ -136,24 +150,32 @@ function sameResult(first: GroupSeriesResult | null, second: GroupSeriesResult |
     first.spread?.complete === second.spread?.complete &&
     first.progressBase?.sessions === second.progressBase?.sessions && first.progressBase?.arrows === second.progressBase?.arrows &&
     first.progressBase?.points === second.progressBase?.points &&
-    JSON.stringify(first.shotPositions) === JSON.stringify(second.shotPositions);
+    JSON.stringify(first.shotPositions) === JSON.stringify(second.shotPositions) &&
+    first.table?.round === second.table?.round && first.table?.series === second.table?.series &&
+    first.table?.planned === second.table?.planned && first.table?.category === second.table?.category;
 }
 
 /** Start publication from the first closed series, including ones completed before joining. */
-export function newGroupSeriesJournal(roomId: string, entryId: string, practice: Practice): GroupSeriesJournal {
+export function newGroupSeriesJournal(roomId: string, entryId: string, practice: Practice,
+  options: { tableV2?: boolean; category?: RoomTableMetadata['category'] } = {}): GroupSeriesJournal {
   if (!identifier(roomId) || !identifier(entryId) || practice.savedAt !== null) {
     throw new Error('В комнату можно добавить только активную тренировку.');
   }
-  return trackGroupSeries({ roomId, entryId, ends: [] }, practice);
+  return trackGroupSeries({ roomId, entryId, ends: [], ...(options.tableV2 ? { tableV2: true as const,
+    ...(options.category ? { category: options.category } : {}) } : {}) }, practice);
 }
 
 /** Keep publication and local edits in the same storage transaction. */
 export function trackGroupSeries(journal: GroupSeriesJournal, practice: Practice): GroupSeriesJournal {
   const openId = practice.savedAt === null ? currentSeries(practice)?.series.id : undefined;
   const closed = new Map<number, GroupSeriesResult>();
-  for (const round of practice.rounds) {
-    for (const series of round.series) {
-      if (series.id !== openId && series.shots.length) closed.set(series.id, projectSeries(series, practice));
+  for (const [roundIndex, round] of practice.rounds.entries()) {
+    for (const [seriesIndex, series] of round.series.entries()) {
+      if (series.id === openId || !series.shots.length) continue;
+      const result = projectSeries(series, practice);
+      if (journal.tableV2) result.table = { round: roundIndex + 1, series: seriesIndex + 1,
+        planned: Math.max(series.shots.length, series.plannedCount ?? 3), ...(journal.category ? { category: journal.category } : {}) };
+      closed.set(series.id, result);
     }
   }
   let changed = false;
@@ -201,6 +223,7 @@ export function receiveGroupSeries(accepted: readonly GroupSeriesRevision[], ope
     ...(result.spread && { spread: { ...result.spread } }),
     ...(result.progressBase && { progressBase: { ...result.progressBase } }),
     ...(result.shotPositions && { shotPositions: result.shotPositions.map(point => point && [...point] as RoomShotPosition) }),
+    ...(result.table && { table: { ...result.table } }),
   } };
   return { accepted: [...accepted.filter(end => end.endId !== endId), replacement], receipt: { endId, revision } };
 }

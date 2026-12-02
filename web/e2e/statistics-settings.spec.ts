@@ -150,7 +150,9 @@ test('whole exercise uses two rounds and display switches persist without rewrit
   await page.getByTestId('open-settings').click();
   await page.getByTestId('settings-statistics').click();
   for (const section of STATISTIC_SECTIONS) for (const [key] of section.items) {
-    await page.getByTestId(`statistic-${key}`).click();
+    const toggle = page.getByTestId(`statistic-${key}`);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
   }
   await page.reload();
   await expect(page.getByTestId('home-all-time-totals')).toHaveCount(0);
@@ -164,6 +166,8 @@ test('whole exercise uses two rounds and display switches persist without rewrit
   await page.getByTestId('settings-statistics').click();
   await expect(page.getByTestId('statistic-norms')).toHaveAttribute('aria-checked', 'false');
   await page.getByTestId('statistics-enable-all').click();
+  await expect(page.getByTestId('statistic-norms')).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(async () => JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences.disabledStatistics).toEqual([]);
   await page.reload();
   await openHistoryEntry(page, 'stats');
   await expect(page.getByTestId('report-exercise-rank')).toBeVisible();

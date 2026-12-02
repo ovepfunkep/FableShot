@@ -1,6 +1,6 @@
 import { zipSync } from 'fflate';
 import { checkedUnzip } from './checked-zip.ts';
-import { ACTIVE_DATA_KEY, DATA_KEYS, LEGACY_DATA_KEYS, RECOVERY_DATA_KEY, appStorage } from './app-storage.ts';
+import { ACTIVE_DATA_KEY, CORE_DATA_KEYS, DATA_KEYS, LEGACY_DATA_KEYS, RECOVERY_DATA_KEY, VIEW_DATA_KEYS, appStorage, isViewDataKey, validViewRecord } from './app-storage.ts';
 import type { DataRecords, StoredData } from './app-storage.ts';
 import { DIARY_KEY, isDiary, loadDiary, NATIVE_ARCHIVE_BYTE_LIMIT } from './persistence.ts';
 import type { Diary, NativeArchiveReference } from './persistence.ts';
@@ -23,10 +23,10 @@ const payloadPath = 'data/web/records.json';
 const nativePath = 'sources/android.zip';
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encoder = new TextEncoder();
-type WebManifest = { format: 'fableshot-web-archive'; version: 1 | 2; appVersion: string; createdAt: string;
+type WebManifest = { format: 'fableshot-web-archive'; version: 1 | 2 | 3 | 4; appVersion: string; createdAt: string;
   payloads: { path: string; bytes: number; sha256: string }[] };
 export type WebArchivePreview = { manifest: WebManifest; records: DataRecords; summary: ArchiveSummary; nativeSource?: Uint8Array };
-export type ArchiveSummary = { trainings: number; arrows: number; bows: number; arrowSets: number; kits: number; techniques: number; notes: number; archivedNotes: number };
+export type ArchiveSummary = { trainings: number; arrows: number; bows: number; arrowSets: number; kits: number; techniques: number; notes: number; archivedNotes: number; rooms: number; tournaments: number; viewSettings: number };
 
 export async function archiveDigest(bytes: Uint8Array): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
@@ -49,14 +49,25 @@ export function unpackArchive(bytes: Uint8Array): Record<string, Uint8Array> {
   }
 }
 
-export function validateArchiveRecords(records: unknown): ArchiveSummary {
+/** Legacy archives have the seven core sections; newer copies also carry views. */
+function normalizeRecords(records: unknown): DataRecords {
   if (!records || typeof records !== 'object' || Array.isArray(records)) throw new Error('Неверный состав данных архива.');
   const values = records as DataRecords;
-  if (Object.keys(values).length !== DATA_KEYS.length || !DATA_KEYS.every(key => Object.hasOwn(values, key)) ||
+  if (!CORE_DATA_KEYS.every(key => Object.hasOwn(values, key)) ||
+    Object.keys(values).some(key => !(DATA_KEYS as readonly string[]).includes(key)) ||
     Object.values(values).some(raw => raw !== null && typeof raw !== 'string')) throw new Error('Неизвестный раздел или неполный состав архива.');
+  return Object.fromEntries(DATA_KEYS.map(key => [key, values[key] ?? null]));
+}
+
+export function validateArchiveRecords(records: unknown): ArchiveSummary {
+  const values = normalizeRecords(records);
   const decoded = new Map<string, any>();
   for (const [key, raw] of Object.entries(values)) {
     if (raw === null) continue;
+    if (isViewDataKey(key)) {
+      if (!validViewRecord(key, raw)) throw new Error(`Данные раздела ${key} не прошли проверку.`);
+      continue;
+    }
     let value: any;
     try { value = JSON.parse(raw); } catch { throw new Error(`Не удалось прочитать раздел ${key}.`); }
     decoded.set(key, value);
@@ -80,7 +91,9 @@ export function validateArchiveRecords(records: unknown): ArchiveSummary {
     arrows: diary.entries.reduce((total, entry) => total + entry.practice.rounds.reduce((sum, round) => sum + round.series.reduce((sum, series) => sum + series.shots.length, 0), 0), 0),
     bows: equipment?.bows.length ?? 0, arrowSets: equipment?.arrows.length ?? 0, kits: equipment?.kits.length ?? 0,
     techniques: decoded.get('app.fableshot.techniques.v1')?.documents.length ?? 0,
-    notes: notes.length, archivedNotes: notes.filter(note => note.deletedAtMs != null).length };
+    notes: notes.length, archivedNotes: notes.filter(note => note.deletedAtMs != null).length,
+    rooms: diary.entries.filter(entry => entry.groupRoomHistory || entry.groupRoomName).length,
+    tournaments: diary.tournaments?.length ?? 0, viewSettings: VIEW_DATA_KEYS.filter(key => values[key] !== null).length };
 }
 
 export function captureArchiveRecords(): DataRecords {
@@ -92,7 +105,7 @@ export function captureArchiveRecords(): DataRecords {
 
 /** Projects validated data for transfer. Local rollback snapshots bypass this function. */
 export function projectArchiveRecords(records: DataRecords, includeArchived: boolean): DataRecords {
-  const projected = { ...records };
+  const projected = normalizeRecords(records);
   const [, equipmentKey, , techniqueKey, preferencesKey] = DATA_KEYS;
   const current = JSON.parse(records[DIARY_KEY]!) as Diary;
   const { groupSeries: _roomOperations, ...diary } = current;
@@ -168,13 +181,14 @@ export async function preserveArchiveSource(records: DataRecords, bytes?: Uint8A
 }
 
 export async function createWebArchive(records: DataRecords, appVersion: string, createdAt = new Date().toISOString()): Promise<Uint8Array> {
+  records = normalizeRecords(records);
   validateArchiveRecords(records);
   const payload = encoder.encode(JSON.stringify(records));
   if (payload.byteLength > MAX_UNPACKED_BYTES) throw new Error('Для архива слишком много данных.');
   const reference = nativeArchiveReference(records);
   const original = reference ? await getNativeSource(reference.sha256) : undefined;
   if (original && original.length !== reference!.bytes) throw new Error('Размер исходного архива Android не совпадает.');
-  const manifest: WebManifest = { format: 'fableshot-web-archive', version: original ? 2 : 1, appVersion, createdAt,
+  const manifest: WebManifest = { format: 'fableshot-web-archive', version: original ? 4 : 3, appVersion, createdAt,
     payloads: [{ path: payloadPath, bytes: payload.byteLength, sha256: await archiveDigest(payload) }] };
   if (original) manifest.payloads.push({ path: nativePath, bytes: original.length, sha256: reference!.sha256 });
   const bytes = zipSync({ 'manifest.json': encoder.encode(JSON.stringify(manifest)), [payloadPath]: payload,
@@ -190,16 +204,21 @@ export async function inspectWebArchive(bytes: Uint8Array): Promise<WebArchivePr
   const manifest = JSON.parse(decoder.decode(files['manifest.json'])) as WebManifest;
   if (typeof manifest !== 'object' || manifest === null) throw new Error('Неверный манифест архива.');
   if ('formatVersion' in manifest) throw new Error('Это архив Android. Его перенос подключается отдельно; текущие данные не изменены.');
-  const hasNative = manifest.version === 2;
+  const hasNative = manifest.version === 2 || manifest.version === 4;
   const payloadCount = hasNative ? 2 : 1;
-  if (manifest.format !== 'fableshot-web-archive' || (manifest.version !== 1 && !hasNative) || typeof manifest.appVersion !== 'string' ||
+  if (manifest.format !== 'fableshot-web-archive' || (![1, 2, 3, 4].includes(manifest.version)) || typeof manifest.appVersion !== 'string' ||
     typeof manifest.createdAt !== 'string' || !Number.isFinite(Date.parse(manifest.createdAt)) ||
     !Array.isArray(manifest.payloads) || manifest.payloads.length !== payloadCount || Object.keys(files).length !== payloadCount + 1 ||
     (!hasNative && bytes.length > MAX_WEB_ONLY_BYTES)) throw new Error('Неподдерживаемый формат архива.');
   const payload = manifest.payloads[0];
   const content = files[payloadPath];
   if (!content || content.length > MAX_UNPACKED_BYTES || payload?.path !== payloadPath || payload.bytes !== content.length || payload.sha256 !== await archiveDigest(content)) throw new Error('Размер или контрольная сумма архива не совпадают.');
-  const records: unknown = JSON.parse(decoder.decode(content));
+  const rawRecords: unknown = JSON.parse(decoder.decode(content));
+  if ((manifest.version === 3 || manifest.version === 4) &&
+    (!rawRecords || typeof rawRecords !== 'object' || !DATA_KEYS.every(key => Object.hasOwn(rawRecords, key)))) {
+    throw new Error('Неполный состав нового архива.');
+  }
+  const records = normalizeRecords(rawRecords);
   const summary = validateArchiveRecords(records);
   const reference = nativeArchiveReference(records as DataRecords);
   const nativeSource = files[nativePath];
@@ -233,6 +252,7 @@ export function captureArchiveState(allowInvalid = false): { records: DataRecord
 }
 
 export function replaceArchiveRecords(records: DataRecords, expected: { records: DataRecords; token: string }, source?: Pick<Storage, 'getItem' | 'setItem'>): Promise<void> | void {
+  records = normalizeRecords(records);
   validateArchiveRecords(records);
   if (Object.keys(expected.records).length !== DATA_KEYS.length || !DATA_KEYS.every(key => Object.hasOwn(expected.records, key)) ||
     Object.values(expected.records).some(value => value !== null && typeof value !== 'string')) throw new Error('Неверный снимок текущих данных.');
@@ -264,5 +284,5 @@ export function lastRecovery(source?: Pick<Storage, 'getItem'>): { savedAt: stri
   if (raw === null) return null;
   const value = JSON.parse(raw);
   if (value?.version !== 1 || typeof value.savedAt !== 'string' || !Number.isFinite(Date.parse(value.savedAt))) throw new Error('Резервная копия повреждена.');
-  return { savedAt: value.savedAt, records: value.records, summary: validateArchiveRecords(value.records) };
+  return { savedAt: value.savedAt, records: normalizeRecords(value.records), summary: validateArchiveRecords(value.records) };
 }

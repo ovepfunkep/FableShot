@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { exchangeBrowserRoom } from './browser-room-probe.ts';
 import type { GroupSeriesRevision, GroupSeriesTransport } from './group-series.ts';
 
-type RoomCapabilities = { cg3?: boolean; pg1?: boolean; shotPositions?: boolean };
+type RoomCapabilities = { cg3?: boolean; pg1?: boolean; shotPositions?: boolean; tableV2?: boolean };
 export type RoomStatus = RoomCapabilities & { invitation?: string; roomId?: string; checks?: number; acceptedSeries?: number;
   participantCount?: number; finishedCount?: number; roomName?: string; restorable?: boolean; finalizedAt?: number; trainingCompletion?: true };
 export type RoomMembership = RoomCapabilities & { roomId: string; entryId: string; invitation: string; publicKey: string; privateKey: string; displayName?: string; roomName?: string };
@@ -51,7 +51,7 @@ export async function createRoomMembership(invitation: string, name = '', roomNa
   ]);
   return { roomId: hex(room), entryId: hex(await crypto.subtle.digest('SHA-256', publicKey)), invitation,
     publicKey: encode(publicKey), privateKey: encode(privateKey), displayName: name.trim().slice(0, 60) || undefined, roomName,
-    cg3: capabilities.cg3, pg1: capabilities.pg1, shotPositions: capabilities.shotPositions };
+    cg3: capabilities.cg3, pg1: capabilities.pg1, shotPositions: capabilities.shotPositions, tableV2: capabilities.tableV2 };
 }
 
 export function saveRoomMembership(value: RoomMembership) {
@@ -80,8 +80,9 @@ async function signedRoomRequest(value: RoomMembership, operation: object) {
     ? roomBridge.publish({ invitation: value.invitation, ...request }) : exchangeBrowserRoom(value.invitation, request);
 }
 
-export async function announceRoomEntry(value: RoomMembership, bowCategory: string | null) {
-  const receipt = await signedRoomRequest(value, { action: 'join', displayName: value.displayName, bowCategory });
+export async function announceRoomEntry(value: RoomMembership, bowCategory: string | null, category?: 'male' | 'female') {
+  const receipt = await signedRoomRequest(value, { action: 'join', displayName: value.displayName, bowCategory,
+    ...(value.tableV2 && category ? { category } : {}) });
   if (!receipt || typeof receipt !== 'object' || !('joined' in receipt) || receipt.joined !== value.entryId) {
     throw new Error('Комната не подтвердила вход.');
   }
@@ -101,7 +102,8 @@ export function roomTransport(entryId: string): GroupSeriesTransport {
     const result = operation.result;
     return signedRoomRequest(value, { ...operation, result: result && { ...result, spread: value.cg3 ? result.spread : undefined,
       progressBase: value.pg1 ? result.progressBase : undefined,
-      shotPositions: value.shotPositions ? result.shotPositions : undefined },
+      shotPositions: value.shotPositions ? result.shotPositions : undefined,
+      table: value.tableV2 ? result.table : undefined },
       ...(value.roomName && value.displayName ? { displayName: value.displayName } : {}) });
   } };
 }

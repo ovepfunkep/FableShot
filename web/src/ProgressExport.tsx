@@ -48,7 +48,7 @@ export function ProgressExport({ entries, period, onClose }: { entries: readonly
     } finally { setBusy(false); }
   }
   return <BottomSheet title="Отчёт по выборке" tag="progress-export" onClose={onClose} onDismissRequest={() => !busy}>
-    <p>Выбрано тренировок: {entries.length}. В отчёт войдут все условия этих тренировок.</p>
+    <p>Выбрано тренировок: {entries.length}. В отчёт войдут только выбранные тренировки и серии.</p>
     <div className="report-export-actions" role="group" aria-label="Формат отчёта">
       {formats.map(item => <button type="button" key={item.id} aria-pressed={format === item.id}
         disabled={busy} onClick={() => setFormat(item.id)}>{item.title}</button>)}

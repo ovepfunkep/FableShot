@@ -1,5 +1,13 @@
 /* FableTheme.kt uses separate colors for highlighted text and filled actions. */
 html[data-theme-appearance] {
+  /* Competition gold is independent of the selected theme's action accent. */
+  --tournament-gold: light-dark(#805300, #ffe09a);
+  --tournament-border: light-dark(#c7983c, #ae843d);
+  --tournament-gradient: linear-gradient(125deg, #3c2c14 0%, #695022 52%, #352a1b 100%);
+  --tournament-muted: light-dark(#705726, #e1cc9e);
+  --analytics-yellow: light-dark(#986500, #f8d45d);
+  --analytics-dot: light-dark(#f5bc29, #f8d45d);
+  --analytics-wash: light-dark(#fff6d8, #3c321b);
   --score-ten: #ffe15d;
   --score-ten-glow: #ffc6438c;
   color: var(--ink);
@@ -55,6 +63,7 @@ html[data-theme-appearance="dark"] {
 }
 html[data-theme-appearance="light"] {
   color-scheme: light;
+  --tournament-gradient: linear-gradient(125deg, #fff8df 0%, #f9e5ad 52%, #fffbeb 100%);
   --ink: #17221b;
   --muted: #59675c;
   --edge: #d7dfd4;

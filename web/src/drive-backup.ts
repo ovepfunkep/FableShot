@@ -73,8 +73,8 @@ function readAutoBackup() {
 }
 export const autoBackupEnabled = () => state.autoBackup;
 export function backupIncludesArchived() {
-  try { return localStorage.getItem(archivePreferenceKey) === 'true'; }
-  catch { return false; }
+  try { return localStorage.getItem(archivePreferenceKey) !== 'false'; }
+  catch { return true; }
 }
 
 export function setBackupIncludesArchived(enabled: boolean) {

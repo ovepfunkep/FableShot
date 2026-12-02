@@ -10,8 +10,11 @@ import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { statisticVisible } from './statistics-visibility.ts';
 import { compactProgress } from './progress-scoring.ts';
 import { timelineDate } from './progress-timeline.ts';
+import { CALENDAR_PERIODS, homeActivityCounts } from './diary-history.ts';
+import type { CalendarPeriod } from './diary-history.ts';
+import { ChoicePicker } from './ChoicePicker.tsx';
 import { scoreOutline } from './score-appearance.ts';
-import { tournamentTitle, upcomingTournament } from './tournaments.ts';
+import { tournamentLinks, tournamentTitle, upcomingTournament } from './tournaments.ts';
 import type { Tournament } from './tournaments.ts';
 import './journal-shell.css';
 
@@ -30,6 +33,7 @@ const paths = {
   distance: 'M3 12h18M7 8l-4 4 4 4m10-8 4 4-4 4M3 4v2m18-2v2',
   arrow: 'M4 20 20 4m-7 0h7v7M4 15v5h5',
   calendar: 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-11 4h2m3 0h2m-7 3h2',
+  trophy: 'M7 3h10v7a5 5 0 0 1-10 0V3ZM7 5H3v3a4 4 0 0 0 4 4m10-7h4v3a4 4 0 0 1-4 4M12 15v5m-4 1h8',
   spark: 'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z',
   start: 'M4 20 20 4m-6 0h6v6M5 13v6h6m-3-9v6h6',
   edit: 'm4 16 12-12 4 4L8 20H4zm9-9 4 4',
@@ -157,7 +161,7 @@ function PracticeTimelineViewport({ children }: { children: ReactNode }) {
   </div>;
 }
 
-function PracticeTimeline({ recent, onOpen }: { recent: readonly DiaryEntry[]; onOpen: (id: string) => void }) {
+function PracticeTimeline({ recent, onOpen, tournamentIds }: { recent: readonly DiaryEntry[]; onOpen: (id: string) => void; tournamentIds: ReadonlySet<string> }) {
   const { preferences } = useTrainingPreferences();
   const showResult = statisticVisible(preferences, 'result');
   const showAverage = statisticVisible(preferences, 'average');
@@ -200,14 +204,16 @@ function PracticeTimeline({ recent, onOpen }: { recent: readonly DiaryEntry[]; o
           const progress = statisticVisible(preferences, 'progress_score') ? compactProgress(entry.practice) : null;
           const description = [showResult && score, showAverage && `средний ${average}`,
             showVolume && `${shots.length} стрел`, progress && `прогресс ${progress.text}`].filter(Boolean).join(', ');
-          return <li key={entry.id} className="journal-timeline-entry">
+          return <li key={entry.id} className="journal-timeline-entry" data-tournament={tournamentIds.has(entry.id) || undefined}>
             <div className="journal-timeline-point" style={{ left: position(index) }}>
               {monthChanged(index) && <span className="journal-timeline-month" aria-hidden="true">{monthName.format(entry.date)}</span>}
               <time dateTime={entry.localDate}>{entry.date.getDate()}</time>
               <button type="button" data-testid="home-practice-session" onClick={() => onOpen(entry.id)}
+                data-tournament={tournamentIds.has(entry.id) || undefined}
                 data-score-outline={outline !== undefined || undefined}
                 style={outline ? { '--score-outline': outline } as CSSProperties : undefined}
-                aria-label={`Открыть тренировку, ${fullDate.format(entry.date)}. ${description}`}>
+                aria-label={`Открыть ${tournamentIds.has(entry.id) ? 'турнир' : 'тренировку'}, ${fullDate.format(entry.date)}. ${description}`}>
+                {tournamentIds.has(entry.id) && <span className="journal-tournament-corner" aria-hidden="true"><JournalGlyph name="trophy" /></span>}
                 {showResult && <strong>{score}</strong>}
                 {(showAverage || progress) && <span className="journal-timeline-secondary">
                   {showAverage && average}{progress && <em data-progress-tone={progress.tone}>{progress.text}</em>}
@@ -227,7 +233,7 @@ function PracticeTimeline({ recent, onOpen }: { recent: readonly DiaryEntry[]; o
   </section>;
 }
 
-export function JournalHome({ active, paused, recent, practiceCount, arrowCount, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onHistory, onEquipment,
+export function JournalHome({ active, paused, recent, practiceCount, arrowCount, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onEquipment,
   tournaments, activeId, onTournament }: {
   active: boolean;
   paused?: boolean;
@@ -246,7 +252,8 @@ export function JournalHome({ active, paused, recent, practiceCount, arrowCount,
   activeId?: string;
   onTournament: (item: NonNullable<ReturnType<typeof upcomingTournament>>) => void;
 }) {
-  const { preferences } = useTrainingPreferences();
+  const { preferences, update } = useTrainingPreferences();
+  const [periodSaving, setPeriodSaving] = useState(false);
   const localDay = () => new Intl.DateTimeFormat('sv-SE').format(new Date());
   const [today, setToday] = useState(localDay);
   useEffect(() => {
@@ -257,9 +264,21 @@ export function JournalHome({ active, paused, recent, practiceCount, arrowCount,
     return () => { window.clearInterval(interval); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, []);
   const tournament = upcomingTournament(tournaments, today, activeId);
+  const period = preferences.homeActivityPeriod ?? 0;
+  const periodLabel = period === 0 ? 'За всё время' : period === 365 ? 'За год' : period === 30 ? 'За месяц' : 'За неделю';
+  const totals = period === 0 ? { trainings: practiceCount, arrows: arrowCount } : homeActivityCounts(recent, period, today);
+  async function changePeriod(next: CalendarPeriod) {
+    if (periodSaving || next === period) return;
+    setPeriodSaving(true);
+    try { await update({ ...preferences, homeActivityPeriod: next }); }
+    finally { setPeriodSaving(false); }
+  }
+  function cyclePeriod() {
+    void changePeriod(CALENDAR_PERIODS[(CALENDAR_PERIODS.findIndex(item => item.value === period) + 1) % CALENDAR_PERIODS.length].value);
+  }
   return <div className="journal-home" data-testid="home-screen">
     <section className="journal-home-hero" data-testid="home-hero">
-      <p className="journal-home-eyebrow">{active ? 'В процессе' : 'Время для себя'}</p>
+      <p className="journal-home-eyebrow" hidden>{active ? 'В процессе' : 'Время для себя'}</p>
       <h2>{active ? 'Продолжим тренировку?' : 'Привычная тренировка'}</h2>
       <HomeConditions conditions={conditions} onEquipment={onEquipment} />
       <div className="journal-home-training-actions">
@@ -280,12 +299,23 @@ export function JournalHome({ active, paused, recent, practiceCount, arrowCount,
       <b>{tournament.days ? <>{tournament.days}<small>{new Intl.PluralRules('ru').select(tournament.days) === 'one' ? 'день' :
         new Intl.PluralRules('ru').select(tournament.days) === 'few' ? 'дня' : 'дней'}</small></> : tournament.canContinue ? 'Продолжить' : 'Начать'}</b>
     </button>}
-    {statisticVisible(preferences, 'volume') && <section className="journal-home-totals" data-testid="home-all-time-totals" aria-label="Всего за всё время">
-      <div className="journal-home-card"><JournalGlyph name="target" /><span><strong>{arrowCount.toLocaleString('ru-RU')}</strong>Стрел</span></div>
-      <button type="button" className="journal-home-card journal-home-history" onClick={onHistory} aria-label="Открыть историю тренировок">
-        <JournalGlyph name="calendar" /><span><strong>{practiceCount.toLocaleString('ru-RU')}</strong>Тренировок</span>
-      </button>
+    {statisticVisible(preferences, 'volume') && <section className="journal-home-activity" data-testid="home-all-time-totals" aria-label={`Активность · ${periodLabel}`}>
+      <header className="journal-home-activity-header"><h2 className="sr-only">Моя активность</h2>
+        <ChoicePicker label="Период активности" testId="home-activity-period" variant="ghost" disabled={periodSaving} value={String(period)}
+          options={CALENDAR_PERIODS.map(item => ({ value: String(item.value), label: item.value === 0 ? 'За всё время' : item.value === 365 ? 'За год' : item.value === 30 ? 'За месяц' : 'За неделю' }))}
+          onChange={value => { const next = CALENDAR_PERIODS.find(item => String(item.value) === value); if (next) void changePeriod(next.value); }} />
+      </header>
+      <div className="journal-home-totals" aria-live="polite">
+        <button type="button" className="journal-home-card journal-home-arrows" data-testid="home-arrow-count" disabled={periodSaving}
+          onClick={cyclePeriod} aria-label={`Стрел: ${totals.arrows}. ${periodLabel}. Сменить период`}>
+          <JournalGlyph name="arrow" /><span><strong>{totals.arrows.toLocaleString('ru-RU')}</strong>Стрел</span>
+        </button>
+        <button type="button" className="journal-home-card journal-home-history" data-testid="home-training-count" disabled={periodSaving}
+          onClick={cyclePeriod} aria-label={`Тренировок: ${totals.trainings}. ${periodLabel}. Сменить период`}>
+          <JournalGlyph name="target" /><span><strong>{totals.trainings.toLocaleString('ru-RU')}</strong>Тренировок</span>
+        </button>
+      </div>
     </section>}
-    <PracticeTimeline recent={recent} onOpen={onOpen} />
+    <PracticeTimeline recent={recent} onOpen={onOpen} tournamentIds={new Set(tournamentLinks(tournaments).keys())} />
   </div>;
 }

@@ -3,6 +3,7 @@ import { openHistoryEntry, openTraining } from './journal-navigation.ts';
 import { appendShot, applyConditions, completePractice, emptyPractice } from '../src/practice.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 import type { Diary } from '../src/persistence.ts';
+import { readDiary } from './stored-journal.ts';
 
 test('a new practice keeps its comparison numbers after editing a source and reopening', async ({ page }) => {
   const conditions = { ...DEFAULT_CONDITIONS, equipment: {
@@ -64,6 +65,7 @@ test('a new practice keeps its comparison numbers after editing a source and reo
   await page.getByTestId('shot-1').click();
   await page.getByRole('button', { name: 'Отметить промах', exact: true }).click();
   await page.getByTestId('next-end').click();
+  await expect.poll(async () => (await readDiary(page)).entries.find(entry => entry.id === 'source-3')?.practice.rounds.flatMap(round => round.series).flatMap(series => series.shots).some(shot => shot.points === 0)).toBe(true);
   await page.reload();
   await openHistoryEntry(page);
   await expect(page.getByTestId('progress-score-value')).toHaveText('+100%');

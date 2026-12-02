@@ -7,7 +7,6 @@ on:
       - main
     paths:
       - 'web/**'
-      - 'android/app/src/main/res/drawable-nodpi/fableshot_icon.png'
       - '.github/workflows/android-ci.yml'
   workflow_dispatch:
 

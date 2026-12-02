@@ -1,9 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { openSettingsCategory } from './journal-navigation.ts';
 
+// These scenarios use a synthetic GitHub endpoint, not the machine's network.
+// Block service workers so Playwright can intercept cross-origin requests.
+test.use({ serviceWorkers: 'block' });
+const cors = { 'access-control-allow-origin': '*' };
+
 test('Android rechecks when Home becomes active and opens release notes or the APK only on request', async ({ page }) => {
   const url = 'https://github.com/ovepfunkep/FableShot/releases/download/v0.30.0/FableShot-android-45.apk';
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
     Object.assign(window, {
       androidBridge: {},
       Capacitor: {
@@ -21,14 +27,14 @@ test('Android rechecks when Home becomes active and opens release notes or the A
   let historyRequests = 0;
   await page.route('https://api.github.com/repos/ovepfunkep/FableShot/releases/latest', async route => {
     checks++;
-    await route.fulfill({ json: {
+    await route.fulfill({ headers: cors, json: {
       tag_name: 'v0.30.0', draft: false, prerelease: false, body: 'Текст одного релиза',
       assets: [{ name: 'FableShot-android-45.apk', state: 'uploaded', browser_download_url: url }],
     } });
   });
   await page.route('https://api.github.com/repos/ovepfunkep/FableShot/contents/web/src/web-release-history.json?ref=v0.30.0', async route => {
     historyRequests++;
-    await route.fulfill({ json: [
+    await route.fulfill({ headers: cors, json: [
       { code: 45, highlights: ['Новый отчёт'] },
       { code: 44, highlights: ['Возможность из пропущенного выпуска'] },
       { code: 35, highlights: ['Изменение уже установленной версии'] },
@@ -83,6 +89,7 @@ test('Android rechecks when Home becomes active and opens release notes or the A
 
 test('release notifications are optional and open verified notes after returning to Home', async ({ page }) => {
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
     const storage = sessionStorage;
     const methods = (names: string[]) => names.map(name => ({ name, rtype: 'promise' }));
     Object.assign(window, { androidBridge: {}, Capacitor: {
@@ -103,11 +110,11 @@ test('release notifications are optional and open verified notes after returning
   });
   let published = false;
   await page.route('https://api.github.com/repos/ovepfunkep/FableShot/releases/latest', route => published
-    ? route.fulfill({ json: { tag_name: 'v0.31.0', draft: false, prerelease: false,
+    ? route.fulfill({ headers: cors, json: { tag_name: 'v0.31.0', draft: false, prerelease: false,
       assets: [{ name: 'FableShot-android-75.apk', state: 'uploaded', browser_download_url: 'https://github.com/ovepfunkep/FableShot/releases/download/v0.31.0/FableShot-android-75.apk' }] } })
-    : route.fulfill({ status: 404 }));
+    : route.fulfill({ headers: cors, status: 404 }));
   await page.route('https://api.github.com/repos/ovepfunkep/FableShot/contents/web/src/web-release-history.json?ref=v0.31.0', route =>
-    route.fulfill({ json: [{ code: 75, highlights: ['Новый выпуск'] }] }));
+    route.fulfill({ headers: cors, json: [{ code: 75, highlights: ['Новый выпуск'] }] }));
   await page.goto('./');
   await expect(page.locator('html')).toHaveAttribute('data-push-offered', 'true');
   await page.getByTestId('open-settings').click();
