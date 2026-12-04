@@ -1,6 +1,18 @@
 import { useEffect, useRef } from 'react';
 import type { PointerEvent } from 'react';
 
+export function nearestChartNote<T extends { x: number }>(position: number, resultX: number, notes: readonly T[]): T | undefined {
+  let distance = Math.abs(resultX - position);
+  let nearest: T | undefined;
+  for (const note of notes) {
+    const noteDistance = Math.abs(note.x - position);
+    if (noteDistance >= distance) continue;
+    nearest = note;
+    distance = noteDistance;
+  }
+  return nearest;
+}
+
 export function useChartScrub<T extends Element>(select: (x: number) => void, scroll?: (direction: number) => void) {
   const gesture = useRef<{ id: number; x: number; y: number; horizontal: boolean } | null>(null);
   const latest = useRef({ select, scroll });

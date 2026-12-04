@@ -1,5 +1,6 @@
-import { lazy, StrictMode, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { flyScore } from './score-flight.ts';
 import { AndroidUpdateCard } from './AndroidUpdateCard.tsx';
 import { useAndroidUpdates } from './android-updates.ts';
 import { createRoot } from 'react-dom/client';
@@ -15,6 +16,7 @@ import type { CleanSeriesMotion, ShotMotionEvent } from './ShotMotion.tsx';
 import { SHOT_FEEDBACK_MS } from './ShotMotion.tsx';
 import { supportsAppScale } from './native-app-scale.ts';
 import { TechniqueWindow } from './TechniqueWindow.tsx';
+import { TechniqueFocusOverlay } from './TechniqueFocusOverlay.tsx';
 import type { TechniqueSelection } from './technique.ts';
 import { TechniqueSettingsProvider } from './TechniqueSettings.tsx';
 import { StagePicker } from './StagePicker.tsx';
@@ -202,6 +204,9 @@ function App() {
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const motionId = useRef(0);
+  const scoreFlightLayer = useRef<HTMLDivElement>(null);
+  const pendingFlights = useRef(new Map<Shot, { layer: HTMLDivElement; origin: { x: number; y: number } }>());
+  const [flyingShots, setFlyingShots] = useState<readonly Shot[]>([]);
   const [shotFeedback, setShotFeedback] = useState<(ShotMotionEvent & { sessionId: string; seriesId: number }) | null>(null);
   const cleanSeriesMilestones = useRef(new Map<string, number>());
   const firstTens = useRef(new Set<string>());
@@ -217,6 +222,8 @@ function App() {
   const [timerOpen, setTimerOpen] = useState(false);
   const [lensSettingsOpen, setLensSettingsOpen] = useState(false);
   const [techniqueOpen, setTechniqueOpen] = useState(false);
+  const [focusDirect, setFocusDirect] = useState(false);
+  const [quickNote, setQuickNote] = useState(false);
   const [memoSnapshot, setMemoSnapshot] = useState<TechniqueSelection | null>(null);
 
   useEffect(() => {
@@ -756,6 +763,22 @@ function App() {
     }
   }, [suggestRound]);
   const showTrainingMotion = page === 'training' && preferences.animations && !preferences.hideScores && !editing;
+  useLayoutEffect(() => {
+    // The diary write can finish before React commits the saved shot and expands its row.
+    // Start only once both the destination and its hidden score are in the committed strip.
+    for (const [shot, { layer, origin }] of pendingFlights.current) {
+      const reveal = () => setFlyingShots(previous => previous.filter(item => item !== shot));
+      if (layer !== scoreFlightLayer.current) {
+        pendingFlights.current.delete(shot);
+        reveal();
+        continue;
+      }
+      const index = shots.indexOf(shot);
+      if (index < 0 || !flyingShots.includes(shot)) continue;
+      pendingFlights.current.delete(shot);
+      flyScore(layer, index, shot.code, origin, reveal);
+    }
+  });
   useEffect(() => {
     if (reportWasVisible.current && page !== 'report') setFinishMoment(null);
     reportWasVisible.current = page === 'report';
@@ -808,7 +831,8 @@ function App() {
     return arrows === shotStripCapacity(0, previousVolume) ? 'jump' : 'glint';
   }
 
-  async function mark(shot: Shot) {
+  async function mark(shot: Shot, screenPoint?: { x: number; y: number }) {
+    const flightLayer = scoreFlightLayer.current;
     if (pendingShot) return;
     if (editing) {
       const updated = { ...editing.shot, ...shot };
@@ -817,6 +841,11 @@ function App() {
       setEdit({ ...editing, shot: updated });
     }
     else if (canAppend) {
+      const animate = !!screenPoint && !!flightLayer && canPlayTrainingMotion();
+      if (animate) {
+        pendingFlights.current.set(shot, { layer: flightLayer, origin: screenPoint });
+        setFlyingShots(previous => [...previous, shot]);
+      }
       // The shot is stored before the number picker opens. Keep its current camera until the picker closes.
       if (autoSpot && numbering) focusSpot(focusedSpot);
       let index = -1;
@@ -828,7 +857,13 @@ function App() {
       });
       const stored = diaryRef.current?.entries.find(item => item.id === sessionId)?.practice;
       const savedShots = stored && findSeries(stored, series.id)?.series.shots;
-      if (index < 0 || !saved || !savedShots || savedShots[index] !== shot) return;
+      if (index < 0 || !saved || !savedShots || savedShots[index] !== shot) {
+        if (animate) {
+          pendingFlights.current.delete(shot);
+          setFlyingShots(previous => previous.filter(item => item !== shot));
+        }
+        return;
+      }
       acknowledgeTargetGuide();
       const cleanSeries = cleanSeriesMotion(index, savedShots);
       if (preferences.haptics) performTrainingHaptic();
@@ -986,17 +1021,17 @@ function App() {
   const timerWindow = timerOpen && timer.settings && <PracticeTimerWindow state={timer.state} settings={timer.settings}
     onToggle={timer.toggle} onAdvance={timer.advance} onReset={timer.reset} onSelectPhase={timer.select} onSave={timer.save} onClose={() => setTimerOpen(false)} />;
   const notesWindow = notesScope && entry && <DiaryNotesSheet notes={entry.notes ?? []} scope={notesScope}
-    includeConditionNotes={page === 'report'}
-    readOnly={!!entry.deletedAt} onClose={() => setNotesScope(null)} onSave={notes => writeDiary(previous => ({
+    includeConditionNotes={page === 'report'} initialNew={quickNote}
+    readOnly={!!entry.deletedAt} onClose={() => { setNotesScope(null); setQuickNote(false); }} onSave={notes => writeDiary(previous => ({
       ...previous, entries: previous.entries.map(item => item.id === entry.id ? { ...item, notes } : item),
     }))} />;
   const technique = setup ? setupMemo : practice.techniqueUses?.at(-1)?.selection ?? null;
-  const techniqueWindow = techniqueOpen && <TechniqueWindow initial={memoSnapshot ?? technique} readOnly={completed || memoSnapshot !== null} onClose={() => { setTechniqueOpen(false); setMemoSnapshot(null); }}
+  const techniqueWindow = techniqueOpen && <TechniqueWindow initial={memoSnapshot ?? technique} openFocus={focusDirect} readOnly={completed || memoSnapshot !== null} onClose={() => { setTechniqueOpen(false); setMemoSnapshot(null); setFocusDirect(false); }}
     onPublication={publication => void recordPublication(publication)}
     onSelect={async selection => {
-      if (setup) { setSetupMemo(selection); setTechniqueOpen(false); return true; }
+      if (setup) { setSetupMemo(selection); setTechniqueOpen(false); setFocusDirect(false); return true; }
       const success = await update(previous => bindTechnique(previous, selection));
-      if (success) setTechniqueOpen(false);
+      if (success) { setTechniqueOpen(false); setFocusDirect(false); }
       return success;
     }} />;
   const rankWindow = rankReference
@@ -1280,7 +1315,7 @@ function App() {
       {supportsAppScale() && <div className="settings-panel"><TrainingPreferenceControls keys={['useSystemScale']} /></div>}
     </>}
     motion={<div className="settings-panel">
-      <TrainingPreferenceControls keys={['animations', 'celebrationEffects', 'haptics']} />
+      <TrainingPreferenceControls keys={['animations', 'scoreFlight', 'celebrationEffects', 'haptics']} />
       {achievementPreference}
     </div>}
     training={<div className="settings-panel"><LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} />} /><TrainingPreferenceControls keys={['keepAwake', 'trainingOnLockScreen', 'hideScores', 'showAchievementsDuringInput']} /><TripleTargetControls /></div>}
@@ -1452,6 +1487,7 @@ function App() {
   const numberTarget = pendingShot ?? (numberEditOpen ? editing : null);
 
   return <main className="practice" data-testid={seriesEditor ? 'history-shot-editor' : 'training-screen'}>
+    {showTrainingMotion && preferences.scoreFlight !== false && <div key={`${sessionId}:${series.id}`} ref={scoreFlightLayer} className="score-flight-layer" aria-hidden="true" />}
     {offlineLabel}
     <header className="topbar">
       <button type="button" className="icon-button"
@@ -1499,6 +1535,7 @@ function App() {
       roundRank={currentRanks && <RankTag rank={currentRanks.round} testId="rank-round" onOpen={() => setRankScope({ kind: 'round', id: round.id })} />}
       seriesRank={currentRanks && <RankTag rank={currentRanks.series} testId="rank-series" onOpen={() => setRankScope({ kind: 'series', id: series.id })} />} />}
     <TrainingShotStrip key={series.id} shots={shots} previousVolume={previousVolume} selected={editing?.index ?? null}
+      flyingShots={showTrainingMotion && preferences.scoreFlight !== false ? flyingShots : undefined}
       entering={!editing && canAppend ? shots.length : null} onPick={chooseShot}
       feedback={activeShotFeedback} direction={seriesTransition?.id === series.id ? seriesTransition.direction : undefined}
       removing={activeRemovedMarker?.index} />
@@ -1515,6 +1552,9 @@ function App() {
       inputEnabled={canInput} panOnly={seriesEditor && !editing} onShot={mark}
       feedback={activeShotFeedback}
       removed={activeRemovedMarker}
+      accessory={!seriesEditor && !completed && !past && entry && <TechniqueFocusOverlay selection={technique}
+        onOpen={async () => { if (await saveEdit()) { setFocusDirect(true); setTechniqueOpen(true); } }}
+        onNote={async () => { if (await saveEdit()) { setQuickNote(true); setNotesScope({ seriesId: series.id }); } }} />}
       onBlockedTap={suggestRound ? pulseNextRound : undefined} />
     {error}
     <TrainingFooter mainText={mainText} newRound={nextIsRound} showPrevious={!seriesEditor}

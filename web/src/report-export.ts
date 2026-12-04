@@ -13,6 +13,7 @@ import { elapsedTrainingTime, formatTrainingTime, reportedTrainingStart } from '
 import { groupAchievementGrants } from './achievement-ledger.ts';
 import type { AchievementGrant } from './achievement-ledger.ts';
 import type { StatisticFeature } from './statistics-visibility.ts';
+import { techniqueFocusItems } from './technique.ts';
 
 export const REPORT_CSV_COLUMNS = ['format', 'record_type', 'session_id', 'session_revision', 'title', 'local_date',
   'time_zone', 'time_source', 'source', 'block_id', 'block_number', 'mode', 'distance_m', 'target_profile',
@@ -131,7 +132,7 @@ export function reportSnapshot(entry: DiaryEntry, category: RankCategory | null,
     distributionView: details.distributionView === 'pie' ? 'pie' as const : 'mosaic' as const,
     rankCoverage: exerciseRankCoverage(rank),
     duration: duration === null ? null : `${formatTrainingTime(duration)}${entry.trainingTime?.partial ? ' · учтённое время' : ''}`,
-    focus: [focus?.focus1, focus?.focus2].filter((value): value is string => !!value),
+    focus: techniqueFocusItems(focus).map(item => item.text),
     records: entry.personalRecords ?? [], achievements: groupAchievementGrants(details.grants ?? []),
     numberedArrows: buildNumberedArrowAnalysis(rounds.flatMap(round => round.series)),
     disabledStatistics: details.disabledStatistics ?? [],

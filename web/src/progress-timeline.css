@@ -13,7 +13,7 @@
 .progress-timeline-scale { position: relative; height: 148px; color: var(--muted); font-size: .7rem; text-align: right; }
 .progress-timeline-scale > span { position: absolute; inset-inline-end: 0; transform: translateY(-50%); }
 .progress-timeline-scroll { min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
-.progress-timeline-svg { display: block; max-width: none; height: 184px; overflow: hidden; }
+.progress-timeline-svg { display: block; max-width: none; overflow: hidden; }
 .progress-timeline-svg text { fill: var(--muted); font-size: 10px; }
 .progress-timeline-grid { stroke: var(--edge); stroke-width: 1; }
 .progress-timeline svg .progress-timeline-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
@@ -89,6 +89,7 @@
   .progress-training-row > button:first-child { grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: 5px; }
 }
 .progress-training-list { display: grid; gap: 6px; }
+.progress-training-scroll { display: grid; gap: 6px; max-height: 202px; overflow-y: auto; }
 .progress-training-list > h2 { margin: 0 0 4px; font-size: 1rem; }
 .progress-training-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; border: 1px solid var(--edge); border-radius: 14px; }
 .progress-training-row[data-selected="true"] { border-color: var(--accent); background: var(--accent-wash); }
@@ -97,3 +98,6 @@
 .progress-training-row time { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .progress-training-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .progress-training-row > button:last-child { text-align: center; font-size: 1.25rem; }
+.progress-timeline-selected:has(.important-note-reading) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+.progress-timeline-selected .important-note-reading { grid-column: 1 / -1; }
+.progress-timeline-selected .important-note-reading strong { font-size: .9rem; }

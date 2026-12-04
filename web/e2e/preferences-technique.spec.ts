@@ -1,6 +1,6 @@
 import { openTraining } from './journal-navigation.ts';
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 async function openSettings(page: Page) {
   await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
@@ -88,22 +88,37 @@ test('memo drafts, numbered subpoints and immutable training snapshot survive re
   await page.getByTestId('training-technique-open').click();
   await page.getByTestId('technique-create').click();
   await page.getByTestId('technique-title').fill('Спокойный выстрел');
-  await page.getByTestId('technique-add-step-0').click();
-  await page.getByTestId('technique-step-short').fill('Плечи расслаблены');
-  await page.getByRole('button', { name: 'Добавить подпункт' }).click();
+  await page.getByRole('button', { name: 'Добавить подпункт в 1', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Пункт 1.1', exact: true }).fill('Плечи расслаблены');
+  await page.getByRole('button', { name: 'Добавить подпункт в 1.1', exact: true }).click();
   const first = page.getByRole('textbox', { name: 'Подпункт 1.1.1', exact: true });
   await expect(first).toBeFocused();
   await first.fill('Проверить стойку\nВыдохнуть');
   await expect(page.getByRole('textbox', { name: 'Подпункт 1.1.2', exact: true })).toBeFocused();
-  await page.getByTestId('technique-step-done').click();
   await page.getByTestId('technique-back').click();
   await page.locator('[data-testid^="technique-draft-"]').click();
   await expect(page.getByTestId('technique-title')).toHaveValue('Спокойный выстрел');
   await page.getByTestId('technique-publish').click();
   await page.locator('[data-testid^="technique-read-"]').click();
   await expect(page.getByTestId('technique-reader')).toContainText('1.1.1 Проверить стойку');
-  await page.getByRole('button', { name: 'Фокус: выбрать', exact: true }).click();
-  await page.getByTestId('technique-apply').click();
+  await page.getByTestId('technique-select-focus').click();
+  await page.getByRole('checkbox', { name: '1.1 Плечи расслаблены', exact: true }).check();
+  await page.getByTestId('technique-focus-confirm').click();
+  await expect(page.getByTestId('technique-target-focus')).toContainText('Плечи расслаблены');
+  await expect(page.getByTestId('technique-target-focus')).not.toContainText('Проверить стойку');
+  await page.getByTestId('technique-target-focus').click();
+  await page.getByTestId('technique-focus-confirm').click({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
+  await page.getByTestId('conditions-advanced').click();
+  const showFocus = page.getByRole('checkbox', { name: 'Отображать фокус тренировки' });
+  await showFocus.uncheck();
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await expect(page.getByTestId('technique-target-focus')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
+  await page.getByTestId('conditions-advanced').click();
+  await showFocus.check();
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await expect(page.getByTestId('technique-target-focus')).toContainText('Плечи расслаблены');
   await expect(page.getByTestId('series-score')).toHaveText('10/10');
   await page.getByRole('button', { name: 'Статистика', exact: true }).click();
   await expect(page.getByTestId('report-technique-focus')).toContainText('Плечи расслаблены');
@@ -134,19 +149,18 @@ test('legacy memo lines remain editable, reorderable and repeatable', async ({ p
     phases: [{ id: 'phase-1', title: 'Подготовка', steps: [{ id: 'step-1', short: 'Проверка', detail: 'Стойка\r\nДыхание',
       children: '\nСтойка', visible: true, question: 'Проверить с тренером' }] }], discussed: null, change: '' }));
   await page.getByTestId('technique-paste-apply').click();
-  const step = page.getByTestId('technique-step-0-0');
-  await expect(step).toContainText('1.1.3 Стойка');
-  await step.click();
   const field = (index: number) => page.getByRole('textbox', { name: `Подпункт 1.1.${index}`, exact: true });
-  await expect(field(2)).toHaveValue('Дыхание');
-  await page.getByRole('button', { name: 'Порядок подпункта 1.1.2' }).click();
-  await page.getByRole('button', { name: 'Выше', exact: true }).click();
-  await expect(field(1)).toHaveValue('Дыхание');
-  await page.getByRole('button', { name: 'Удалить подпункт 1.1.2' }).click();
-  await expect(field(3)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Вернуть', exact: true }).click();
   await expect(field(3)).toHaveValue('Стойка');
-  await page.getByTestId('technique-step-done').click();
+  await expect(field(2)).toHaveValue('Дыхание');
+  await page.getByRole('button', { name: 'Порядок подпункт 1.1.2', exact: true }).click();
+  await page.getByRole('button', { name: '↑ Выше', exact: true }).click();
+  await expect(field(1)).toHaveValue('Дыхание');
+  await page.getByRole('button', { name: 'Порядок подпункт 1.1.2', exact: true }).click();
+  await page.getByRole('button', { name: 'Удалить пункт', exact: true }).click();
+  await page.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await expect(field(3)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Отменить действие', exact: true }).click();
+  await expect(field(3)).toHaveValue('Стойка');
   await page.getByTestId('technique-publish').click();
   await page.locator('[data-testid^="technique-read-"]').click();
   const reader = page.getByTestId('technique-reader');
@@ -154,4 +168,142 @@ test('legacy memo lines remain editable, reorderable and repeatable', async ({ p
   await expect(reader).toContainText('1.1.2 Стойка');
   await expect(reader).toContainText('1.1.3 Стойка');
   await expect(reader).toContainText('Проверить с тренером');
+});
+
+test('dragging diagonally between subpoints keeps the destination level', async ({ page }) => {
+  await page.goto('./');
+  await openTraining(page);
+  await page.getByTestId('training-technique-open').click();
+  await page.getByText('Импорт', { exact: true }).click();
+  await page.getByRole('button', { name: 'Вставить текст', exact: true }).click();
+  const step = (id: string, short: string, children = '') => ({ id, short, detail: '', children, visible: true, question: '' });
+  await page.getByTestId('technique-paste-text').fill(JSON.stringify({ schema: 1, title: 'Памятка', context: '', description: '',
+    phases: [
+      { id: 'moved', title: 'Подготовка', steps: [step('moved-child', 'Стойка')] },
+      { id: 'target', title: 'Выполнение', steps: [step('first', 'Хват'), step('middle', 'Дыхание', 'Выдох'), step('last', 'Выпуск')] },
+    ], discussed: null, change: '' }));
+  await page.getByTestId('technique-paste-apply').click();
+  await page.getByTestId('technique-tree').scrollIntoViewIfNeeded();
+
+  const target = page.locator('[data-tree-node="middle"]');
+  const preview = page.getByTestId('technique-drag-preview');
+  const subpointGrip = (await page.getByRole('button', { name: 'Порядок пункт 2.1', exact: true }).boundingBox())!;
+  const subpointTarget = (await target.boundingBox())!;
+  const gripX = subpointGrip.x + subpointGrip.width / 2;
+  await page.mouse.move(gripX, subpointGrip.y + subpointGrip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gripX - 80, subpointTarget.y + subpointTarget.height + 2);
+  await expect(preview.getByText('После 2.2', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-drop-edge="after"]').getByRole('textbox')).toHaveValue('Выдох');
+  await page.mouse.up();
+  await expect(page.getByTestId('technique-node-2-2')).toHaveValue('Хват');
+  await expect(page.getByTestId('technique-node-2-1-1')).toHaveValue('Выдох');
+  await page.getByRole('button', { name: 'Отменить действие', exact: true }).click();
+  await expect(page.getByTestId('technique-node-2-1')).toHaveValue('Хват');
+
+  const handle = (await page.getByRole('button', { name: 'Порядок фаза 1', exact: true }).boundingBox())!;
+  const box = (await target.boundingBox())!;
+  const x = handle.x + handle.width / 2;
+  await page.mouse.move(x, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + box.height * .85);
+  await expect(preview).toContainText('После 2.2');
+  await expect(page.locator('[data-drop-edge="after"]').getByRole('textbox')).toHaveValue('Выдох');
+  await page.mouse.move(x - 80, box.y + box.height * .5);
+  await expect(preview).toContainText('Вложить в 2.2');
+  await expect(target).toHaveAttribute('data-nest-target', 'true');
+  await page.mouse.move(x, box.y + box.height * .15);
+  await expect(preview).toContainText('Перед 2.2');
+  await expect(target).toHaveAttribute('data-drop-edge', 'before');
+  await page.mouse.move(x - 80, box.y + box.height * .85);
+  await expect(preview.getByText('После 2.2', { exact: true })).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByTestId('technique-node-1-3')).toHaveValue('Подготовка');
+  await expect(page.getByTestId('technique-node-1-3-1')).toHaveValue('Стойка');
+  await expect(page.getByTestId('technique-node-1-4')).toHaveValue('Выпуск');
+});
+
+test('touch dragging previews the actual branch destination and commits only on drop', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Touch input uses the Chromium DevTools protocol');
+  await page.goto('./');
+  await openTraining(page);
+  await page.getByTestId('training-technique-open').click();
+  await page.getByText('Импорт', { exact: true }).click();
+  await page.getByRole('button', { name: 'Вставить текст', exact: true }).click();
+  await page.getByTestId('technique-paste-text').fill(JSON.stringify({ schema: 1, title: 'Памятка', context: '', description: '',
+    phases: [{ id: 'phase', title: 'Подготовка', steps: [
+      { id: 'grip', short: 'Хват', detail: '', children: 'Проверить пальцы', visible: true, question: '' },
+      { id: 'breath', short: 'Дыхание', detail: '', children: 'Спокойный выдох', visible: true, question: '' },
+    ] }], discussed: null, change: '' }));
+  await page.getByTestId('technique-paste-apply').click();
+  await page.getByTestId('technique-tree').scrollIntoViewIfNeeded();
+
+  const cdp = await context.newCDPSession(page);
+  const preview = page.getByTestId('technique-drag-preview');
+  const row = (id: string) => page.locator(`[data-tree-node="${id}"]`);
+  const field = (number: string) => page.getByTestId(`technique-node-${number}`);
+  const rowOfField = (number: string) => page.locator('[data-tree-node]').filter({ has: field(number) });
+  const drag = async (label: string, targetRow: Locator, vertical: number, horizontal = 0) => {
+    const handle = await page.getByRole('button', { name: label, exact: true }).boundingBox();
+    const target = await targetRow.boundingBox();
+    expect(handle).not.toBeNull();
+    expect(target).not.toBeNull();
+    const x = handle!.x + handle!.width / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: handle!.y + 22 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + horizontal, y: target!.y + target!.height * vertical }] });
+  };
+
+  await drag('Порядок пункт 1.1', row('breath'), .85, 26);
+  await expect(preview).toContainText('Хват');
+  await expect(preview).toContainText('+1');
+  await expect(preview).toContainText('После 1.2');
+  await expect(page.locator('[data-drop-edge="after"]').getByRole('textbox')).toHaveValue('Спокойный выдох');
+  await expect(field('1-1')).toHaveValue('Хват');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(preview).toBeHidden();
+  await expect(field('1-2')).toHaveValue('Хват');
+  await expect(field('1-2-1')).toHaveValue('Проверить пальцы');
+  await expect(row('grip')).toHaveAttribute('data-settled', 'true');
+
+  await drag('Порядок пункт 1.2', row('breath'), .5, -26);
+  await expect(preview).toContainText('Вложить в 1.1');
+  await expect(row('breath')).toHaveAttribute('data-nest-target', 'true');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect(preview).toBeHidden();
+  await expect(field('1-2')).toHaveValue('Хват');
+
+  await drag('Порядок пункт 1.2', rowOfField('1-1-1'), .5, -26);
+  await expect(preview).toContainText('Вложить в 1.1.1');
+  await expect(rowOfField('1-1-1')).toHaveAttribute('data-nest-target', 'true');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(field('1-1-1-1')).toHaveValue('Хват');
+  await expect(field('1-1-1-1-1')).toHaveValue('Проверить пальцы');
+
+  await drag('Порядок пункт 1.1', rowOfField('1-1-1-1'), .5);
+  await expect(preview).toContainText('Выбери место в дереве');
+  await expect(page.locator('[data-nest-target]')).toHaveCount(0);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(field('1-1-1-1')).toHaveValue('Хват');
+  await page.getByRole('button', { name: 'Отменить действие', exact: true }).click();
+  await expect(field('1-2-1')).toHaveValue('Проверить пальцы');
+
+  await drag('Порядок подпункт 1.2.1', row('grip'), .85, -26);
+  await expect(preview).toContainText('После 1.2');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(field('1-3')).toHaveValue('Проверить пальцы');
+
+  await field('1-3').fill(['Проверить пальцы', ...Array.from({ length: 18 }, (_, i) => `Пункт ${i + 1}`)].join('\n'));
+  const editor = page.getByTestId('technique-editor');
+  const handle = page.getByRole('button', { name: 'Порядок пункт 1.1', exact: true });
+  await handle.scrollIntoViewIfNeeded();
+  const start = (await handle.boundingBox())!;
+  const viewport = (await editor.boundingBox())!;
+  const scrollTop = await editor.evaluate(element => element.scrollTop);
+  const x = start.x + start.width / 2;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: start.y + 22 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: viewport.y + viewport.height - 16 }] });
+  await expect.poll(() => editor.evaluate(element => element.scrollTop)).toBeGreaterThan(scrollTop + 40);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect(preview).toBeHidden();
+  await expect(field('1-1')).toHaveValue('Дыхание');
 });

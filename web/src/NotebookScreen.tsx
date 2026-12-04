@@ -23,13 +23,14 @@ export function NotebookScreen({ entries, notes, onSaveStandalone, onSaveSession
   onBack: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const [importantOnly, setImportantOnly] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const needle = query.trim().replace(/^#/, '').toLocaleLowerCase('ru-RU');
   const all: LocatedNote[] = [
     ...notes.map(note => ({ note })),
     ...entries.flatMap(entry => (entry.notes ?? []).map(note => ({ note, entry }))),
   ];
-  const shown = all.filter(({ note }) => note.deletedAtMs == null &&
+  const shown = all.filter(({ note }) => note.deletedAtMs == null && (!importantOnly || note.important === true) &&
     (!needle || [note.body, note.localDate, note.place, note.feeling, note.conditions, ...note.tags]
       .some(value => value.toLocaleLowerCase('ru-RU').includes(needle))))
     .sort((a, b) => b.note.localDate.localeCompare(a.note.localDate) || b.note.createdAtMs - a.note.createdAtMs || a.note.id.localeCompare(b.note.id));
@@ -48,7 +49,8 @@ export function NotebookScreen({ entries, notes, onSaveStandalone, onSaveSession
         <label><span className="sr-only">Поиск по заметкам</span><input type="search" placeholder="Поиск по заметкам"
           maxLength={120} value={query} data-testid="notebook-search" onChange={event => setQuery(event.target.value)} /></label>
       </div>
-      {!shown.length ? <p className="notebook-empty" role="status">{needle ? 'Ничего не найдено' : 'Пока нет заметок. Можно написать отдельную запись без тренировки.'}</p>
+      <button type="button" className="text-action" aria-pressed={importantOnly} data-testid="notebook-important-filter" onClick={() => setImportantOnly(value => !value)}><span aria-hidden="true" style={{ fontWeight: 800, color: importantOnly ? 'var(--accent)' : 'var(--muted)' }}>! </span>Только важные</button>
+      {!shown.length ? <p className="notebook-empty" role="status">{needle || importantOnly ? 'Ничего не найдено' : 'Пока нет заметок. Можно написать отдельную запись без тренировки.'}</p>
         : <ul className="notebook-list">{shown.map(({ note, entry }) => {
           const [first, ...rest] = note.body.trim().split(/\r?\n/u);
           const context = [note.place, note.feeling, note.conditions].filter(value => value.trim()).join(' · ');
@@ -56,7 +58,7 @@ export function NotebookScreen({ entries, notes, onSaveStandalone, onSaveSession
           const preview = [first.slice(heading.length).trim(), ...rest].join(' ').trim() || context;
           return <li key={`${entry?.id ?? 'standalone'}:${note.id}`} data-testid="notebook-item">
           <button type="button" className="notebook-note" onClick={() => setEditor({ entry, note })}>
-            <span className="notebook-note-meta"><Icon name="notes" /><strong>{heading || scopeTitle(note)}</strong>
+            <span className="notebook-note-meta">{note.important ? <span aria-label="Важная заметка" style={{ color: 'var(--accent)', fontWeight: 800 }}>!</span> : <Icon name="notes" />}<strong>{heading || scopeTitle(note)}</strong>
               <time dateTime={note.localDate}>{displayDate(note.localDate)}</time></span>
             {preview && <span className="notebook-body">{preview}</span>}
             {!!note.tags.length && <span className="diary-note-tags">{note.tags.map(tag => <span key={tag}>#{tag}</span>)}</span>}

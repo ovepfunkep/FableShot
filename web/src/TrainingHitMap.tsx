@@ -142,7 +142,7 @@ function HitMapPlot({ points, misses, profile, limit, showOffset, centered, laye
   </div>;
 }
 
-export function TrainingHitMap({ series, conditions, reportId, aggregate = false }: { series: readonly MapSeries[]; conditions: Conditions; reportId?: string; aggregate?: boolean }) {
+export function TrainingHitMap({ series, conditions, reportId, aggregate = false, relativeMap = false }: { series: readonly MapSeries[]; conditions: Conditions; reportId?: string; aggregate?: boolean; relativeMap?: boolean }) {
   const { preferences } = useTrainingPreferences();
   const visible = (feature: Parameters<typeof statisticVisible>[1]) => statisticVisible(preferences, feature);
   const titleId = useId();
@@ -193,6 +193,7 @@ export function TrainingHitMap({ series, conditions, reportId, aggregate = false
       <h3 id={titleId}>{aggregate ? 'Карта попаданий выборки' : 'Карта попаданий'}</h3>
       <button type="button" className="hit-map-help" aria-label="О карте попаданий" onClick={() => setHelp(true)}>?</button>
     </header>
+    {relativeMap && <p className="report-metrics-muted">Мишени совмещены по центру и приведены к одному диаметру. Точки показывают относительное положение попаданий.</p>}
     {profile.vertical && <div className="hit-map-spots" role="group" aria-label="Мишени светофора">
       {([null, 0, 1, 2] as const).map(spot => <button type="button" key={spot ?? 'all'} aria-pressed={selectedSpot === spot}
         data-testid={`hit-map-spot-${spot ?? 'all'}`} onClick={() => setSelectedSpot(spot)}>
@@ -212,8 +213,8 @@ export function TrainingHitMap({ series, conditions, reportId, aggregate = false
     {(visible('result') || visible('grouping') || visible('offset')) && <div className="hit-map-summary">
       <dl className="report-metric-grid hit-map-readings" aria-live="polite">
         {visible('result') && <div><dt>{centered ? 'Расчётные очки' : 'Очки'}</dt><dd data-testid="hit-map-score">{centered ? potential.score : score.points}/{score.maximum}</dd></div>}
-        {visible('grouping') && <div><dt>{preferences.maximumSpread ? 'Макс. разброс' : aggregate ? 'Общий RMS' : 'Разброс RMS'}</dt><dd data-testid="hit-map-rms">{millimeterValue(spread)}</dd></div>}
-        {visible('offset') && <div><dt>Смещение</dt><dd data-testid="hit-map-shift">{millimeterValue(centered ? 0 : geometry?.shiftMm)}</dd></div>}
+        {!relativeMap && visible('grouping') && <div><dt>{preferences.maximumSpread ? 'Макс. разброс' : aggregate ? 'Общий RMS' : 'Разброс RMS'}</dt><dd data-testid="hit-map-rms">{millimeterValue(spread)}</dd></div>}
+        {!relativeMap && visible('offset') && <div><dt>Смещение</dt><dd data-testid="hit-map-shift">{millimeterValue(centered ? 0 : geometry?.shiftMm)}</dd></div>}
       </dl>
       {potential && <button type="button" className="hit-map-simulation-toggle" role="switch" aria-checked={centered}
         aria-label="Без смещения" aria-describedby={`${deltaId} ${simulationHintId}`} onClick={() => setSimulation(centered ? 'actual' : 'centered')} data-testid="hit-map-centered">
@@ -230,7 +231,7 @@ export function TrainingHitMap({ series, conditions, reportId, aggregate = false
       reserveEmptySpace={allPoints.length + allMisses.length > 0}
       layerKey={`${round}:${selected?.id}:${selectedSpot}:${centered}`} />
     {help && <BottomSheet title="Карта попаданий" onClose={() => setHelp(false)}>
-      <p>{aggregate ? 'Карта объединяет попадания выбранных тренировок при сопоставимых условиях. Общий разброс включает перемещение центра группы между занятиями.' : 'Карта показывает, куда легли стрелы. Стрелки под мишенью перелистывают серии.'}</p>
+      <p>{relativeMap ? 'Карта совмещает попадания из выбранных тренировок в долях радиуса полной мишени. Очки взяты из дневника.' : aggregate ? 'Карта объединяет попадания выбранных тренировок при сопоставимых условиях. Общий разброс включает перемещение центра группы между занятиями.' : 'Карта показывает, куда легли стрелы. Стрелки под мишенью перелистывают серии.'}</p>
       <StatisticRules>
         <p>Крестики отмечают промахи с координатами. Кучность и смещение учитывают только зачётные попадания с известными координатами.</p>
         {profile.vertical && <p>«Все вместе» совмещает пятна по их центрам. Выбор пятна учитывает только его стрелы. Записи без номера пятна видны в общей выборке.</p>}

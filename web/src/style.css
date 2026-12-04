@@ -157,6 +157,9 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; }
 @keyframes arrow-entering { from { border-color: #6a796d; } }
 .arrow-number { position: absolute; inset-inline-start: 2px; top: 50%; transform: translateY(-50%); font-size: var(--arrow-watermark-size, 60px); line-height: 1; font-weight: 800; opacity: .13; }
 .arrow-score { position: relative; }
+.arrow-entered .arrow-score { font-size: 26px; line-height: 1; }
+.arrow-entered.compact .arrow-score { font-size: 20px; }
+.arrow-entered.compact:has(.arrow-physical-number) .arrow-score { font-size: 17px; }
 .arrow-physical-number { position: absolute; top: 3px; right: 10px; font-size: 10px; font-weight: 800; line-height: 1; }
 .arrow-slot.compact:has(.arrow-physical-number) .arrow-score { transform: translateY(4px); }
 .arrow-slot.compact .arrow-physical-number { top: 2px; right: 0; left: 0; font-size: 7px; }

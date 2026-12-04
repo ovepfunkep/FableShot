@@ -106,12 +106,13 @@ export function shotStripCapacity(shots: number, previousVolume: number) {
   return volume > 6 ? 12 : volume > 3 ? 6 : 3;
 }
 
-export function TrainingShotStrip({ shots, previousVolume, selected, entering, onPick, feedback, direction, removing }: {
+export function TrainingShotStrip({ shots, previousVolume, selected, entering, onPick, feedback, direction, removing, flyingShots }: {
   shots: readonly Shot[]; previousVolume: number; selected: number | null; entering: number | null;
   onPick: (index: number) => void;
   feedback?: ShotMotionEvent;
   direction?: 'previous' | 'next';
   removing?: number;
+  flyingShots?: readonly Shot[];
 }) {
   const { preferences } = useTrainingPreferences();
   const strip = useRef<HTMLDivElement>(null);
@@ -156,7 +157,8 @@ export function TrainingShotStrip({ shots, previousVolume, selected, entering, o
             const effect = shot && !feedback?.cleanSeries && index === feedback?.index ? feedback : undefined;
             return <li key={index} data-shot-shifted={shot && removing !== undefined && index >= removing ? true : undefined}>
               <button type="button" className={`arrow-slot${compact ? ' compact' : ''}${active ? ' arrow-entering' : ''}${shot ? ' arrow-entered' : ''}`}
-                data-testid={`shot-${index + 1}`} data-score-ten={shot?.points === 10 && !preferences.hideScores || undefined} disabled={!shot} aria-pressed={index === selected}
+                data-score-flying={shot && flyingShots?.includes(shot) || undefined}
+                data-shot-slot={index} data-testid={`shot-${index + 1}`} data-score-ten={shot?.points === 10 && !preferences.hideScores || undefined} disabled={!shot} aria-pressed={index === selected}
                 aria-label={`Стрела ${index + 1}: ${shot ? preferences.hideScores ? 'отмечена' : shot.code : 'не отмечена'}${shot?.physicalArrowNumber ? `, физическая стрела №${shot.physicalArrowNumber}` : ''}`} onClick={() => onPick(index)}>
                 <ShotFace key={effect?.id ?? 'static'} points={effect?.points} style={preferences.shotMotionStyle ?? DEFAULT_SHOT_MOTION_STYLE}
                   background={background} color={color}>

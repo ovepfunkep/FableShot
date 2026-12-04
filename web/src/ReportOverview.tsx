@@ -12,6 +12,7 @@ import { SeriesResult } from './SeriesResult.tsx';
 import { formatAverage } from './preferences.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { TechniqueReflection } from './TechniqueReflection.tsx';
+import { techniqueFocusItems } from './technique.ts';
 import type { TechniqueSelection } from './technique.ts';
 import { RankTag } from './SportRanks.tsx';
 import { roundRank } from './sport-ranks.ts';
@@ -155,7 +156,7 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
   const visible = (feature: Parameters<typeof statisticVisible>[1]) => statisticVisible(preferences, feature);
   const summary = (shots: readonly Shot[]) => result(shots, preferences.averageHundredths, visible('result'), visible('average'));
   const technique = practice.techniqueUses?.at(-1)?.selection;
-  const focus = technique ? [technique.focus1, technique.focus2].filter(Boolean) : [];
+  const focus = techniqueFocusItems(technique).map(item => item.text);
   const hasShots = practice.rounds.some(round => round.series.some(series => series.shots.length > 0));
   const uniqueConditions = new Map<string, Conditions>();
   for (const round of practice.rounds) for (const series of round.series) {
@@ -229,7 +230,7 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
           })}
         </section>;
       }),
-      mean_trend: visible('mean_trend') && <TrainingMeanTrend practice={practice} initialSeriesPosition={restorePosition?.series} />,
+      mean_trend: visible('mean_trend') && <TrainingMeanTrend practice={practice} notes={deleted ? [] : entry?.notes} initialSeriesPosition={restorePosition?.series} />,
       norms: hasShots && visible('norms') && <ExerciseRankCard practice={practice} category={preferences.rankCategory ?? null}
         onProfile={onRankProfile} onOpenReference={onRankReference} />,
       }} />

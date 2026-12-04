@@ -1,9 +1,9 @@
 import { appStorage } from './app-storage.ts';
-export type TechniqueStep = { id: string; short: string; detail: string; children: string; visible: boolean; question: string };
-export type TechniquePhase = { id: string; title: string; steps: TechniqueStep[] };
-/** The portable payload is the same schema used by Android TechniqueText.json(). */
+export type TechniqueStep = { id: string; short: string; detail: string; children: string; visible: boolean; question: string; substeps?: TechniqueStep[] };
+export type TechniquePhase = { id: string; title: string; steps: TechniqueStep[]; visible?: boolean; question?: string };
+/** Schema 1 is the historical Android format. Schema 2 adds recursive nodes with stable IDs. */
 export type TechniqueText = {
-  schema: 1; title: string; context: string; description: string; phases: TechniquePhase[];
+  schema: 1 | 2; title: string; context: string; description: string; phases: TechniquePhase[];
   discussed: string | null; change: string;
 };
 export type TechniqueVersion = { id: string; number: number; createdAtMs: number; payload: TechniqueText };
@@ -13,11 +13,15 @@ export type TechniqueDocument = {
 export type TechniqueLibrary = { version: 1; documents: TechniqueDocument[] };
 export type TechniqueSelection = {
   versionId: string | null; title: string; versionNumber: number | null; focus1: string; focus2: string; payload: TechniqueText | null;
+  focusItems?: TechniqueFocusItem[];
 };
 
 export const TECHNIQUE_STORAGE_KEY = 'app.fableshot.techniques.v1';
 export const MAX_TECHNIQUE_TEXT = 262_144;
 export const MAX_TECHNIQUE_BYTES = 1_048_576;
+export const MAX_TECHNIQUE_NODES = 2000;
+// A defensive input bound, not a three-level UI restriction.
+export const MAX_TECHNIQUE_DEPTH = 128;
 const id = () => crypto.randomUUID();
 const copy = <T>(value: T): T => structuredClone(value);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -35,22 +39,44 @@ function validDate(value: unknown): boolean {
 }
 
 export function isTechniqueText(value: unknown, allowDraft = false): value is TechniqueText {
-  if (!record(value) || value.schema !== 1 || !str(value.title, 100) || (!allowDraft && !value.title.trim()) ||
+  if (!record(value) || (value.schema !== 1 && value.schema !== 2) || !str(value.title, 100) || (!allowDraft && !value.title.trim()) ||
     !str(value.context, 200) || !str(value.description, 4000) || !str(value.change, 1000) || !validDate(value.discussed) ||
-    !Array.isArray(value.phases) || value.phases.length > 30) return false;
+    !Array.isArray(value.phases) || value.phases.length > (value.schema === 1 ? 30 : MAX_TECHNIQUE_NODES)) return false;
   const phaseIds: string[] = [];
-  for (const phase of value.phases) {
-    if (!record(phase) || !validId(phase.id) || !str(phase.title, 100) || !Array.isArray(phase.steps) || phase.steps.length > 50) return false;
-    phaseIds.push(phase.id);
-    const stepIds: string[] = [];
-    for (const step of phase.steps) {
-      if (!record(step) || !validId(step.id) || !str(step.short, 200) || !str(step.detail, 4000) ||
-        !str(step.children, 4000) || typeof step.visible !== 'boolean' || !str(step.question, 1000)) return false;
-      stepIds.push(step.id);
+  if (value.schema === 2) {
+    const ids = new Set<string>();
+    let count = 0;
+    const takeId = (value: unknown) => {
+      if (!validId(value) || ids.has(value) || ++count > MAX_TECHNIQUE_NODES) return false;
+      ids.add(value);
+      return true;
+    };
+    function validSteps(steps: unknown, depth: number): boolean {
+      if (!Array.isArray(steps) || steps.length > MAX_TECHNIQUE_NODES || depth > MAX_TECHNIQUE_DEPTH) return false;
+      return steps.every(step => record(step) && takeId(step.id) && str(step.short, 4000) &&
+        step.detail === '' && step.children === '' && typeof step.visible === 'boolean' &&
+        str(step.question, 1000) && validSteps(step.substeps, depth + 1));
     }
-    if (!unique(stepIds)) return false;
+    for (const phase of value.phases) {
+      if (!record(phase) || !takeId(phase.id) || !str(phase.title, 4000) ||
+        typeof phase.visible !== 'boolean' || !str(phase.question, 1000) || !validSteps(phase.steps, 1)) return false;
+    }
+  } else {
+    for (const phase of value.phases) {
+      if (!record(phase) || !validId(phase.id) || !str(phase.title, 100) || !Array.isArray(phase.steps) || phase.steps.length > 50) return false;
+      phaseIds.push(phase.id);
+      const stepIds: string[] = [];
+      for (const step of phase.steps) {
+        if (!record(step) || !validId(step.id) || !str(step.short, 200) || !str(step.detail, 4000) ||
+          !str(step.children, 4000) || typeof step.visible !== 'boolean' || !str(step.question, 1000)) return false;
+        stepIds.push(step.id);
+      }
+      if (!unique(stepIds)) return false;
+    }
+    if (!unique(phaseIds)) return false;
   }
-  return unique(phaseIds) && JSON.stringify(value).length <= MAX_TECHNIQUE_TEXT;
+  try { return JSON.stringify(value).length <= MAX_TECHNIQUE_TEXT; }
+  catch { return false; }
 }
 
 export function parseTechniqueText(raw: string, allowDraft = false): TechniqueText {
@@ -71,8 +97,45 @@ export function newTechniqueText(): TechniqueText {
     phases: ['Подготовка', 'Выполнение', 'Завершение', 'Наблюдения'].map(title => ({ id: id(), title, steps: [] })) };
 }
 
+export type TechniqueFocusItem = { key: string; text: string };
+export type TechniqueFocusChoice = TechniqueFocusItem & { number: string; parentKey?: string };
+/** Focus keys are scoped to an immutable version snapshot. Legacy focus strings remain readable. */
+export function techniqueFocusItems(selection: TechniqueSelection | null | undefined): TechniqueFocusItem[] {
+  return selection?.focusItems ?? [selection?.focus1, selection?.focus2].flatMap((text, index) =>
+    text?.trim() ? [{ key: 'legacy-' + index, text }] : []);
+}
+export function techniqueFocusChoices(text: TechniqueText): TechniqueFocusChoice[] {
+  if (text.schema === 2) return flattenTechniqueTree(techniqueTree(text)).filter(row => row.depth > 0 && row.node.text.trim()).map(row => {
+    const key = 'n/' + row.number.replaceAll('.', '/');
+    return { key, number: row.number, text: row.node.text, parentKey: row.depth > 1 ? key.slice(0, key.lastIndexOf('/')) : undefined };
+  });
+  return text.phases.flatMap((phase, i) => phase.steps.flatMap((step, j) => {
+    const key = 'p' + i + '/s' + j;
+    const number = (i + 1) + '.' + (j + 1);
+    return [
+      ...(step.short.trim() ? [{ key, number, text: step.short }] : []),
+      ...techniqueStepLines(step).map((text, k) => ({ key: key + '/c' + k, parentKey: key, number: number + '.' + (k + 1), text })),
+    ];
+  }));
+}
+export function toggleTechniqueFocus(items: TechniqueFocusItem[], choice: TechniqueFocusItem): TechniqueFocusItem[] {
+  if (items.some(item => item.key === choice.key)) return items.filter(item => item.key !== choice.key);
+  return [...items.filter(item => !item.key.startsWith(choice.key + '/') && !choice.key.startsWith(item.key + '/')), { key: choice.key, text: choice.text }];
+}
+export function initialTechniqueFocus(selection: TechniqueSelection | null): TechniqueFocusItem[] {
+  const choices = selection?.payload ? techniqueFocusChoices(selection.payload) : [];
+  return techniqueFocusItems(selection).map(item => {
+    if (!item.key.startsWith('legacy-')) return item;
+    const matches = choices.filter(choice => choice.text === item.text);
+    return matches.length === 1 ? { key: matches[0].key, text: item.text } : item;
+  }).filter((item, index, all) => all.findIndex(other => other.key === item.key) === index);
+}
+
 export function isTechniqueSelection(value: unknown): value is TechniqueSelection {
   if (!record(value) || !str(value.title, 100) || !value.title.trim() || !str(value.focus1, 200) || !str(value.focus2, 200)) return false;
+  if (value.focusItems !== undefined && (!Array.isArray(value.focusItems) || value.focusItems.length > 1000 ||
+    !value.focusItems.every(item => record(item) && str(item.key, 1024) && !!item.key && str(item.text, 4000) && !!item.text.trim()) ||
+    !unique(value.focusItems.map(item => item.key)))) return false;
   if (value.versionId === null) return value.versionNumber === null && value.payload === null;
   return validId(value.versionId) && positive(value.versionNumber) && isTechniqueText(value.payload) && value.title === value.payload.title;
 }
@@ -173,6 +236,161 @@ export function latestTechnique(document: TechniqueDocument): TechniqueVersion |
   return document.versions.reduce<TechniqueVersion | null>((latest, version) => !latest || version.number > latest.number ? version : latest, null);
 }
 
+export type TechniqueNode = { id: string; text: string; visible: boolean; question: string; children: TechniqueNode[] };
+export type TechniqueTreeRow = { node: TechniqueNode; parentId: string | null; ancestors: string[]; number: string; depth: number };
+export type TechniqueDrop = { targetId: string; placement: 'before' | 'after' | 'inside' };
+
+export function newTechniqueNode(text = ''): TechniqueNode {
+  return { id: id(), text, visible: true, question: '', children: [] };
+}
+function legacyNodeId(key: string) {
+  // A deterministic compact ID allows comparison with an unmodified v1 version.
+  let a = 2166136261, b = 2246822519;
+  for (let i = 0; i < key.length; i++) {
+    a = Math.imul(a ^ key.charCodeAt(i), 16777619);
+    b = Math.imul(b ^ key.charCodeAt(i), 3266489917);
+  }
+  return 'legacy-' + (a >>> 0).toString(16) + '-' + (b >>> 0).toString(16);
+}
+export function techniqueTree(text: TechniqueText): TechniqueNode[] {
+  const used = new Set<string>();
+  const reserved = new Set(text.phases.flatMap(phase => [phase.id, ...phase.steps.map(step => step.id)]));
+  function uniqueId(preferred: string, key: string, generated = false) {
+    if (!used.has(preferred) && (!generated || !reserved.has(preferred))) { used.add(preferred); return preferred; }
+    let next = legacyNodeId(key), index = 0;
+    while (used.has(next) || reserved.has(next)) next = legacyNodeId(key) + '-' + (++index);
+    used.add(next); return next;
+  }
+  const stepNode = (step: TechniqueStep): TechniqueNode => ({
+    id: step.id, text: step.short, visible: step.visible, question: step.question,
+    children: (step.substeps ?? []).map(stepNode),
+  });
+  return text.phases.map((phase, i) => text.schema === 2 ? {
+    id: phase.id, text: phase.title, visible: phase.visible ?? true, question: phase.question ?? '',
+    children: phase.steps.map(stepNode),
+  } : {
+    id: uniqueId(phase.id, 'phase:' + i), text: phase.title, visible: true, question: '',
+    children: phase.steps.map((step, j) => {
+      const key = 'phase:' + phase.id + ':step:' + step.id;
+      const nodeId = uniqueId(step.id, key + ':' + i + ':' + j);
+      return { id: nodeId, text: step.short, visible: step.visible, question: step.question,
+        children: techniqueStepLines(step).map((line, k) => ({
+          id: uniqueId(legacyNodeId(nodeId + ':line:' + k), nodeId + ':line:' + k, true),
+          text: line, visible: true, question: '', children: [],
+        })) };
+    }),
+  });
+}
+export function withTechniqueTree(text: TechniqueText, tree: TechniqueNode[]): TechniqueText {
+  const step = (node: TechniqueNode): TechniqueStep => ({
+    id: node.id, short: node.text, detail: '', children: '', visible: node.visible,
+    question: node.question, substeps: node.children.map(step),
+  });
+  return { ...text, schema: 2, phases: tree.map(node => ({
+    id: node.id, title: node.text, visible: node.visible, question: node.question, steps: node.children.map(step),
+  })) };
+}
+export function upgradeTechniqueTree(text: TechniqueText): TechniqueText {
+  return text.schema === 2 ? copy(text) : withTechniqueTree(text, techniqueTree(text));
+}
+export function flattenTechniqueTree(tree: TechniqueNode[]): TechniqueTreeRow[] {
+  const rows: TechniqueTreeRow[] = [];
+  function visit(nodes: TechniqueNode[], ancestors: string[], prefix: string) {
+    nodes.forEach((node, index) => {
+      const number = prefix + (index + 1);
+      rows.push({ node, parentId: ancestors.at(-1) ?? null, ancestors, number, depth: ancestors.length });
+      visit(node.children, [...ancestors, node.id], number + '.');
+    });
+  }
+  visit(tree, [], '');
+  return rows;
+}
+function locateTechniqueNode(tree: TechniqueNode[], id: string): { siblings: TechniqueNode[]; index: number } | null {
+  for (let i = 0; i < tree.length; i++) {
+    if (tree[i].id === id) return { siblings: tree, index: i };
+    const nested = locateTechniqueNode(tree[i].children, id);
+    if (nested) return nested;
+  }
+  return null;
+}
+export function moveTechniqueNode(tree: TechniqueNode[], sourceId: string, drop: TechniqueDrop): TechniqueNode[] {
+  if (sourceId === drop.targetId) return tree;
+  const rows = flattenTechniqueTree(tree);
+  const target = rows.find(row => row.node.id === drop.targetId);
+  if (!target || target.ancestors.includes(sourceId) || !rows.some(row => row.node.id === sourceId)) return tree;
+  const next = copy(tree);
+  const from = locateTechniqueNode(next, sourceId)!;
+  const [node] = from.siblings.splice(from.index, 1);
+  const to = locateTechniqueNode(next, drop.targetId);
+  if (!to) return tree;
+  if (drop.placement === 'inside') to.siblings[to.index].children.push(node);
+  else to.siblings.splice(to.index + (drop.placement === 'after' ? 1 : 0), 0, node);
+  if (flattenTechniqueTree(next).some(row => row.depth >= MAX_TECHNIQUE_DEPTH)) return tree;
+  return next;
+}
+export function editTechniqueNode(tree: TechniqueNode[], id: string, fields: Partial<Pick<TechniqueNode, 'text' | 'question' | 'visible'>>): TechniqueNode[] {
+  const next = copy(tree);
+  const found = locateTechniqueNode(next, id);
+  if (!found) return tree;
+  Object.assign(found.siblings[found.index], fields);
+  return next;
+}
+export function addTechniqueNode(tree: TechniqueNode[], parentId: string | null, node = newTechniqueNode()): TechniqueNode[] {
+  const next = copy(tree);
+  if (parentId === null) next.push(node);
+  else {
+    const found = locateTechniqueNode(next, parentId);
+    if (!found) return tree;
+    found.siblings[found.index].children.push(node);
+  }
+  return next;
+}
+export function removeTechniqueNode(tree: TechniqueNode[], id: string): TechniqueNode[] {
+  const next = copy(tree);
+  const found = locateTechniqueNode(next, id);
+  if (!found) return tree;
+  found.siblings.splice(found.index, 1);
+  return next;
+}
+export function insertTechniqueSiblings(tree: TechniqueNode[], id: string, nodes: TechniqueNode[]): TechniqueNode[] {
+  const next = copy(tree);
+  const found = locateTechniqueNode(next, id);
+  if (!found) return tree;
+  found.siblings.splice(found.index + 1, 0, ...nodes);
+  return next;
+}
+export function addedTechniqueNodes(current: TechniqueText, previous: TechniqueText | null): TechniqueTreeRow[] {
+  const rows = flattenTechniqueTree(techniqueTree(current)).filter(row => row.node.text.trim());
+  if (!previous) return rows;
+  const older = flattenTechniqueTree(techniqueTree(previous));
+  const ids = new Set(older.map(row => row.node.id));
+  const retained = new Set(rows.filter(row => ids.has(row.node.id)).map(row => row.node.id));
+  const remaining = new Map<string, number>();
+  for (const row of older) if (!retained.has(row.node.id)) {
+    const key = row.node.text.trim();
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
+  return rows.filter(row => {
+    if (ids.has(row.node.id)) return false;
+    const key = row.node.text.trim(), count = remaining.get(key) ?? 0;
+    if (count > 0) { remaining.set(key, count - 1); return false; }
+    return true;
+  });
+}
+export function appendTechniqueTree(base: TechniqueText, imported: TechniqueText): TechniqueText {
+  const original = techniqueTree(base);
+  const used = new Set(flattenTechniqueTree(original).map(row => row.node.id));
+  function rekey(node: TechniqueNode): TechniqueNode {
+    let nextId = node.id;
+    while (used.has(nextId)) nextId = id();
+    used.add(nextId);
+    return { ...node, id: nextId, children: node.children.map(rekey) };
+  }
+  const next = withTechniqueTree(base, [...original, ...techniqueTree(imported).map(rekey)]);
+  if (!isTechniqueText(next, true)) throw new Error('Вставка превышает допустимый размер памятки.');
+  return next;
+}
+
 export function techniqueStepLines(step: TechniqueStep): string[] {
   return `${step.detail}\n${step.children}`.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean);
 }
@@ -187,11 +405,81 @@ export function encodeTechniqueStepLines(lines: string[]): Pick<TechniqueStep, '
 }
 
 export function techniqueSubpoints(step: TechniqueStep, phase: number, number: number): string[] {
+  if (step.substeps) {
+    const lines: string[] = [];
+    function visit(nodes: TechniqueStep[], prefix: string) {
+      nodes.forEach((node, i) => {
+        const label = prefix + '.' + (i + 1);
+        lines.push(label + ' ' + node.short + (node.question.trim() ? '\nОбсудить: ' + node.question : ''));
+        visit(node.substeps ?? [], label);
+      });
+    }
+    visit(step.substeps, phase + '.' + number);
+    return lines;
+  }
   return techniqueStepLines(step)
     .map((line, index) => `${phase}.${number}.${index + 1} ${line}`);
 }
 
+export const TECHNIQUE_IMPORT_PROMPT = 'Переделай мою технику под формат FableShot. Не придумывай новые технические указания, сохраняй смысл. Верни только текст: # Название, затем <!-- FableShot:2 -->, затем ## 1. Название фазы, 1.1. Пункт, 1.1.1. Подпункт, 1.1.1.1. Следующий уровень и так далее. Каждая строка — отдельный элемент, нумерация отражает вложенность. Следующая фаза начинается с ## 2. Название.';
+
+function techniqueTreePlainText(text: TechniqueText): string {
+  const lines = ['# ' + text.title, '<!-- FableShot:2 -->'];
+  if (text.context.trim()) lines.push('Контекст: ' + text.context);
+  if (text.description.trim()) lines.push(text.description);
+  for (const row of flattenTechniqueTree(techniqueTree(text))) {
+    lines.push((row.depth === 0 ? '## ' : '') + row.number + '. ' + row.node.text);
+    if (row.node.question.trim()) lines.push('Уточнить с тренером: ' + row.node.question);
+    if (!row.node.visible) lines.push('Не показывать в кратком режиме');
+  }
+  if (text.discussed) lines.push('Обсуждал с тренером: ' + text.discussed);
+  if (text.change.trim()) lines.push('Изменения версии: ' + text.change);
+  return lines.join('\n') + '\n';
+}
+
+function techniqueTreeFromText(raw: string, fallbackTitle: string): TechniqueText {
+  const text = { ...newTechniqueText(), title: fallbackTitle };
+  const roots: TechniqueNode[] = [];
+  const nodes = new Map<string, TechniqueNode>();
+  const description: string[] = [];
+  let current: TechniqueNode | null = null;
+  let field: 'text' | 'question' | 'change' = 'text';
+  for (const rawLine of raw.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line === '<!-- FableShot:2 -->') continue;
+    if (line.startsWith('# ') && !nodes.size) { text.title = line.slice(2).trim(); continue; }
+    if (line.startsWith('Контекст: ') && !nodes.size) { text.context = line.slice(10).trim(); continue; }
+    if (line.startsWith('Обсуждал с тренером: ')) { text.discussed = line.slice('Обсуждал с тренером: '.length); current = null; continue; }
+    if (line.startsWith('Изменения версии: ')) { text.change = line.slice('Изменения версии: '.length); field = 'change'; current = null; continue; }
+    if (field === 'change') { text.change += '\n' + line; continue; }
+    const phase = /^##\s+(\d+)\.\s*(.*)$/.exec(line);
+    const step = /^(\d+(?:\.\d+)+)\.\s*(.*)$/.exec(line);
+    if (phase || step) {
+      const match = (phase ?? step)!;
+      const number = match[1];
+      if (nodes.has(number)) throw new Error('В алгоритме повторяется номер ' + number + '.');
+      const parentNumber = number.split('.').slice(0, -1).join('.');
+      const parent = nodes.get(parentNumber);
+      if (step && !parent) throw new Error('Не найден родитель пункта ' + number + '.');
+      if (number.split('.').length >= MAX_TECHNIQUE_DEPTH || nodes.size >= MAX_TECHNIQUE_NODES) throw new Error('Алгоритм слишком большой.');
+      current = newTechniqueNode(match[2]);
+      nodes.set(number, current);
+      (parent ? parent.children : roots).push(current);
+      field = 'text';
+    } else if (line.startsWith('Уточнить с тренером: ') && current) {
+      current.question = line.slice('Уточнить с тренером: '.length); field = 'question';
+    } else if (line === 'Не показывать в кратком режиме' && current) { current.visible = false; field = 'text'; }
+    else if (current) { current[field === 'question' ? 'question' : 'text'] += '\n' + line; }
+    else description.push(line);
+  }
+  text.description = description.join('\n').trim();
+  const result = withTechniqueTree(text, roots);
+  if (!roots.length || !isTechniqueText(result, true)) throw new Error('Проверь нумерацию и длину полей алгоритма.');
+  return result;
+}
+
 export function techniquePlainText(text: TechniqueText): string {
+  if (text.schema === 2) return techniqueTreePlainText(text);
   const lines = [`# ${text.title}`];
   if (text.context.trim()) lines.push(`Контекст: ${text.context}`);
   if (text.description.trim()) lines.push(text.description);
@@ -212,6 +500,7 @@ export function techniquePlainText(text: TechniqueText): string {
 
 export function techniqueFromText(raw: string, fallbackTitle = 'Импортированная памятка'): TechniqueText {
   if (!raw.trim() || raw.length > MAX_TECHNIQUE_TEXT) throw new Error('Введи текст памятки допустимого размера.');
+  if (raw.includes('<!-- FableShot:2 -->') || /^\s*\d+(?:\.\d+){3,}\.\s+/m.test(raw)) return techniqueTreeFromText(raw, fallbackTitle);
   const text = { ...newTechniqueText(), title: fallbackTitle, phases: [] as TechniquePhase[] };
   const source = raw.replace(/\r\n?/g, '\n').split('\n');
   const hasPhases = source.some(line => line.startsWith('## '));

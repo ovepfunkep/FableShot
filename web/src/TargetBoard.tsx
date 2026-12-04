@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { appStorage } from './app-storage.ts';
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import type { CSSProperties, ReactNode, PointerEvent as ReactPointerEvent } from 'react';
 import { DEFAULT_TARGET, getTargetProfile, isOnTargetInput, markTargetPoint, MISS_RING_WIDTH, outerRadius, scorePoint, shaftRadius, spotOffsets, spotPoint, targetInput, zoneColor } from './target.ts';
 import type { Point, Shot, TargetSpec, TargetSpot } from './target.ts';
 import { clampTargetZoom, MAX_TARGET_ZOOM, MovableTargetZoom, TargetZoom } from './TargetZoom.tsx';
@@ -183,8 +183,8 @@ function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter }
   </div>;
 }
 
-export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBlockedTap, onOpenLensSettings, panOnly = false, spec = DEFAULT_TARGET, zoomScope, realArrowDiameter, feedback, removed, showZoom = true, spotNavigation, onOpenGuide, highlightGuide = false }: {
-  shots: readonly Shot[]; inputEnabled: boolean; onShot: (shot: Shot) => void;
+export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBlockedTap, onOpenLensSettings, panOnly = false, spec = DEFAULT_TARGET, zoomScope, realArrowDiameter, feedback, removed, showZoom = true, spotNavigation, onOpenGuide, highlightGuide = false, accessory }: {
+  shots: readonly Shot[]; inputEnabled: boolean; onShot: (shot: Shot, screenPoint: Point) => void;
   selectedIndex?: number | null; onBlockedTap?: () => void; onOpenLensSettings?: () => void;
   spec?: TargetSpec;
   panOnly?: boolean;
@@ -196,6 +196,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
   spotNavigation?: { spot: TargetSpot | null; onSpot: (spot: TargetSpot | null) => void; disabled?: boolean };
   onOpenGuide?: () => void;
   highlightGuide?: boolean;
+  accessory?: ReactNode;
 }) {
   const { preferences } = useTrainingPreferences();
   const aimSpeed = AIM_SPEED * (preferences.aimSpeedPercent ?? AIM_SPEED_SETTING.default) / 100;
@@ -445,7 +446,12 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
     const shouldScore = commit && inputEnabled && !panOnly && !track.multi && aiming?.id === event.pointerId
       && (aiming.startsOnFace || aiming.anchor !== null);
     const anchor = aiming?.anchor;
-    const { point, spot } = targetInput(anchor ? aimedPoint(position, anchor) : normalized(position), profile);
+    const aimPoint = anchor ? aimedPoint(position, anchor) : normalized(position);
+    const { point, spot } = targetInput(aimPoint, profile);
+    const view = viewRef.current;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const screenPoint = { x: bounds.left + size.width / 2 + view.x + aimPoint.x * baseRadius * view.zoom,
+      y: bounds.top + size.height / 2 + view.y + aimPoint.y * baseRadius * view.zoom };
     const shouldSuggest = commit && !inputEnabled && !track.multi && track.blocked?.id === event.pointerId
       && distance(position, track.blocked.origin) <= TAP_SLOP && isOnTargetInput(point, spec);
     track.pointers.delete(event.pointerId);
@@ -465,7 +471,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
     const shot = shouldScore || pan ? markTargetPoint(point, spec) : null;
     const deliver = () => {
       const current = actions.current;
-      if (shot && current.inputEnabled && !current.panOnly) current.onShot(spot === undefined ? shot : { ...shot, spot });
+      if (shot && current.inputEnabled && !current.panOnly) current.onShot(spot === undefined ? shot : { ...shot, spot }, screenPoint);
       else if ((shouldSuggest || pan && isOnTargetInput(point, spec)) && !current.inputEnabled) current.onBlockedTap?.();
     };
     if (touchTap) {
@@ -522,6 +528,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
       <button type="button" aria-label="Мишень ниже" disabled={spotNavigation.disabled || focusedSpot === 2}
         onClick={() => spotNavigation.onSpot(((focusedSpot ?? 1) + 1) as TargetSpot)}><Icon name="down" /></button>
     </div>}
+    {accessory}
     {aim && inputEnabled && !panOnly && <Lens aim={aim} baseRadius={baseRadius * view.zoom} spec={spec} shots={shots}
       selectedIndex={selectedIndex} realArrowDiameter={realArrowDiameter} />}
   </section>;

@@ -82,6 +82,7 @@ export async function createTechniquePdf(text: TechniqueText, fonts: { regular: 
     room(80); y += 10;
     page!.drawRectangle({ x: 42, y: 842 - (y + 8), width: 5, height: 24, color: accent });
     paragraph(`${i + 1}. ${stripNumber(phase.title) || 'Фаза'}`, 14, true, 8);
+    if (phase.question?.trim()) paragraph(`Уточнить с тренером: ${phase.question}`, 10, false, 8, rgb(112 / 255, 72 / 255, 32 / 255));
     y += 7;
     for (const [j, step] of phase.steps.entries()) {
       room(50);

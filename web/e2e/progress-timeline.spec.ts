@@ -71,7 +71,8 @@ test('progress compares equipment aliases within the same bow class and selects 
 test('progress starts at the latest six workouts and scrolls back to older data', async ({ page }) => {
   const entries = Array.from({ length: 10 }, (_, index) => {
     const date = '2026-11-' + String(index + 1).padStart(2, '0');
-    const practice = appendShot(emptyPractice(), { code: '9', points: 9, point: null, imported: true });
+    const practice = appendShot(applyConditions(emptyPractice(), { ...DEFAULT_CONDITIONS, distanceMeters: index % 2 ? 18 : 30 }),
+      { code: '9', points: 9, point: { x: .15, y: 0 } });
     return { id: 'scroll-' + index, localDate: date, startedAt: date + 'T12:00:00Z',
       practice: { ...practice, savedAt: date + 'T13:00:00Z' } };
   });
@@ -79,6 +80,13 @@ test('progress starts at the latest six workouts and scrolls back to older data'
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto('./');
   await page.getByTestId('nav-progress').click();
+  const list = page.getByRole('region', { name: 'Список тренировок' });
+  await expect(list.locator('.progress-training-row')).toHaveCount(10);
+  expect(await list.evaluate(el => el.clientHeight)).toBeLessThanOrEqual(202);
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  expect(await list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect(page.getByTestId('hit-map-hit')).toHaveCount(10);
+  await expect(page.getByTestId('hit-map-rms')).toHaveCount(0);
   const chart = page.getByTestId('progress-trend-chart');
   await expect.poll(() => chart.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
   await expect(page.getByTestId('progress-trend-range')).toContainText('10.11.2026');

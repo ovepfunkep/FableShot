@@ -25,6 +25,68 @@ async function cancelAim(page: Page) {
   await expect(page.getByTestId('lens')).toHaveCount(0);
 }
 
+test('score flies from the marked point to its slot while the next hit can be entered', async ({ page }) => {
+  await page.goto('./');
+  await openTraining(page);
+  const target = page.getByTestId('target');
+  await target.click();
+  const digits = page.locator('.score-flight-digit');
+  await expect(digits).toHaveCount(1);
+  const firstSlot = page.getByTestId('shot-1');
+  await expect(firstSlot.locator('.arrow-score')).toBeHidden();
+  const colors = await firstSlot.locator('.shot-face').evaluate(face => {
+    const style = getComputedStyle(face);
+    return [style.color, style.backgroundColor];
+  });
+  await expect(digits.first()).toHaveCSS('color', colors[0]);
+  await expect(digits.first()).toHaveCSS('background-color', colors[1]);
+  const endpoints = await digits.first().evaluate(el => {
+    const effect = el.getAnimations()[0].effect as KeyframeEffect;
+    return { duration: effect.getTiming().duration, frames: effect.getKeyframes().map(f => String(f.transform)) };
+  });
+  expect(endpoints.duration).toBe(1500);
+  const bounds = await targetBounds(page);
+  const slot = (await page.getByTestId('shot-1').boundingBox())!;
+  for (const [frame, box] of [[endpoints.frames[0], bounds], [endpoints.frames.at(-1)!, slot]] as const) {
+    const coords = frame.match(/translate\(([-.\d]+)px, ([-.\d]+)px\)/)!;
+    expect(Math.abs(Number(coords[1]) - box.x - box.width / 2)).toBeLessThan(2);
+    expect(Math.abs(Number(coords[2]) - box.y - box.height / 2)).toBeLessThan(2);
+  }
+  await target.click();
+  await expect(page.getByTestId('series-score')).toHaveText('20/20');
+  await expect(digits).toHaveCount(0);
+  await expect(firstSlot.locator('.arrow-score')).toBeVisible();
+  await expect(page.getByTestId('shot-2').locator('.arrow-score')).toBeVisible();
+  await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
+  await page.getByTestId('conditions-advanced').click();
+  await page.getByTestId('setting-score-flight').click();
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await target.click();
+  await expect(page.getByTestId('series-score')).toHaveText('30/30');
+  await expect(page.locator('.score-flight-layer')).toHaveCount(0);
+});
+
+test('every saved target hit starts a flight across strip layout changes', async ({ page }) => {
+  await page.goto('./');
+  await openTraining(page);
+  const layer = page.locator('.score-flight-layer');
+  await layer.evaluate(el => {
+    let count = 0;
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node instanceof Element && node.matches('.score-flight-digit')) count++;
+      }
+      el.setAttribute('data-observed-flights', String(count));
+    }).observe(el, { childList: true });
+  });
+  const target = page.getByTestId('target');
+  for (let i = 0; i < 13; i++) await target.click();
+  await expect(page.getByTestId('shot-13')).toBeInViewport();
+  await expect(layer).toHaveAttribute('data-observed-flights', '13');
+  await expect(layer.locator('.score-flight-digit')).toHaveCount(0);
+  await expect(page.getByTestId('shot-13').locator('.arrow-score')).toBeVisible();
+});
+
 test('the clean-series jump starts on the saved hit and the next series opens without it', async ({ page }) => {
   await page.clock.install();
   await page.goto('./');

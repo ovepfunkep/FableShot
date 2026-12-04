@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import {
   archiveTechnique, createTechnique, decodeTechnique, isTechniqueSelection, isTechniqueText, latestTechnique,
+  initialTechniqueFocus, techniqueFocusChoices, techniqueFocusItems, toggleTechniqueFocus,
+  upgradeTechniqueTree, techniqueTree, flattenTechniqueTree, withTechniqueTree, moveTechniqueNode, addTechniqueNode, newTechniqueNode, addedTechniqueNodes,
   loadTechniques, MAX_TECHNIQUE_TEXT, newTechniqueStep, newTechniqueText, parseTechniqueText, primaryTechnique,
   publishTechnique, saveTechniques, TECHNIQUE_STORAGE_KEY, techniqueFromText, techniquePlainText, techniqueSubpoints, updateTechniqueDraft,
 } from '../src/technique.ts';
@@ -128,6 +130,59 @@ test('selection validates own focuses and a self-contained immutable version sna
   assert.equal(isTechniqueSelection({ ...full, versionNumber: 0 }), false);
   assert.equal(isTechniqueSelection({ ...own, focus1: 'x'.repeat(201) }), false);
   assert.equal(isTechniqueSelection({ ...own, payload: authored() }), false);
+});
+
+test('focus selection stores only explicitly selected nodes and reads old focus strings', () => {
+  const payload = authored();
+  const choices = techniqueFocusChoices(payload);
+  const parent = choices[0], child = choices[1], other = choices[2];
+  const selection: TechniqueSelection = { versionId: 'v1', title: payload.title, versionNumber: 1, focus1: parent.text, focus2: '', payload };
+  assert.deepEqual(initialTechniqueFocus(selection), [{ key: parent.key, text: parent.text }]);
+  assert.deepEqual(techniqueFocusItems(selection), [{ key: 'legacy-0', text: parent.text }]);
+  let items = toggleTechniqueFocus([], child);
+  items = toggleTechniqueFocus(items, other);
+  assert.equal(items.length, 2);
+  items = toggleTechniqueFocus(items, parent);
+  assert.deepEqual(items, [{ key: parent.key, text: parent.text }]);
+  items = toggleTechniqueFocus(items, child);
+  assert.deepEqual(items, [{ key: child.key, text: child.text }]);
+  assert.equal(isTechniqueSelection({ ...selection, focus1: '', focusItems: items }), true);
+  assert.equal(isTechniqueSelection({ ...selection, focusItems: [...items, ...items] }), false);
+  assert.deepEqual(techniqueFocusItems({ ...selection, focusItems: [] }), []);
+});
+
+test('recursive technique preserves legacy data and supports promotion and reparenting without cycles', () => {
+  const old = authored(), snapshot = JSON.stringify(old);
+  const upgraded = upgradeTechniqueTree(old);
+  assert.equal(upgraded.schema, 2);
+  assert.equal(isTechniqueText(upgraded), true);
+  assert.equal(JSON.stringify(old), snapshot);
+  let tree = techniqueTree(upgraded);
+  const phase = tree[0], step = phase.children[0], child = step.children[0], other = tree[1];
+  assert.equal(step.question, old.phases[0].steps[0].question);
+  assert.equal(step.children.length, 3);
+  assert.equal(moveTechniqueNode(tree, phase.id, { targetId: child.id, placement: 'inside' }), tree);
+  tree = moveTechniqueNode(tree, child.id, { targetId: step.id, placement: 'after' });
+  assert.equal(tree[0].children[1].id, child.id);
+  tree = moveTechniqueNode(tree, phase.id, { targetId: other.id, placement: 'inside' });
+  assert.equal(tree[0].children[0].id, phase.id);
+  assert.equal(addedTechniqueNodes(withTechniqueTree(upgraded, tree), upgraded).length, 0);
+  const fresh = newTechniqueNode('Новый пункт');
+  tree = addTechniqueNode(tree, child.id, fresh);
+  const version = withTechniqueTree(upgraded, tree);
+  assert.deepEqual(addedTechniqueNodes(version, upgraded).map(row => row.node.text), ['Новый пункт']);
+  assert.equal(isTechniqueText(version), true);
+  assert.deepEqual(parseTechniqueText(JSON.stringify(version)), version);
+});
+
+test('nested TXT numbering and focus selection support more than three levels', () => {
+  const text = techniqueFromText('# Алгоритм\n<!-- FableShot:2 -->\n## 1. Фаза\n1.1. Пункт\n1.1.1. Подпункт\n1.1.1.1. Глубже\n1.1.1.1.1. Ещё глубже\n');
+  assert.equal(text.schema, 2);
+  assert.equal(flattenTechniqueTree(techniqueTree(text)).at(-1)?.number, '1.1.1.1.1');
+  assert.equal(techniquePlainText(techniqueFromText(techniquePlainText(text))), techniquePlainText(text));
+  const choices = techniqueFocusChoices(text);
+  const parent = choices[0], child = choices.at(-1)!;
+  assert.deepEqual(toggleTechniqueFocus(toggleTechniqueFocus([], child), parent), [{ key: parent.key, text: parent.text }]);
 });
 
 test('separate library persists draft and published versions without touching the practice store', t => {

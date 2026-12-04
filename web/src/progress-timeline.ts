@@ -1,5 +1,7 @@
 import type { Conditions } from './conditions.ts';
-import { calculateCompositeScore } from './composite-scoring.ts';
+import { calculateCompositeScore, conditionsKey } from './composite-scoring.ts';
+import { importantNotesForSeries } from './diary-notes.ts';
+import type { DiaryNote } from './diary-notes.ts';
 import { BOW_CATEGORIES } from './equipment.ts';
 import { hitCentroid, hitGeometry, knownHitPoints, maximumSpread } from './hit-map.ts';
 import { confirmedExerciseRanks, exerciseRank, personalBestExerciseCandidates } from './exercise-rank.ts';
@@ -39,6 +41,7 @@ export type TimelinePoint = {
   geometry: { rmsMm: number; shiftMm: number; known: number } | null;
   comparisonKey?: string;
   rank?: RankEvaluation;
+  importantNotes?: DiaryNote[];
 };
 export type TimelineGroup = { key: string; label: string; comparable: boolean; points: TimelinePoint[] };
 export type ProgressPeriod = 0 | 7 | 30 | 90 | 365 | -1;
@@ -239,7 +242,8 @@ export function buildTrainingHistoryTimeline(entries: readonly DiaryEntry[], pre
       : { arrows: shots.length, geometry: null, values: { ...basicMeasurements(shots),
         cg3: null, rms: null, xShare: null, spread: null, shift: null, rank: null, stability: null, progress: null } };
     const comparisonKey = comparable ? progressConditionKey(series[0].conditions) ?? undefined : undefined;
-    group.points.push({ id: entry.id, sessionId: entry.id, title: entry.title || 'Тренировка', date, day, x: day, comparisonKey, ...measures });
+    group.points.push({ id: entry.id, sessionId: entry.id, title: entry.title || 'Тренировка', date, day, x: day, comparisonKey, ...measures,
+      importantNotes: importantNotesForSeries(entry.notes ?? [], series.map(item => ({ id: item.id, conditionKey: conditionsKey(item.conditions) })), true) });
   }
   sortTimelinePoints(group.points);
   return group;
@@ -301,7 +305,8 @@ export function buildProgressTimeline(entries: readonly DiaryEntry[], preference
       }
       const day = Date.parse(`${date}T00:00:00Z`) / DAY;
       group.points.push({ id: `${entry.id}:${key}`, sessionId: entry.id, title: entry.title ?? 'Тренировка', date, day, x: day,
-        ...measurements(entry, series, preferences) });
+        ...measurements(entry, series, preferences),
+        importantNotes: importantNotesForSeries(entry.notes ?? [], series.map(item => ({ id: item.id, conditionKey: conditionsKey(item.conditions) })), true) });
     }
   }
   for (const group of groups.values()) sortTimelinePoints(group.points);

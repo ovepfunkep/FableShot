@@ -28,6 +28,7 @@ export type TrainingPreferences = {
   aimSpeedPercent?: number;
   lensZoomPercent?: number;
   shotMotionStyle?: ShotMotionStyle;
+  scoreFlight?: boolean;
   celebrationEffects?: boolean;
   rankCategory?: 'male' | 'female';
   tripleAutoAdvance?: boolean;
@@ -78,6 +79,7 @@ export function valid(value: unknown): value is TrainingPreferences {
       record.lensZoomPercent >= LENS_ZOOM_SETTING.min && record.lensZoomPercent <= LENS_ZOOM_SETTING.max) &&
     (record.shotMotionStyle === undefined || record.shotMotionStyle === 'cards' || record.shotMotionStyle === 'pulse') &&
     (record.celebrationEffects === undefined || typeof record.celebrationEffects === 'boolean') &&
+    (record.scoreFlight === undefined || typeof record.scoreFlight === 'boolean') &&
     (record.disabledStatistics === undefined || isDisabledStatistics(record.disabledStatistics)) &&
     (record.distributionShare === undefined || record.distributionShare === '10' || record.distributionShare === '10+9') &&
     (record.maximumSpread === undefined || typeof record.maximumSpread === 'boolean') &&

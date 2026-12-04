@@ -176,9 +176,8 @@ test('profile and memo actions earn only from new explicit actions and distinct 
   await page.getByRole('button', { name: 'Моя техника', exact: true }).click();
   await page.getByTestId('technique-create').click();
   await page.getByTestId('technique-title').fill('Мой выстрел');
-  await page.getByTestId('technique-add-step-0').click();
-  await page.getByTestId('technique-step-short').fill('Выдохнуть');
-  await page.getByTestId('technique-step-done').click();
+  await page.getByRole('button', { name: 'Добавить подпункт в 1', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Пункт 1.1', exact: true }).fill('Выдохнуть');
   await page.getByTestId('technique-publish').click();
   const ids = async () => (await readDiary(page)).achievementLedger!.grants.map(grant => grant.id);
   await expect.poll(ids).toEqual(['APP08', 'MIND03']);
@@ -190,9 +189,7 @@ test('profile and memo actions earn only from new explicit actions and distinct 
   expect(await ids()).toEqual(['APP08', 'MIND03']);
   await page.getByLabel('Действия памятки Мой выстрел').click();
   await page.locator('[data-testid^="technique-edit-"]').click();
-  await page.getByTestId('technique-step-0-0').click();
-  await page.getByTestId('technique-step-short').fill('Выдохнуть и расслабить плечи');
-  await page.getByTestId('technique-step-done').click();
+  await page.getByRole('textbox', { name: 'Пункт 1.1', exact: true }).fill('Выдохнуть и расслабить плечи');
   await page.getByTestId('technique-publish').click();
   await expect.poll(ids).toEqual(['APP08', 'MIND03', 'MIND04']);
   await expect(page.getByTestId('achievement-notice')).toContainText('Режиссёрские правки');

@@ -13,7 +13,10 @@ import { statisticVisible } from './statistics-visibility.ts';
 import { conditionsKey } from './composite-scoring.ts';
 import { ChoicePicker } from './ChoicePicker.tsx';
 import { StatisticRules } from './StatisticRules.tsx';
-import { useChartScrub } from './useChartScrub.ts';
+import { nearestChartNote, useChartScrub } from './useChartScrub.ts';
+import { importantNoteTitle, importantNotesForSeries } from './diary-notes.ts';
+import type { DiaryNote } from './diary-notes.ts';
+import { ImportantNoteIcon, ImportantNoteMarker } from './ImportantNoteMarker.tsx';
 
 const width = 300, top = 8, bottom = 152;
 const metrics = [
@@ -42,12 +45,15 @@ const explanations: Record<typeof metrics[number]['key'], string> = {
 
 export type TrendSeriesPosition = { round: number; series: number };
 
-export function TrainingMeanTrend({ practice, initialSeriesPosition }: { practice: Practice; initialSeriesPosition?: TrendSeriesPosition }) {
+export function TrainingMeanTrend({ practice, notes = [], initialSeriesPosition }: { practice: Practice; notes?: readonly DiaryNote[]; initialSeriesPosition?: TrendSeriesPosition }) {
   const { preferences, update } = useTrainingPreferences();
   const restoredSeries = useRef(initialSeriesPosition);
   const chart = useRef<SVGSVGElement>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [help, setHelp] = useState(false);
+  const [showNotes, setShowNotes] = useState(true);
+  const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
+  const [openNotes, setOpenNotes] = useState<DiaryNote[] | null>(null);
   const choices = metrics.filter(item => statisticVisible(preferences, item.feature));
   const metric = choices.find(item => item.key === preferences.statisticsView?.seriesMetric) ?? choices[0];
   const points = useMemo(() => {
@@ -86,30 +92,52 @@ export function TrainingMeanTrend({ practice, initialSeriesPosition }: { practic
       const weight = metric.key === 'average' || metric.key === 'rank' || metric.key.endsWith('Share') ? shots.length : 1;
       if (value !== null) { sum += value * weight; count += weight; }
       return [{ id: series.id, round: r + 1, series: s + 1, count: shots.length, value, rank, key,
-        runningAverage: count ? sum / count : null }];
+        runningAverage: count ? sum / count : null, conditionKey: conditionsKey(conditions) }];
     }));
   }, [practice, metric, preferences.maximumSpread, preferences.rankCategory]);
+  const noteMap = new Map(points.map(point => [point.id, importantNotesForSeries(notes.filter(note => note.seriesId !== undefined), [{ id: point.id, conditionKey: point.conditionKey }])]));
+  const hasNotes = [...noteMap.values()].some(items => items.length);
+  const notesAt = (id: number) => showNotes ? noteMap.get(id) ?? [] : [];
   const usable = points.flatMap((point, index) => point.value === null ? [] : [index]);
-  const x = (i: number) => points.length === 1 ? width / 2 : top + i * (width - 2 * top) / (points.length - 1);
-  const select = (i: number | undefined) => { if (i !== undefined) setSelectedId(points[i].id); };
+  const selectable = points.flatMap((point, index) => point.value !== null || notesAt(point.id).length ? [index] : []);
+  const last = points.at(-1);
+  const rightInset = last && noteMap.get(last.id)?.length ? 32 : top;
+  const x = (i: number) => points.length === 1 ? width / 2 : top + i * (width - top - rightInset) / (points.length - 1);
+  const noteMarkers = showNotes ? points.flatMap((point, i) => {
+    const items = notesAt(point.id), next = points[i + 1];
+    if (!items.length) return [];
+    const pointX = x(i);
+    return [{ point, next, items, pointX, x: next ? (pointX + x(i + 1)) / 2 : pointX + 18 }];
+  }) : [];
+  const select = (i: number | undefined) => {
+    if (i === undefined) return;
+    setSelectedId(points[i].id);
+    setSelectedNoteId(null);
+  };
   const scrub = useChartScrub<SVGSVGElement>(clientX => {
     const rect = chart.current?.getBoundingClientRect();
-    if (!rect?.width || !usable.length) return;
+    if (!rect?.width || !selectable.length) return;
     const relativeX = (clientX - rect.left) * width / rect.width;
-    select(usable.reduce((nearest, i) => Math.abs(x(i) - relativeX) < Math.abs(x(nearest) - relativeX) ? i : nearest));
+    const nearest = selectable.reduce((best, i) => Math.abs(x(i) - relativeX) < Math.abs(x(best) - relativeX) ? i : best);
+    const note = nearestChartNote(relativeX, x(nearest), noteMarkers);
+    if (note) setSelectedNoteId(note.point.id);
+    else select(nearest);
   });
   if (!metric || !points.length) return null;
   const requested = restoredSeries.current;
-  const nearest = requested && usable.reduce<number | undefined>((best, i) => {
+  const nearest = requested && selectable.reduce<number | undefined>((best, i) => {
     if (best === undefined) return i;
     const current = points[i], previous = points[best];
     const roundDistance = Math.abs(current.round - requested.round) - Math.abs(previous.round - requested.round);
     const seriesDistance = Math.abs(current.series - requested.series) - Math.abs(previous.series - requested.series);
     return roundDistance < 0 || (roundDistance === 0 && seriesDistance < 0) ? i : best;
   }, undefined);
-  const index = usable.find(i => points[i].id === selectedId) ?? nearest ?? usable.at(-1);
+  const index = selectable.find(i => points[i].id === selectedId) ?? nearest ?? selectable.at(-1);
   const selected = index === undefined ? null : points[index];
-  const selectedPosition = index === undefined ? -1 : usable.indexOf(index);
+  const selectionX = noteMarkers.find(marker => marker.point.id === selectedNoteId)?.x
+    ?? (index === undefined ? undefined : x(index));
+  const selectedPosition = index === undefined ? -1 : selectable.indexOf(index);
+  const selectedNotes = selectedNoteId === null ? [] : notesAt(selectedNoteId);
   const values = usable.flatMap(i => [points[i].value!, points[i].runningAverage!]);
   const exercises = new Map(points.flatMap(point => point.rank ? [[point.rank.exercise.id, point.rank.exercise] as const] : []));
   const rankAxis = metric.key === 'rank' ? rankAverageScale(values, exercises.size === 1 ? exercises.values().next().value : undefined) : null;
@@ -140,6 +168,8 @@ export function TrainingMeanTrend({ practice, initialSeriesPosition }: { practic
       <ChoicePicker label="Показатель по сериям" variant="ghost" value={metric.key}
         options={choices.map(item => ({ value: item.key, label: item.label }))}
         onChange={seriesMetric => { void update({ ...preferences, statisticsView: { ...preferences.statisticsView, seriesMetric } }); }} />
+      {hasNotes && <button type="button" className="training-mean-help important-note-toggle" aria-pressed={showNotes} aria-label="Важные заметки на графике" data-testid="series-important-toggle"
+        onClick={() => { setShowNotes(value => !value); setSelectedNoteId(null); }}><ImportantNoteIcon /></button>}
       <button type="button" className="training-mean-help" aria-label={`О показателе «${metric.label}»`} onClick={() => setHelp(true)}>?</button>
     </header>
     {index === undefined ? <p>Нет данных для этого показателя.</p> : <>
@@ -154,29 +184,41 @@ export function TrainingMeanTrend({ practice, initialSeriesPosition }: { practic
           data-testid="training-mean-chart" {...scrub} onKeyDown={event => {
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
             event.preventDefault();
-            select(usable[selectedPosition + (event.key === 'ArrowLeft' ? -1 : 1)]);
+            select(selectable[selectedPosition + (event.key === 'ArrowLeft' ? -1 : 1)]);
           }}>
           {ticks.map(value => <line className="training-mean-guide" key={value} x1={0} x2={width} y1={y(value)} y2={y(value)} />)}
           {points.map((point, i) => i > 0 && point.round !== points[i - 1].round &&
             <line key={point.id} className="training-mean-round" x1={(x(i - 1) + x(i)) / 2} x2={(x(i - 1) + x(i)) / 2} y1={top} y2={bottom} />)}
           {guide && <path className="training-mean-running" data-testid="training-mean-running" d={guide} />}
           <path className="training-mean-line" d={path} />
-          {usable.map(i => <ellipse key={points[i].id} cx={x(i)} cy={y(points[i].value!)} rx={2.9} ry={2.9} />)}
-          <line className="training-mean-marker" x1={x(index)} x2={x(index)} y1={top} y2={bottom} />
-          <ellipse cx={x(index)} cy={y(points[index].value!)} rx={5} ry={5} />
+          <line className="chart-selection-line" x1={selectionX} x2={selectionX} y1={top} y2={bottom} />
+          {noteMarkers.map(({ point, next, items, pointX, x: markerX }) => {
+            const pointY = point.value === null ? bottom : y(point.value);
+            const markerY = point.value !== null && next?.value != null && next.key === point.key
+              ? (pointY + y(next.value)) / 2 : pointY;
+            return <ImportantNoteMarker key={point.id} x={markerX} y={markerY} distance={markerX - pointX} testId="series-important-point"
+              label={`После серии ${point.series}, раунд ${point.round} · ${items.map(importantNoteTitle).join(' · ')}`}
+              selected={selectedNoteId === point.id} onSelect={() => setSelectedNoteId(point.id)} />;
+          })}
+          {usable.map(i => <ellipse key={points[i].id} data-testid="training-mean-point" cx={x(i)} cy={y(points[i].value!)} rx={2.9} ry={2.9} />)}
+          {selected?.value != null && <ellipse cx={x(index)} cy={y(selected.value)} rx={5} ry={5} />}
         </svg>
       </div>
       <div className="training-mean-reading" aria-live="polite">
+        {selectedNotes.length > 0 ? <button type="button" className="important-note-reading" data-testid="series-important-reading" onClick={() => setOpenNotes(selectedNotes)}>
+          <ImportantNoteIcon size={15} /><strong>{importantNoteTitle(selectedNotes[0])}{selectedNotes.length > 1 ? ` · +${selectedNotes.length - 1}` : ''}</strong></button> : <>
         <span>{seriesLabel}</span>
-        <span data-testid="training-mean-value"><strong>{valueLabel}</strong> {metric.unit}</span>
+        <span data-testid="training-mean-value"><strong>{selected?.value == null ? '—' : valueLabel}</strong>{selected?.value != null && ` ${metric.unit}`}</span>
         {rankAxis && selected?.value != null && <span>ср. {chartLabel('average', selected.value, preferences.averageHundredths)}</span>}
         {guide && selected?.runningAverage != null && <span className="training-mean-running-label">
           {['spread', 'rms', 'shift'].includes(metric.key) ? 'Среднее по сериям' : 'Накопительное среднее'}{' '}
           {chartLabel(rankAxis ? 'average' : metric.key, selected.runningAverage, preferences.averageHundredths)} {rankAxis ? '/ 10' : metric.unit}
         </span>}
         {selected && statisticVisible(preferences, 'volume') && <span>Стрел: {selected.count}</span>}
+        </>}
       </div>
     </>}
+    {openNotes && <BottomSheet title="Важные заметки" onClose={() => setOpenNotes(null)}>{openNotes.map(note => <div key={note.id} className="important-note-detail"><strong>{importantNoteTitle(note)}</strong><p>{[note.body, note.place, note.feeling, note.conditions, note.tags.join(', ')].filter(value => value.trim()).join('\n')}</p></div>)}</BottomSheet>}
     {help && <BottomSheet title={metric.label} onClose={() => setHelp(false)}>
       <p>{metric.key === 'spread' ? preferences.maximumSpread
         ? 'Расстояние в миллиметрах между двумя самыми далёкими друг от друга попаданиями серии.'

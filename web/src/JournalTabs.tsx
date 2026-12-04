@@ -309,6 +309,8 @@ function ProgressDetails({ totals, wholeSessions, ranks, onOpen }: { totals: Ret
   const { preferences, update } = useTrainingPreferences();
   const visible = (feature: Parameters<typeof statisticVisible>[1]) => statisticVisible(preferences, feature);
   const geometry = totals.geometry.length === 1 ? totals.geometry[0] : undefined;
+  const firstConditions = totals.series[0]?.conditions;
+  const mixedProfiles = totals.series.some(series => series.conditions.targetProfileId !== firstConditions?.targetProfileId);
   const mm = (value: number | null) => value === null ? '—' : `${formatAverage(value, false)} мм`;
   const pct = (value: number | null) => value === null ? '—' : `${formatAverage(value, false)}%`;
   const share = (n: number) => pct(totals.arrows ? n / totals.arrows * 100 : null);
@@ -316,7 +318,7 @@ function ProgressDetails({ totals, wholeSessions, ranks, onOpen }: { totals: Ret
   const records = wholeSessions.flatMap(entry => (entry.personalRecords ?? []).map(record => ({ entry, record })))
     .sort((a, b) => b.record.recordedAtMs - a.record.recordedAtMs);
   return <>
-    {(visible('grouping') || visible('offset') || visible('general_score') || visible('stability') || visible('progress_score') || visible('hit_map')) && <>
+    {(visible('grouping') || visible('offset') || visible('general_score') || visible('stability') || visible('progress_score')) && <>
       {geometry ? <>
         {(visible('grouping') || visible('offset') || visible('general_score') || visible('stability') || visible('progress_score')) && <section className="report-metrics-card progress-aggregate-card">
           <h3>Кучность и эффективность</h3><p className="report-metrics-muted">{geometry.label}</p>
@@ -331,10 +333,11 @@ function ProgressDetails({ totals, wholeSessions, ranks, onOpen }: { totals: Ret
           {visible('grouping') && visible('volume') && <small className="report-metrics-muted">RMS: {geometry.known} из {geometry.arrows} стрел · {geometry.measuredSessions} из {geometry.sessions} занятий. RMS внутри занятий не включает дрейф центров.</small>}
           {visible('offset') && visible('volume') && <small className="report-metrics-muted">Смещение: {geometry.offsetKnown} из {geometry.arrows} стрел · {geometry.offsetSessions} из {geometry.sessions} занятий.</small>}
         </section>}
-        {visible('hit_map') && <TrainingHitMap aggregate conditions={geometry.conditions}
-          key={geometry.key} series={[{ id: 1, round: 1, number: 1, shots: totals.shots }]} />}
-      </> : <section className="report-metrics-card progress-aggregate-card"><h3>Кучность и эффективность</h3><p className="report-metrics-muted">Выбери сопоставимые условия в критериях прогресса, чтобы объединять попадания и сравнивать геометрию.</p></section>}
+      </> : <section className="report-metrics-card progress-aggregate-card"><h3>Кучность и эффективность</h3><p className="report-metrics-muted">Выбери сопоставимые условия в критериях прогресса, чтобы сравнить кучность и эффективность.</p></section>}
     </>}
+    {visible('hit_map') && firstConditions && <TrainingHitMap aggregate relativeMap={!geometry} conditions={mixedProfiles
+      ? { ...firstConditions, targetProfileId: 'practice-full-10-v1' } : firstConditions}
+      key={mixedProfiles ? 'mixed-targets' : firstConditions.targetProfileId} series={[{ id: 1, round: 1, number: 1, shots: totals.shots }]} />}
     {(visible('distribution') || visible('zone_trend')) && <section className="report-metrics-card progress-aggregate-card">
       <h3>Распределение попаданий</h3>
       {visible('distribution') && <><div className="shot-distribution-views" role="group" aria-label="Вид распределения">

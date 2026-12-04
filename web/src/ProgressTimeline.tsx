@@ -9,26 +9,33 @@ import { progressTone } from './progress-scoring.ts';
 import type { ProgressFilters, ProgressPeriod, TimelineGroup, TimelineMetric } from './progress-timeline.ts';
 import { ChoicePicker } from './ChoicePicker.tsx';
 import { StatisticRules } from './StatisticRules.tsx';
-import { useChartScrub } from './useChartScrub.ts';
+import { nearestChartNote, useChartScrub } from './useChartScrub.ts';
+import { importantNoteTitle } from './diary-notes.ts';
+import type { DiaryNote } from './diary-notes.ts';
+import { ImportantNoteIcon, ImportantNoteMarker } from './ImportantNoteMarker.tsx';
 import './progress-timeline.css';
 
 const DAY = 86_400_000;
 const dateLabel = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 const fullDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
 const label = (day: number, full = false) => (full ? fullDate : dateLabel).format(new Date(Math.floor(day) * DAY));
-function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, focusId, tournamentIds }: {
+function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, focusId, tournamentIds, showNotes, selectedNoteId, onSelectNote }: {
   group: TimelineGroup; metric: TimelineMetric; onOpen: (id: string) => void; tournamentIds: ReadonlySet<string>;
-  selectedId: string | null; onSelect: (id: string) => void; focusId: string | null;
+  selectedId: string | null; onSelect: (id: string) => void; focusId: string | null; showNotes: boolean;
+  selectedNoteId: string | null; onSelectNote: (id: string) => void;
 }) {
   const { preferences } = useTrainingPreferences();
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320), [scrollLeft, setScrollLeft] = useState(0);
   const group = useMemo(() => ({ ...source, points: source.points.map((point, index) => ({ ...point, x: index + .5 })) }), [source]);
+  const [openNotes, setOpenNotes] = useState<DiaryNote[] | null>(null);
+  const notesAt = (point: TimelineGroup['points'][number]) => showNotes ? point.importantNotes ?? [] : [];
   const points = group.points.filter(point => point.values[metric] !== null);
+  const selectable = group.points.filter(point => point.values[metric] !== null || notesAt(point).length);
   const windowSize = Math.min(6, Math.max(1, group.points.length));
   const trackWidth = Math.max(width, group.points.length / windowSize * width);
   const start = scrollLeft / width * windowSize, end = start + windowSize;
-  const visible = points.filter(point => point.x >= start && point.x <= end);
+  const visible = selectable.filter(point => point.x >= start && point.x <= end);
   const compatible = (point: TimelineGroup['points'][number], prior: TimelineGroup['points'][number]) =>
     (group.comparable || !!point.comparisonKey && point.comparisonKey === prior.comparisonKey) &&
     (metric !== 'rank' || point.rank?.exercise.id === prior.rank?.exercise.id);
@@ -52,9 +59,25 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
   const axisTicks = ticks.length > 5
     ? ticks.filter((_, index) => index === 0 || index === ticks.length - 1 || index % Math.ceil(ticks.length / 4) === 0) : ticks;
   const selected = visible.find(point => point.id === selectedId) ?? visible.at(-1);
+  const selectedNotePoint = group.points.find(point => point.id === selectedNoteId);
+  const selectedNotes = selectedNotePoint ? notesAt(selectedNotePoint) : [];
   const definition = TIMELINE_METRICS.find(item => item.key === metric)!;
   const x = (index: number) => index / windowSize * width;
-  const y = (value: number) => 148 - (value - lower) / (upper - lower) * 128;
+  const baselineY = 148;
+  const y = (value: number) => baselineY - (value - lower) / (upper - lower) * (baselineY - 20);
+  const noteMarkers = showNotes ? group.points.flatMap((point, index) => {
+    const items = notesAt(point), next = group.points[index + 1];
+    if (!items.length) return [];
+    const pointX = x(point.x);
+    const value = point.values[metric], nextValue = next?.values[metric];
+    const pointY = value === null ? baselineY : y(value);
+    return [{ point, items, pointX,
+      x: next ? x((point.x + next.x) / 2) : pointX + Math.min(18, x(.25)),
+      y: value !== null && nextValue != null ? (pointY + y(nextValue)) / 2 : pointY,
+    }];
+  }) : [];
+  const selectionX = noteMarkers.find(marker => marker.point.id === selectedNoteId)?.x
+    ?? (selected ? x(selected.x) : undefined);
   const segments = group.points.flatMap((point, i) => {
     const prior = group.points[i - 1];
     const value = point.values[metric], before = prior?.values[metric];
@@ -79,7 +102,7 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
     return metric === 'rank' || metric === 'average' ? formatAverage(value, preferences.averageHundredths) :
       value.toLocaleString('ru-RU', { maximumFractionDigits: metric === 'cg3' ? 2 : 1 });
   }
-  const pointLabel = (point: TimelineGroup['points'][number]) => metric === 'rank'
+  const pointLabel = (point: TimelineGroup['points'][number]) => point.values[metric] === null ? '—' : metric === 'rank'
     ? point.rank?.pace?.label ?? '—' : format(point.values[metric]!);
   const axisLabel = (value: number) => rankAxis?.thresholds.find(threshold => threshold.average === value)?.label ?? format(value);
   useLayoutEffect(() => {
@@ -92,13 +115,13 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
   const restoredPoint = useRef(selectedId);
   useLayoutEffect(() => {
     const node = scroller.current; if (!node) return;
-    const restored = points.find(point => point.id === restoredPoint.current);
+    const restored = selectable.find(point => point.id === restoredPoint.current);
     node.scrollLeft = restored ? Math.max(0, x(restored.x) - width / 2) : Math.max(0, trackWidth - width);
     setScrollLeft(node.scrollLeft);
   }, [width, trackWidth, metric, points.at(-1)?.id]);
   useLayoutEffect(() => {
     const node = scroller.current;
-    const point = points.find(point => point.id === focusId);
+    const point = selectable.find(point => point.id === focusId);
     if (node && point) node.scrollLeft = x(point.x) - width / 2;
   }, [focusId]);
   function scroll(direction: number) {
@@ -108,10 +131,12 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
   }
   const scrub = useChartScrub<HTMLDivElement>(clientX => {
     const node = scroller.current;
-    if (!node || !points.length) return;
+    if (!node || !selectable.length) return;
     const position = clientX - node.getBoundingClientRect().left + node.scrollLeft;
-    const nearest = points.reduce((best, point) => Math.abs(x(point.x) - position) < Math.abs(x(best.x) - position) ? point : best);
-    onSelect(nearest.id);
+    const nearest = selectable.reduce((best, point) => Math.abs(x(point.x) - position) < Math.abs(x(best.x) - position) ? point : best);
+    const note = nearestChartNote(position, x(nearest.x), noteMarkers);
+    if (note) onSelectNote(note.point.id);
+    else onSelect(nearest.id);
   }, scroll);
   return <>
     <div className="progress-timeline-range" data-testid="progress-trend-range">{visible.length ? `${label(visible[0].day, true)} — ${label(visible.at(-1)!.day, true)}` : 'Нет измерений в этом отрезке'}</div>
@@ -124,8 +149,8 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
         onKeyDown={event => {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
           event.preventDefault();
-          const index = selected ? points.indexOf(selected) : points.length;
-          const next = points[index + (event.key === 'ArrowLeft' ? -1 : 1)];
+          const index = selected ? selectable.indexOf(selected) : selectable.length;
+          const next = selectable[index + (event.key === 'ArrowLeft' ? -1 : 1)];
           if (next) {
             onSelect(next.id);
             event.currentTarget.scrollLeft = x(next.x) - width / 2;
@@ -136,25 +161,40 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
           {guide.includes('C ') && <path className="progress-cumulative-line" d={guide} />}
           {historyPath && <path className="progress-history-line" d={historyPath} />}
           {comparablePath && <path className="progress-timeline-line" d={comparablePath} />}
-          {visible.map(point => <g key={point.id} data-tournament={tournamentIds.has(point.sessionId) || undefined} role="button" tabIndex={0} aria-label={`${tournamentIds.has(point.sessionId) ? "Турнир · " : ""}${label(point.day, true)} · ${point.title}: ${pointLabel(point)} ${definition.unit}`}
-            aria-pressed={selected?.id === point.id}
-            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(point.id); } }}>
-            <circle cx={x(point.x)} cy={y(point.values[metric]!)} r="14" className="progress-timeline-hit" />
-            <circle cx={x(point.x)} cy={y(point.values[metric]!)} r={tournamentIds.has(point.sessionId) ? (selected?.id === point.id ? 6 : 5) : (selected?.id === point.id ? 5 : 3.5)} className={selected?.id === point.id ? 'progress-timeline-dot selected' : 'progress-timeline-dot'} />
-          </g>)}
+          {selectionX !== undefined && <line className="chart-selection-line" x1={selectionX} x2={selectionX} y1={20} y2={baselineY} />}
+          {visible.filter(point => point.values[metric] !== null).map(point => {
+            const cy = y(point.values[metric]!);
+            return <g key={point.id} data-tournament={tournamentIds.has(point.sessionId) || undefined} role="button" tabIndex={0}
+              aria-label={`${tournamentIds.has(point.sessionId) ? 'Турнир · ' : ''}${label(point.day, true)} · ${point.title} · ${pointLabel(point)} ${definition.unit}`}
+              aria-pressed={selected?.id === point.id}
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(point.id); } }}>
+              <circle cx={x(point.x)} cy={cy} r="14" className="progress-timeline-hit" />
+              <circle data-testid="progress-result-point" cx={x(point.x)} cy={cy}
+                r={tournamentIds.has(point.sessionId) ? (selected?.id === point.id ? 6 : 5) : (selected?.id === point.id ? 5 : 3.5)}
+                className={selected?.id === point.id ? 'progress-timeline-dot selected' : 'progress-timeline-dot'} />
+            </g>;
+          })}
           {group.points.filter(point => point.x >= start && point.x <= end).map(point => <text key={point.id} x={x(point.x)} y="175" textAnchor="middle">{Math.floor(point.x) + 1}</text>)}
+          {noteMarkers.filter(marker => marker.x >= scrollLeft && marker.x <= scrollLeft + width).map(({ point, items, pointX, x: markerX, y: markerY }) =>
+            <ImportantNoteMarker key={point.id} x={markerX} y={markerY} distance={markerX - pointX} testId="progress-important-point"
+              label={`После тренировки «${point.title}» · ${items.map(importantNoteTitle).join(' · ')}`}
+              selected={selectedNoteId === point.id} onSelect={() => onSelectNote(point.id)} />)}
         </svg>
       </div>
     </div>
-    <div className="progress-timeline-selected" data-tournament={!!selected && tournamentIds.has(selected.sessionId) || undefined} aria-live="polite" data-testid="progress-trend-value">
-      {selected ? <><span><time dateTime={selected.date}>{label(selected.day, true)}</time><small>{selected.title}</small></span>
-        <strong data-progress-tone={metric === 'progress' ? progressTone(selected.values.progress!) : undefined}>
+    <div className="progress-timeline-selected" data-tournament={!selectedNotes.length && !!selected && tournamentIds.has(selected.sessionId) || undefined} aria-live="polite" data-testid="progress-trend-value">
+      {selectedNotes.length > 0 ? <button type="button" className="important-note-reading" data-testid="progress-important-reading" onClick={() => setOpenNotes(selectedNotes)}>
+        <ImportantNoteIcon size={15} /><strong>{importantNoteTitle(selectedNotes[0])}{selectedNotes.length > 1 ? ` · +${selectedNotes.length - 1}` : ''}</strong></button>
+      : selected ? <><span><time dateTime={selected.date}>{label(selected.day, true)}</time><small>{selected.title}</small></span>
+        <strong data-progress-tone={metric === 'progress' && selected.values.progress !== null ? progressTone(selected.values.progress) : undefined}>
           {metric === 'progress' && selected.values.progress! > 0 ? '+' : ''}{pointLabel(selected)} <small>{definition.unit}</small>
-        </strong><button type="button" className="text-action progress-open-training" onClick={() => onOpen(selected.sessionId)}>Открыть тренировку</button>
+        </strong>
+        <button type="button" className="text-action progress-open-training" onClick={() => onOpen(selected.sessionId)}>Открыть тренировку</button>
       </> : <span>В этом отрезке нет результатов. Пролистай график к тренировкам.</span>}
     </div>
-    {historyPath && <p className="progress-history-legend">Пунктир — условия различаются или не указаны</p>}
-    {guide.includes('C ') && <p className="progress-cumulative-legend">{metric === 'average' || metric === 'rank' || metric.endsWith('Share') ? 'Накопительное среднее' : 'Среднее по тренировкам'}</p>}
+    {openNotes && <BottomSheet title="Важные заметки" onClose={() => setOpenNotes(null)}>{openNotes.map(note => <div key={note.id} className="important-note-detail"><strong>{importantNoteTitle(note)}</strong><p>{[note.body, note.place, note.feeling, note.conditions, note.tags.join(', ')].filter(value => value.trim()).join('\n')}</p></div>)}</BottomSheet>}
+    {!selectedNotes.length && historyPath && <p className="progress-history-legend">Пунктир — условия различаются или не указаны</p>}
+    {!selectedNotes.length && guide.includes('C ') && <p className="progress-cumulative-legend">{metric === 'average' || metric === 'rank' || metric.endsWith('Share') ? 'Накопительное среднее' : 'Среднее по тренировкам'}</p>}
   </>;
 }
 
@@ -165,6 +205,8 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   const { preferences, update } = useTrainingPreferences();
   const requestedMetric = TIMELINE_METRICS.find(item => item.key === preferences.statisticsView?.progressMetric)?.key ?? 'average';
   const [help, setHelp] = useState(false);
+  const [showNotes, setShowNotes] = useState(true);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const view = preferences.statisticsView?.progressView === 'compare' ? 'compare' : 'history';
   const setView = (progressView: 'history' | 'compare') => {
@@ -177,7 +219,7 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   const group = comparing ? supported.find(item => item.key === comparisonKey) ?? supported[0] : history;
   const metrics = group ? availableTimelineMetrics(group, preferences) : [];
   const metric = metrics.includes(requestedMetric) ? requestedMetric : metrics[0];
-  const plotted = group?.points.filter(point => metric && point.values[metric] !== null);
+  const plotted = group?.points.filter(point => metric && (point.values[metric] !== null || showNotes && point.importantNotes?.length));
   const highlighted = plotted?.find(point => point.id === selectedId)?.id ?? plotted?.at(-1)?.id;
   const comparisons = (['average', 'rms'] as const).flatMap(key => {
     if (!group || !metrics.includes(key)) return [];
@@ -186,6 +228,8 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   });
   return <><section className="progress-timeline journal-tab-panel" aria-label="По тренировкам" data-testid="progress-trend">
     <header><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 4v16h16M7 15l4-5 4 2 5-7" /></svg><h2>По тренировкам</h2>
+      {group?.points.some(point => point.importantNotes?.length) && <button type="button" className="progress-timeline-help important-note-toggle" aria-pressed={showNotes} aria-label="Важные заметки на графике" data-testid="progress-important-toggle"
+        onClick={() => { setShowNotes(value => !value); setSelectedNoteId(null); }}><ImportantNoteIcon /></button>}
       <button type="button" className="progress-timeline-help" aria-label="О динамике прогресса" onClick={() => setHelp(true)}>?</button>
     </header>
     {historyMetrics.length > 0 && <div className="progress-timeline-metrics" role="group" aria-label="Выбор тренировок для графика">
@@ -200,7 +244,8 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
       options={TIMELINE_METRICS.filter(item => metrics.includes(item.key)).map(item => ({ value: item.key, label: item.label }))}
       onChange={progressMetric => { void update({ ...preferences, statisticsView: { ...preferences.statisticsView, progressMetric } }); }} />
     <TimelinePlot key={group.key} group={group} metric={metric} tournamentIds={tournamentIds} onOpen={onOpen} selectedId={selectedId}
-      onSelect={id => { setFocusId(null); if (id !== selectedId) onSelect(id); }} focusId={focusId} /></>}
+      onSelect={id => { setFocusId(null); setSelectedNoteId(null); if (id !== selectedId) onSelect(id); }} focusId={focusId} showNotes={showNotes}
+      selectedNoteId={selectedNoteId} onSelectNote={setSelectedNoteId} /></>}
     {comparisons.length > 0 && <div className="progress-insights" data-testid="progress-insights">
       <h3>Последняя тренировка · {label(comparisons[0].latest.day, true)}</h3>
       <div className="progress-insights-grid">
@@ -232,15 +277,17 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   </section>
     {group && <section className="journal-tab-panel progress-training-list">
       <h2>Тренировки</h2>
+      <div className="progress-training-scroll" role="region" aria-label="Список тренировок" tabIndex={0}>
       {[...group.points].reverse().map(point => <div key={point.id} className="progress-training-row" data-tournament={tournamentIds.has(point.sessionId) || undefined} data-selected={highlighted === point.id}>
-        <button type="button" onClick={() => { setFocusId(point.id); onSelect(point.id); }} aria-pressed={highlighted === point.id}
-          disabled={!metric || point.values[metric] === null}>
+        <button type="button" onClick={() => { setFocusId(point.id); setSelectedNoteId(null); onSelect(point.id); }} aria-pressed={highlighted === point.id}
+          disabled={!metric || point.values[metric] === null && !(showNotes && point.importantNotes?.length)}>
           <time dateTime={point.date}>{label(point.day, true)}</time><span>{point.title}</span>
           {metric && <strong>{metric === 'rank' ? point.rank?.pace?.label ?? '—'
             : point.values[metric] === null ? '—' : chartLabel(metric, point.values[metric], preferences.averageHundredths)}</strong>}
         </button>
         <button type="button" className="text-action" aria-label={`Открыть тренировку ${point.title}`} onClick={() => onOpen(point.sessionId)}>›</button>
       </div>)}
+      </div>
     </section>}
   </>;
 }

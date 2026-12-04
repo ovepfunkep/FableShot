@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Practice } from './practice.ts';
+import { techniqueFocusItems } from './technique.ts';
 import type { TechniqueSelection } from './technique.ts';
 import {
   emptyTechniqueReflection, MAX_REFLECTION_TEXT, relevantTechniqueUseIndexes, techniqueUsePlace, updateTechniqueReflection,
@@ -106,13 +107,13 @@ export function TechniqueReflection({ practice, onChange, onOpenMemo }: {
   return <section className="technique-reflection" aria-label="Техника и рефлексия">
     <button type="button" className="reflection-expand" aria-expanded={expanded} aria-controls={listId}
       data-testid="report-technique" onClick={() => setExpanded(value => !value)}>
-      Техника и рефлексия · {relevant.length}<span aria-hidden="true">{expanded ? '⌃' : '⌄'}</span>
+      Техника и наблюдения · {relevant.length}<span aria-hidden="true">{expanded ? '⌃' : '⌄'}</span>
     </button>
     {expanded && <div className="reflection-uses" id={listId}>
       {relevant.map(index => {
         const selection = practice.techniqueUses![index].selection;
         const entry = practice.techniqueReflections?.[String(index)];
-        const focus = [selection.focus1, selection.focus2].filter(value => value.trim()).join(' · ');
+        const focus = techniqueFocusItems(selection).map(item => item.text).join(' · ');
         const place = techniqueUsePlace(practice, index);
         return <article className="reflection-use" key={index} data-testid={`report-technique-use-${index}`}>
           <div className="reflection-use-heading">

@@ -119,3 +119,7 @@
   .shot-face[data-shot-motion][data-shot-tier], [data-clean-series] .shot-face { animation-name: none; }
   .shot-sparks, .target-ten-wave, .target-shot-pulse, .clean-series-effects { display: none; }
 }
+.score-flight-layer { position: fixed; inset: 0; z-index: 20; pointer-events: none; overflow: hidden; }
+.score-flight-digit { position: absolute; top: 0; left: 0; padding: 2px 8px; border-radius: 999px; font-size: 32px; font-weight: 800; line-height: 1.1; box-shadow: 0 1px 5px #0007; font-variant-numeric: tabular-nums; }
+.arrow-slot[data-score-flying] .arrow-score { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .score-flight-layer { display: none; } }

@@ -1,0 +1,14 @@
+.important-note-marker { cursor: pointer; }
+.important-note-hit { fill: transparent; }
+.important-note-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.important-note-marker:focus-visible .important-note-dot { stroke: var(--muted); stroke-width: 2.5; }
+.important-note-marker[aria-pressed="true"] .important-note-dot { stroke: var(--ink); stroke-width: 2.5; }
+.important-note-glyph { flex: none; pointer-events: none; }
+.important-note-marker .important-note-glyph { color: var(--on-accent); }
+.important-note-toggle { display: grid; place-items: center; padding: 0; }
+.important-note-toggle[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.important-note-reading { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 36px; border: 0; padding: 3px 0; background: transparent; text-align: left; color: var(--accent); cursor: pointer; }
+.important-note-reading strong { font-size: .9rem; white-space: normal; overflow-wrap: anywhere; }
+.important-note-detail { padding: 10px 0; min-width: 0; overflow-wrap: anywhere; }
+.important-note-detail p { white-space: pre-wrap; }
+.chart-selection-line { stroke: var(--accent); opacity: .32; vector-effect: non-scaling-stroke; pointer-events: none; }

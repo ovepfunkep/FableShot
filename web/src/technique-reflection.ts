@@ -1,4 +1,5 @@
 import type { Practice } from './practice.ts';
+import { techniqueFocusItems } from './technique.ts';
 
 export type TechniqueReflectionEntry = {
   worked: string;
@@ -33,7 +34,7 @@ export function hasTechniqueReflection(entry: TechniqueReflectionEntry | undefin
 
 export function relevantTechniqueUseIndexes(practice: Practice): number[] {
   return (practice.techniqueUses ?? []).flatMap((use, index) => use.selection.versionId !== null ||
-    use.selection.focus1.trim() || use.selection.focus2.trim() || hasTechniqueReflection(practice.techniqueReflections?.[String(index)])
+    techniqueFocusItems(use.selection).length > 0 || hasTechniqueReflection(practice.techniqueReflections?.[String(index)])
     ? [index] : []);
 }
 

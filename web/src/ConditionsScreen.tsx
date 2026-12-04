@@ -1,4 +1,5 @@
 import { ChoicePicker } from './ChoicePicker.tsx';
+import { ConditionsFocusControl } from './TechniqueSettings.tsx';
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { EquipmentPicker } from './EquipmentPicker.tsx';
@@ -246,12 +247,13 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
                 ...tournamentOptions.map(option => ({ value: option.key, label: option.label }))]} />
           </div>}
           <div className="conditions-display-options">
+            <ConditionsFocusControl />
             {hasNumberedSet && <div className="preference-row">
               <span className="preference-title">Нумерация стрел</span>
               <button type="button" role="switch" aria-label="Нумерация стрел" aria-checked={numberedArrows ?? true}
                 data-testid="numbered-arrows-toggle" className="preference-switch" onClick={() => setNumberedArrows(!(numberedArrows ?? true))}><span /></button>
             </div>}
-            <TrainingPreferenceControls keys={['hideScores', 'averageHundredths', 'showAchievementsDuringInput', 'animations', 'celebrationEffects', 'haptics', 'keepAwake', 'trainingOnLockScreen']} />
+            <TrainingPreferenceControls keys={['hideScores', 'averageHundredths', 'showAchievementsDuringInput', 'animations', 'scoreFlight', 'celebrationEffects', 'haptics', 'keepAwake', 'trainingOnLockScreen']} />
             {achievementPreference}
           </div>
         </div>
