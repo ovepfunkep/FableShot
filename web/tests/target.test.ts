@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acceptsDiameter, DEFAULT_TARGET, getTargetProfile, isOnFace, outerRadius, scorePoint,
+import { acceptsDiameter, DEFAULT_TARGET, getTargetProfile, isOnFace, lineCutScore, outerRadius, scorePoint,
   markTargetPoint, shaftRadius, spotOffsets, spotPoint, summarize, targetInput, TARGET_PROFILES } from '../src/target.ts';
 
 test('ordinary Indoor centre is a ten, not X', () => {
@@ -20,6 +20,7 @@ test('a 6 mm shaft on a 40 cm face gets the higher value when touching a line', 
     assert.deepEqual(scorePoint({ x, y: 0 }), { points, code: points ? String(points) : 'M' });
   }
   assert.equal(scorePoint({ x: 0.069, y: -0.092 }).points, 10);
+  assert.equal(scorePoint({ x: 0.115, y: 0 }, DEFAULT_TARGET, false).code, '9');
 });
 
 test('placement includes the shaft touching the outside of the face', () => {
@@ -27,6 +28,18 @@ test('placement includes the shaft touching the outside of the face', () => {
   assert.equal(isOnFace({ x: 0, y: -1.016 }), false);
   assert.equal(isOnFace({ x: NaN, y: 0 }), false);
   assert.throws(() => scorePoint({ x: NaN, y: 0 }), RangeError);
+});
+
+test('a line cut requires coordinates and a credited zone beyond the centre', () => {
+  const hit = { point: { x: .11, y: 0 }, code: '10' };
+  assert.equal(lineCutScore(hit, DEFAULT_TARGET), 10);
+  assert.equal(lineCutScore(hit, { ...DEFAULT_TARGET, shaftDiameterMm: 3 }), null);
+  assert.equal(lineCutScore({ ...hit, point: { x: .09, y: 0 } }, DEFAULT_TARGET), null);
+  assert.equal(lineCutScore({ ...hit, point: null }, DEFAULT_TARGET), null);
+  assert.equal(lineCutScore({ ...hit, code: '9' }, DEFAULT_TARGET), null);
+  const roomTarget = { profileId: DEFAULT_TARGET.profileId, diameterMm: 400 };
+  assert.equal(lineCutScore(hit, roomTarget), 10);
+  assert.equal(lineCutScore({ ...hit, point: { x: .17, y: 0 } }, roomTarget), null);
 });
 
 test('target profiles keep their IDs, allowed diameters and nominal radii', () => {

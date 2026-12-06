@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { availableTimelineMetrics, buildProgressTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressBestExerciseRanks, progressPeriodRange, progressFilterOptions, summarizeProgress, timelineCeiling, timelineConditionKey, timelineDate, timelineViewport } from '../src/progress-timeline.ts';
+import { availableTimelineMetrics, buildProgressTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressBestExerciseRanks, progressPeriodRange, progressFilterOptions, shiftProgressPeriod, summarizeProgress, timelineCeiling, timelineConditionKey, timelineDate, timelineViewport } from '../src/progress-timeline.ts';
 import type { DiaryEntry } from '../src/persistence.ts';
 import type { Conditions } from '../src/conditions.ts';
 import type { Series } from '../src/practice.ts';
@@ -22,6 +22,45 @@ function entry(id = 'session', date = '2026-11-11', seriesRows = [series()]): Di
     practice: { ...emptyPractice(), rounds: [{ id: 1, series: seriesRows }], savedAt: `${date}T13:00:00Z`, nextId: 100 } };
 }
 const close = (actual: number | null, expected: number) => assert.ok(actual !== null && Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+
+test('rolling presets use adjacent inclusive dates and preserve criteria over a year boundary', () => {
+  const filters = { ...DEFAULT_PROGRESS_FILTERS, period: 7 as const, distance: '18', sessionIds: ['picked'] };
+  const today = '2027-01-03';
+  assert.deepEqual(progressPeriodRange(filters, today), { valid: true, from: '2026-12-28', to: today });
+  assert.equal(shiftProgressPeriod(filters, 1, today), null);
+  const previous = shiftProgressPeriod(filters, -1, today)!;
+  assert.deepEqual(progressPeriodRange(previous, today), { valid: true, from: '2026-12-21', to: '2026-12-27' });
+  assert.deepEqual(previous.sessionIds, ['picked']);
+  assert.equal(previous.distance, '18');
+  assert.deepEqual(progressPeriodRange(shiftProgressPeriod(previous, 1, today)!, today), progressPeriodRange(filters, today));
+  assert.equal(shiftProgressPeriod(DEFAULT_PROGRESS_FILTERS, -1, today), null);
+  assert.deepEqual(filterProgressEntries([entry('future', '2027-01-04')], DEFAULT_PROGRESS_FILTERS, today), []);
+});
+
+test('custom periods step in whole date-only windows across leap day and DST, without future days', () => {
+  const range = { ...DEFAULT_PROGRESS_FILTERS, period: -1 as const, from: '2028-02-28', to: '2028-03-01' };
+  const next = shiftProgressPeriod(range, 1, '2028-03-04');
+  assert.deepEqual(next, { ...range, from: '2028-03-02', to: '2028-03-04' });
+  assert.deepEqual(shiftProgressPeriod(next!, -1, '2028-03-04'), range);
+  assert.equal(shiftProgressPeriod(range, 1, '2028-03-03'), null);
+  assert.equal(progressPeriodRange(range, '2028-02-29').valid, false);
+  assert.deepEqual(shiftProgressPeriod({ ...range, from: '2028-03-11', to: '2028-03-13' }, -1, '2028-03-13'),
+    { ...range, from: '2028-03-08', to: '2028-03-10' });
+});
+
+test('every rolling preset filters its inclusive calendar boundaries and steps across empty windows', () => {
+  const today = '2028-03-13';
+  const starts = [[7, '2028-03-07'], [30, '2028-02-13'], [90, '2027-12-15'], [365, '2027-03-15']] as const;
+  const rows = [entry('end', today), entry('future', '2028-03-14'), entry('old', '2025-01-01')];
+  for (const [period, from] of starts) {
+    const filters = { ...DEFAULT_PROGRESS_FILTERS, period, sessionIds: ['end', 'start', 'future', 'old'] };
+    assert.deepEqual(progressPeriodRange(filters, today), { valid: true, from, to: today });
+    assert.deepEqual(filterProgressEntries([...rows, entry('start', from)], filters, today).map(item => item.id), ['end', 'start']);
+    const previous = shiftProgressPeriod(filters, -1, today)!;
+    assert.deepEqual(filterProgressEntries(rows, previous, today), []);
+    assert.deepEqual(shiftProgressPeriod(previous, 1, today), { ...filters, periodOffset: 0 });
+  }
+});
 
 test('timeline calculates scored average, ten share including X, and physical RMS per saved training', () => {
   const [group] = buildProgressTimeline([entry()]), [point] = group.points;
@@ -181,6 +220,7 @@ test('statistics switches remove their own metrics and the progress switch hides
   assert.deepEqual(availableTimelineMetrics(group, DEFAULT_PREFERENCES), ['average', 'rms', 'spread', 'shift', 'tenShare', 'goldShare', 'xShare', 'missShare', 'cg3']);
   assert.deepEqual(availableTimelineMetrics(group, { ...DEFAULT_PREFERENCES, disabledStatistics: ['average', 'grouping', 'general_score'] }), ['shift', 'tenShare', 'goldShare', 'xShare', 'missShare']);
   assert.deepEqual(availableTimelineMetrics(group, { ...DEFAULT_PREFERENCES, disabledStatistics: ['zone_trend'] }), ['average', 'rms', 'spread', 'shift', 'cg3']);
+  assert.deepEqual(availableTimelineMetrics(group, { ...DEFAULT_PREFERENCES, disabledStatistics: ['geometry_trend'] }), ['average', 'tenShare', 'goldShare', 'xShare', 'missShare', 'cg3']);
   assert.deepEqual(availableTimelineMetrics(group, { ...DEFAULT_PREFERENCES, disabledStatistics: ['progress_trend'] }), []);
   assert.deepEqual(availableTimelineMetrics(group, { ...DEFAULT_PREFERENCES, disabledStatistics: ['average', 'grouping', 'zone_trend', 'general_score'] }), ['shift']);
 });

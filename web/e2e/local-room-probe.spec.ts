@@ -29,14 +29,22 @@ test('club table shows independent standings and fits mobile and desktop widths'
   await expect(rows).toHaveCount(3);
   const a = rows.filter({ hasText: 'Лучник А' }), b = rows.filter({ hasText: 'Лучник Б' });
   await expect(a.getByTestId('room-classic-total')).toContainText('57/60');
+  await expect(a.getByLabel('Место 1', { exact: true })).toBeVisible();
+  await expect(table.getByTestId('room-board-ordinal')).toHaveText('2 / 2');
+  await table.getByRole('group', { name: 'Сортировка личного зачёта' }).getByRole('button', { name: 'За серию', exact: true }).click();
   await expect(a.getByTestId('room-classic-series')).toContainText('27/30');
-  await expect(b.getByTestId('room-classic-round')).toContainText('30/30');
-  await expect(a.getByTestId('room-classic-total').getByLabel('Место 1')).toBeVisible();
-  await expect(b.getByTestId('room-classic-series').getByLabel('Место 1')).toBeVisible();
-  await table.getByRole('group', { name: 'Сортировка личного зачёта' }).getByRole('button', { name: 'Серия', exact: true }).click();
+  await expect(b.getByTestId('room-classic-series')).toContainText('30/30');
+  await expect(b.getByLabel('Место 1', { exact: true })).toBeVisible();
   await expect(rows.first()).not.toContainText('Лучник А');
-  await table.getByRole('button', { name: 'Зачёт', exact: true }).click();
+  await table.getByRole('button', { name: 'Предыдущая серия', exact: true }).click();
+  await expect(a.getByTestId('room-classic-series')).toContainText('30/30');
+  await expect(rows.first()).toContainText('Лучник А');
+  await table.getByRole('slider', { name: 'Выбрать серию', exact: true }).fill('1');
+  await expect(table.getByTestId('room-board-ordinal')).toHaveText('2 / 2');
+  await table.getByRole('button', { name: 'Фильтры таблицы' }).click();
+  await page.getByRole('button', { name: 'Зачёт', exact: true }).click();
   await page.getByRole('button', { name: 'По классу и категории', exact: true }).click();
+  await page.getByRole('button', { name: 'Готово', exact: true }).click();
   await expect(table.getByText('Баребоу · Женщины', { exact: true })).toBeVisible();
   await expect(table.getByText('Баребоу · Мужчины', { exact: true })).toBeVisible();
   for (const width of [320, 360, 390, 1024]) {
@@ -100,7 +108,7 @@ for (const closeEarly of [false, true]) {
     await expect.poll(() => [...participants.values()].filter(person => person.finished).length).toBe(1);
     if (closeEarly) {
       await prompt.getByRole('button', { name: 'Закрыть комнату' }).click();
-      await expect(page.getByTestId('room-leaderboard')).toContainText('Итоги');
+      await expect(page.getByTestId('room-leaderboard').getByTestId('room-status-pill')).toHaveAttribute('aria-label', /Итоги комнаты/);
       expect(manual).toBe(1);
     } else {
       await prompt.getByRole('button', { name: 'Оставить открытой' }).click();
@@ -151,7 +159,7 @@ test('the host can restore a saved room on the current hotspot address', async (
   await page.getByRole('button', { name: 'Подвести итоги' }).click();
   await page.getByRole('button', { name: 'Зафиксировать итоги', exact: true }).click();
   const results = page.getByTestId('room-leaderboard');
-  await expect(results).toContainText('Итоги');
+  await expect(results.getByTestId('room-status-pill')).toHaveAttribute('aria-label', /Итоги комнаты/);
   await expect(results).toContainText('28/30');
   await results.getByRole('button', { name: 'Поделиться итогами' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-shared-file', 'FableShot-итоги-комнаты.png');
@@ -185,7 +193,7 @@ test('Android group training keeps its series queued during an outage and sends 
           { entryId: 'b'.repeat(64), displayName: 'Новичок', bowCategory: 'recurve' },
         ], series: [
           { entryId: 'a'.repeat(64), displayName: 'Алексей', ordinal: 1, result: { points: 22, arrows: 3, bowCategory: 'barebow', hits: 3, scores: '877',
-            spread: { positions: 3, squaredDistance: 0, complete: true }, shotPositions: [[.23, 0], [.32, 0], [.34, 0]],
+            spread: { positions: 3, squaredDistance: 0, complete: true }, shotPositions: [[.31, 0], [.34, 0], [.36, 0]],
             conditions: { distanceMeters: 18, targetProfileId: 'wa-indoor-outer-v1', targetDiameterMm: 400 } } },
           { entryId: 'a'.repeat(64), ordinal: 2, result: { points: 25, arrows: 3, bowCategory: 'barebow',
             conditions: { distanceMeters: 18, targetProfileId: 'wa-indoor-outer-v1', targetDiameterMm: 400 } } },
@@ -222,24 +230,23 @@ test('Android group training keeps its series queued during an outage and sends 
   await page.getByRole('button', { name: 'Таблица комнаты' }).click();
   await expect(page.getByText('Алексей', { exact: true })).toBeVisible();
   await expect(page.getByText('Новичок')).toBeVisible();
+  await page.getByTestId('room-status-pill').click();
   await page.getByRole('button', { name: 'Как работает комната' }).click();
   const help = page.getByRole('dialog', { name: 'Как работает комната' });
   await help.getByText('Что будет, если закрыть комнату?', { exact: true }).click();
   await expect(help.getByText(/комната закроется автоматически/)).toBeVisible();
   await page.keyboard.press('Escape');
   const alexey = page.locator('[data-room-member]').filter({ hasText: 'Алексей' });
-  await expect(alexey.getByTestId('room-classic-series')).toContainText('22/30');
+  const roomTable = page.getByTestId('room-leaderboard');
+  await expect(alexey.getByTestId('room-classic-total')).toContainText('47/60');
+  await roomTable.getByRole('button', { name: 'Предыдущая серия', exact: true }).click();
   await expect(alexey.getByTestId('room-classic-total')).toContainText('22/30');
-  await expect(alexey.getByTestId('room-classic-round')).toContainText('Раунд неизвестен');
-  await page.getByRole('button', { name: 'Общие', exact: true }).click();
-  await expect(alexey.getByTestId('room-score-cg3')).toContainText('78,33');
-  await alexey.getByRole('button').click();
-  await expect(page.getByText('Попадания +73,33 · кучность +5,00')).toBeVisible();
-  await page.getByRole('button', { name: 'Только серия' }).click();
-  await expect(alexey.locator('.room-series-shots span')).toHaveText(['8', '7', '7']);
+  await page.getByRole('button', { name: 'За серию', exact: true }).click();
+  await expect(alexey.getByTestId('room-classic-series')).toContainText('22/30');
   await alexey.getByRole('button').click();
   const targets = page.getByTestId('room-target-viewer');
   await expect(targets.getByTestId('room-viewer-marker')).toHaveCount(3);
+  await expect(targets.getByTestId('line-cut-diamond')).toHaveCount(1);
   await targets.getByRole('button', { name: 'Стрела 1 · 8' }).click();
   await expect(targets.locator('[data-selected="true"]')).toHaveCount(1);
   await targets.getByRole('button', { name: 'Следующая серия на мишени' }).click();
@@ -247,26 +254,27 @@ test('Android group training keeps its series queued during an outage and sends 
   await targets.getByRole('button', { name: 'Следующий участник' }).click();
   await expect(targets.getByText('Серия не получена')).toBeVisible();
   await targets.getByRole('button', { name: 'Таблица', exact: true }).click();
-  await expect(page.locator('.room-ordinal .choice-picker-trigger')).toHaveAttribute('data-choice-value', '2');
-  await page.getByRole('button', { name: 'До серии', exact: true }).click();
-  await page.getByRole('button', { name: 'Очки', exact: true }).click();
-  await page.locator('.room-ordinal .choice-picker-trigger').click();
-  await page.getByRole('dialog', { name: 'Серия', exact: true }).getByRole('button', { name: '2', exact: true }).click();
+  await expect(page.getByTestId('room-board-ordinal')).toHaveText('2 / 2');
+  await page.getByRole('button', { name: 'Общий результат', exact: true }).click();
   await expect(alexey.getByTestId('room-classic-total')).toContainText('47/60');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Статистика', exact: true }).click();
   await page.evaluate(() => sessionStorage.setItem('mock-room-offline', 'true'));
   await page.context().setOffline(true);
   await page.locator('.report-heading-actions').getByRole('button', { name: 'Таблица комнаты' }).click();
-  await expect(page.getByText(/Получено /)).toBeVisible();
   await expect(page.getByText('Новичок')).toBeVisible();
-  await page.getByRole('button', { name: 'Общие', exact: true }).click();
-  await page.getByRole('button', { name: 'Только серия' }).click();
+  await page.getByTestId('room-status-pill').click();
+  await expect(page.getByText(/Получено /)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await roomTable.getByRole('button', { name: 'Предыдущая серия', exact: true }).click();
+  await page.getByRole('button', { name: 'За серию', exact: true }).click();
   await alexey.getByRole('button').click();
   await expect(targets.getByTestId('room-viewer-marker')).toHaveCount(3);
   await targets.getByRole('button', { name: 'Таблица', exact: true }).click();
+  await page.getByTestId('room-status-pill').click();
   await page.getByRole('button', { name: 'Обновить таблицу' }).click();
-  await expect(page.getByText(/Не удалось обновить таблицу/)).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Участники и обновление' }).getByText(/Не удалось обновить таблицу/)).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByText('Новичок')).toBeVisible();
   await page.getByRole('button', { name: 'Фильтры таблицы' }).click();
   await page.getByRole('button', { name: 'Условия', exact: true }).click();
@@ -275,8 +283,9 @@ test('Android group training keeps its series queued during an outage and sends 
   await expect(page.getByText('Новичок')).toHaveCount(0);
   await page.context().setOffline(false);
   await page.evaluate(() => sessionStorage.removeItem('mock-room-offline'));
+  await page.getByTestId('room-status-pill').click();
   await page.getByRole('button', { name: 'Обновить таблицу' }).click();
-  await expect(page.getByText(/Не удалось обновить таблицу/)).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Участники и обновление' }).getByText(/Не удалось обновить таблицу/)).toHaveCount(0);
 });
 
 test('joining with an active training sends its closed series and keeps the existing diary entry', async ({ page }) => {

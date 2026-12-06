@@ -43,9 +43,15 @@ if not exist "node_modules\vite\bin\vite.js" (
     echo Vite is missing. Run this launcher with --install.
     goto :failed
 )
-echo Starting FableShot at http://127.0.0.1:5173/
+set "FABLESHOT_MODE=demo"
+set "FABLESHOT_URL=http://fableshot.localhost:5173/"
+if /i "%~1"=="--personal" (
+    set "FABLESHOT_MODE=development"
+    set "FABLESHOT_URL=http://127.0.0.1:5173/"
+)
+echo Starting FableShot at %FABLESHOT_URL%
 echo Keep this window open. Press Ctrl+C to stop the server.
-node "node_modules\vite\bin\vite.js" --host 127.0.0.1 --port 5173 --strictPort --open
+node "node_modules\vite\bin\vite.js" --host 127.0.0.1 --port 5173 --strictPort --mode "%FABLESHOT_MODE%" --open "%FABLESHOT_URL%"
 if errorlevel 1 goto :failed
 echo FableShot server stopped.
 popd

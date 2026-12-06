@@ -1,16 +1,34 @@
-import { ChoicePicker } from './ChoicePicker.tsx';
 import { useRef, useState } from 'react';
 import { BottomSheet } from './ConditionsScreen.tsx';
-import { roomShotLabel, roomShotPoints } from './group-leaderboard.ts';
+import { roomConditionsKey, roomShotLabel, roomShotPoints } from './group-leaderboard.ts';
 import type { RoomHistory } from './group-leaderboard.ts';
 import { BOW_CATEGORIES } from './equipment.ts';
 import { scoreColor } from './score-appearance.ts';
-import { getTargetProfile, MISS_RING_WIDTH, spotOffsets, spotPoint, zoneColor } from './target.ts';
+import { getTargetProfile, lineCutScore, MISS_RING_WIDTH, spotOffsets, spotPoint, zoneColor } from './target.ts';
+import { LineCutDiamond } from './LineCutDiamond.tsx';
 import { Icon } from './TrainingChrome.tsx';
 
-export function RoomTargetViewer({ history, ids, initialId, ownId, ordinal, choices, onSeries, onClose }: {
+export function RoomSeriesNavigator({ ordinal, choices, onSeries, latest, onLatest, target = false }: {
+  ordinal: number; choices: readonly number[]; onSeries: (ordinal: number) => void; latest?: number; onLatest?: () => void; target?: boolean;
+}) {
+  const index = choices.indexOf(ordinal);
+  const suffix = target ? ' на мишени' : '';
+  return <div className="room-series-navigator" data-sheet-gesture="ignore">
+    <div className="room-series-nav-row">
+      <button type="button" className="icon-button room-nav-arrow" aria-label={'Предыдущая серия' + suffix} disabled={index <= 0} onClick={() => onSeries(choices[index - 1])}><Icon name="left" /></button>
+      <div className="room-series-number" aria-live="polite"><small>Серия</small><strong data-testid={target ? 'room-viewer-ordinal' : 'room-board-ordinal'}>{ordinal || '—'} <span>/ {choices.at(-1) ?? '—'}</span></strong></div>
+      <button type="button" className="icon-button room-nav-arrow" aria-label={'Следующая серия' + suffix} disabled={index < 0 || index >= choices.length - 1} onClick={() => onSeries(choices[index + 1])}><Icon name="right" /></button>
+    </div>
+    {choices.length > 1 && <input className="room-series-slider" type="range" min={0} max={choices.length - 1} step={1} value={Math.max(0, index)}
+      aria-label={'Выбрать серию' + suffix} aria-valuetext={'Серия ' + ordinal}
+      onChange={event => onSeries(choices[Number(event.target.value)])} />}
+    {onLatest && latest !== undefined && ordinal !== latest && <button type="button" className="room-to-latest" onClick={onLatest}>К последней серии <Icon name="right" /></button>}
+  </div>;
+}
+
+export function RoomTargetViewer({ history, ids, initialId, ownId, ordinal, choices, conditionFilter, onSeries, onClose }: {
   history: RoomHistory; ids: readonly string[]; initialId: string; ownId?: string; ordinal: number;
-  choices: readonly number[]; onSeries: (ordinal: number) => void; onClose: () => void;
+  choices: readonly number[]; conditionFilter?: string; onSeries: (ordinal: number) => void; onClose: () => void;
 }) {
   const [person, setPerson] = useState(() => Math.max(0, ids.indexOf(initialId)));
   const [selection, setSelection] = useState<{ ordinal: number; person: number; shot: number }>();
@@ -20,7 +38,8 @@ export function RoomTargetViewer({ history, ids, initialId, ownId, ordinal, choi
   const member = history.participants.find(entry => entry.entryId === id);
   const latest = history.series.find(entry => entry.entryId === id);
   const name = member?.displayName || historyEntry?.displayName || latest?.displayName || (id === ownId ? 'Вы' : 'Стрелок ' + id.slice(0, 5).toUpperCase());
-  const result = historyEntry?.result;
+  const candidate = historyEntry?.result;
+  const result = conditionFilter && candidate && (!candidate.conditions || roomConditionsKey(candidate.conditions) !== conditionFilter) ? null : candidate;
   const scores = result?.scores;
   const conditions = result?.conditions;
   const bow = BOW_CATEGORIES.find(item => item.value === (result?.bowCategory ?? member?.bowCategory))?.label;
@@ -31,36 +50,30 @@ export function RoomTargetViewer({ history, ids, initialId, ownId, ordinal, choi
   const fieldHeight = profile?.vertical ? spotRadius * 2 + 2.4 : spotRadius * 2;
   const span = fieldHeight + .24;
   const mapped = positions?.some(Boolean);
-  const seriesIndex = choices.indexOf(ordinal);
   const changePerson = (next: number) => {
     setSelection(undefined);
     setPerson(Math.max(0, Math.min(ids.length - 1, next)));
   };
-  const previousSeries = choices[seriesIndex - 1];
-  const nextSeries = choices[seriesIndex + 1];
   const details = [bow, conditions && conditions.distanceMeters + ' м', profile && profile.title,
     conditions && conditions.targetDiameterMm / 10 + ' см'].filter(Boolean).join(' · ');
 
-  return <BottomSheet title="Мишени участников" onClose={onClose} tag="room-target-viewer" className="room-viewer-sheet"
+  return <BottomSheet title="Мишени участников" onClose={onClose} tag="room-target-viewer" className="room-viewer-sheet room-fullscreen" startAtTop
     headerLeading={<button type="button" className="room-viewer-back" onClick={onClose}><Icon name="back" />Таблица</button>}
-    headerAction={<div className="room-ordinal">
-      <button type="button" className="icon-button" aria-label="Предыдущая серия на мишени" disabled={previousSeries === undefined}
-        onClick={() => onSeries(previousSeries)}><Icon name="left" /></button>
-      <ChoicePicker label="Серия на мишени" value={String(ordinal)} onChange={value => onSeries(Number(value))}
-        options={choices.map(number => ({ value: String(number), label: `Серия ${number}` }))} />
-      <button type="button" className="icon-button" aria-label="Следующая серия на мишени" disabled={nextSeries === undefined}
-        onClick={() => onSeries(nextSeries)}><Icon name="right" /></button>
-    </div>}>
-    <div className="room-viewer" onKeyDown={event => {
+    headerAction={<span className="room-viewer-count"><Icon name="group" />{person + 1}/{ids.length}</span>}>
+    <div className="room-viewer room-viewer-new" data-sheet-gesture="ignore" onKeyDown={event => {
+      if (event.target instanceof HTMLInputElement) return;
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
         changePerson(person + (event.key === 'ArrowLeft' ? -1 : 1));
       }
     }}>
-      <div className="room-viewer-person" aria-live="polite">
-        <div><h3>{name}</h3>{details && <small>{details}</small>}</div>
-        <strong>{result ? <>{result.points}<small>/{result.arrows * 10}</small></> : '—'}</strong>
-      </div>
+      <nav className="room-viewer-person-nav" aria-label="Участники">
+        <button type="button" className="icon-button room-nav-arrow" aria-label="Предыдущий участник" disabled={person === 0} onClick={() => changePerson(person - 1)}><Icon name="left" /></button>
+        <div className="room-viewer-person" aria-live="polite"><h3>{name}</h3>{details && <small>{details}</small>}</div>
+        <button type="button" className="icon-button room-nav-arrow" aria-label="Следующий участник" disabled={person === ids.length - 1} onClick={() => changePerson(person + 1)}><Icon name="right" /></button>
+      </nav>
+      <div className="room-viewer-score"><strong>{result ? <>{result.points}<small>/{result.arrows * 10}</small></> : '—'}</strong>
+        {result && <small>Ø {(result.points / result.arrows).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</small>}</div>
       <div className="room-viewer-map" onPointerDown={event => {
         if (!event.isPrimary || event.button !== 0) return;
         start.current = { x: event.clientX, y: event.clientY };
@@ -83,11 +96,16 @@ export function RoomTargetViewer({ history, ids, initialId, ownId, ordinal, choi
           {positions?.map((point, index) => ({ point, index })).sort((a, b) => Number(a.index === selected) - Number(b.index === selected))
             .map(({ point, index }) => {
               if (!point) return null;
-              const { x, y } = spotPoint({ x: point[0], y: point[1] }, point[2]);
+              const local = { x: point[0], y: point[1] };
+              const { x, y } = spotPoint(local, point[2]);
+              const code = scores?.[index];
+              const lineCut = conditions && code ? lineCutScore({ point: local, code: roomShotLabel(code) },
+                { profileId: conditions.targetProfileId, diameterMm: conditions.targetDiameterMm }) : null;
               const active = selected === index;
               return <g key={index} data-testid="room-viewer-marker" data-selected={active} transform={`translate(${x},${y})`}>
                 {active && <circle r={.079} fill="none" stroke="#fff2a4" strokeWidth={.018} />}
                 <circle r={.039} fill={scores?.[index] === '0' ? '#657263' : '#162019'} stroke="#fff" strokeWidth={.012} />
+                {lineCut && <LineCutDiamond x={0} y={0} radius={.032} score={lineCut} />}
               </g>;
             })}
         </svg> : <p>{result ? 'Координаты не переданы' : 'Серия не получена'}</p>}
@@ -102,13 +120,13 @@ export function RoomTargetViewer({ history, ids, initialId, ownId, ordinal, choi
         })}
       </div>}
       {selected !== undefined && !positions?.[selected] && <small className="room-caption">У этой стрелы есть только оценка.</small>}
-      <nav className="room-viewer-pager" aria-label="Участники">
-        <button type="button" className="icon-button" aria-label="Предыдущий участник" disabled={person === 0} onClick={() => changePerson(person - 1)}><Icon name="left" /></button>
-        <div className="room-viewer-dots" role="img" aria-label={`Участник ${person + 1} из ${ids.length}`}>
-          {ids.length <= 20 ? ids.map((id, index) => <span key={id} aria-hidden="true" data-active={index === person} />) : <small>{person + 1} / {ids.length}</small>}
-        </div>
-        <button type="button" className="icon-button" aria-label="Следующий участник" disabled={person === ids.length - 1} onClick={() => changePerson(person + 1)}><Icon name="right" /></button>
-      </nav>
+      <RoomSeriesNavigator ordinal={ordinal} choices={choices} onSeries={onSeries} target />
+      <div className="room-viewer-total"><span>Общий результат к этой серии{conditionFilter ? ' · выбранные условия' : ''}</span><strong>{(() => {
+        const ends = history.series.filter(end => end.entryId === id && end.ordinal <= ordinal && end.result && (!conditionFilter || end.result.conditions && roomConditionsKey(end.result.conditions) === conditionFilter));
+        const arrows = ends.reduce((sum, end) => sum + end.result!.arrows, 0);
+        const points = ends.reduce((sum, end) => sum + end.result!.points, 0);
+        return arrows ? points + '/' + arrows * 10 : '—';
+      })()}</strong></div>
     </div>
   </BottomSheet>;
 }

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { appStorage } from './app-storage.ts';
 import type { CSSProperties, ReactNode, PointerEvent as ReactPointerEvent } from 'react';
-import { DEFAULT_TARGET, getTargetProfile, isOnTargetInput, markTargetPoint, MISS_RING_WIDTH, outerRadius, scorePoint, shaftRadius, spotOffsets, spotPoint, targetInput, zoneColor } from './target.ts';
+import { DEFAULT_TARGET, getTargetProfile, isOnTargetInput, lineCutScore, markTargetPoint, MISS_RING_WIDTH, outerRadius, scorePoint, shaftRadius, spotOffsets, spotPoint, targetInput, zoneColor } from './target.ts';
 import type { Point, Shot, TargetSpec, TargetSpot } from './target.ts';
 import { clampTargetZoom, MAX_TARGET_ZOOM, MovableTargetZoom, TargetZoom } from './TargetZoom.tsx';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
@@ -14,14 +14,19 @@ type View = { zoom: number; x: number; y: number };
 type ZoomScope = 'training' | 'editor';
 type Aim = { point: Point; spot?: TargetSpot; screen: Point };
 type AimAnchor = { position: Point; point: Point; screen: Point };
+type AimMovement = { anchor: AimAnchor; last: AimAnchor; contact: string | null;
+  contactSince: number; slowUntil: number; slowed: boolean };
 type Gesture = { pointers: Map<number, Point>; multi: boolean; timer: number | null;
-  aim: { id: number; origin: Point; startsOnFace: boolean; anchor: AimAnchor | null } | null;
+  aim: { id: number; origin: Point; startsOnFace: boolean; movement: AimMovement | null } | null;
   touchTap: { id: number; origin: Point; startedAt: number } | null;
   pan: { id: number; origin: Point; firstTap: (() => void) | null } | null;
   blocked: { id: number; origin: Point } | null };
 
 const initialView: View = { zoom: 1, x: 0, y: 0 };
 const AIM_SPEED = 1.92;
+const RING_AIM_SPEED_FACTOR = .5;
+const RING_CONTACT_MS = 500;
+const RING_RELEASE_MS = 1000;
 const TAP_SLOP = 8;
 const DOUBLE_TAP_MS = 240;
 const DOUBLE_TAP_DISTANCE = 32;
@@ -47,6 +52,22 @@ function initialTargetView(scope?: ZoomScope): View {
 function circle(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number) {
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
+}
+
+function paintShaftDiamond(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, points: number) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - size);
+  ctx.lineTo(x + size, y);
+  ctx.lineTo(x, y + size);
+  ctx.lineTo(x - size, y);
+  ctx.closePath();
+  ctx.fillStyle = zoneColor(points);
+  ctx.fill();
+  if (points === 3 || points === 4) {
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = Math.min(.7, size / 3);
+    ctx.stroke();
+  }
 }
 
 function paintFace(ctx: CanvasRenderingContext2D, center: Point, radius: number, spec: TargetSpec, showMissRing = false) {
@@ -80,6 +101,7 @@ function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: numbe
     const position = spotPoint(local, shot.spot);
     const x = center.x + position.x * radius;
     const y = center.y + position.y * radius;
+    const lineCut = lineCutScore(shot, spec);
     if (realArrowDiameter && !shot.missPoint) {
       const footprint = radius * realArrowDiameter / spec.diameterMm;
       if (selected) {
@@ -94,6 +116,7 @@ function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: numbe
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = Math.min(1, footprint / 2);
       ctx.stroke();
+      if (lineCut) paintShaftDiamond(ctx, x, y, footprint * .75, shot.points);
       return;
     }
     if (selected) {
@@ -110,8 +133,9 @@ function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: numbe
     ctx.lineWidth = selected ? 3 : 2;
     ctx.strokeStyle = selected ? '#c6f43d' : '#fff';
     ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.font = '700 11px system-ui';
+    if (lineCut) paintShaftDiamond(ctx, x, y, 7, shot.points);
+    ctx.fillStyle = lineCut && (shot.points <= 2 || shot.points >= 5) ? '#14200d' : '#fff';
+    ctx.font = lineCut ? '700 9px system-ui' : '700 11px system-ui';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(index + 1), x, y);
@@ -295,7 +319,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
       y: (point.y - size.height / 2 - current.y) / radius };
   }
 
-  function aimedPoint(position: Point, anchor: AimAnchor): Point {
+  function aimedPoint(position: Point, anchor: AimAnchor, slowed: boolean): Point {
     const outer = outerRadius(spec) + MISS_RING_WIDTH;
     const verticalOuter = outer + spotOffsets(profile).at(-1)!;
     function steer(delta: number, from: number, limit: number, finger: number, screenSize: number) {
@@ -305,7 +329,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
       // Use the unzoomed radius so aiming stays fast at 8×. Near a screen edge,
       // increase gain only in the direction with too little room to reach the target edge.
       const gain = Math.max(aimSpeed / baseRadius, distanceToEdge / Math.max(1, travel - 2));
-      return from + delta * gain;
+      return from + delta * gain * (slowed ? RING_AIM_SPEED_FACTOR : 1);
     }
     return {
       x: steer(position.x - anchor.position.x, anchor.point.x, outer, anchor.screen.x, window.innerWidth),
@@ -321,10 +345,42 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
     setAim(null);
   }
 
-  function showAim(position: Point, anchor: AimAnchor) {
-    const { point, spot } = targetInput(aimedPoint(position, anchor), profile);
+  function advanceAim(position: Point, movement: AimMovement, screen: Point, now: number): Point {
+    if (preferences.slowAimOnRing === false) return aimedPoint(position, movement.anchor, false);
+    const slowed = now < movement.slowUntil ||
+      (movement.contact !== null && (movement.slowed || now - movement.contactSince >= RING_CONTACT_MS));
+    if (slowed !== movement.slowed) {
+      // Apply the new gain only to movement after the last recorded aim point.
+      movement.anchor = movement.last;
+      movement.slowed = slowed;
+    }
+    const aimPoint = aimedPoint(position, movement.anchor, slowed);
+    const { point, spot } = targetInput(aimPoint, profile);
+    const radialDistance = Math.hypot(point.x, point.y);
+    const shaft = shaftRadius(spec);
+    const ring = profile.zones.find(zone => Math.abs(radialDistance - zone.outerRadius) <= shaft);
+    const contact = ring ? `${spot ?? 0}:${ring.outerRadius}` : null;
+    if (contact !== movement.contact) {
+      if (movement.contact !== null && slowed) movement.slowUntil = now + RING_RELEASE_MS;
+      movement.contact = contact;
+      movement.contactSince = now;
+    }
+    movement.last = { position, point: aimPoint, screen };
+    return aimPoint;
+  }
+
+  function showAim(position: Point, movement: AimMovement) {
     const rect = surface.current?.getBoundingClientRect();
-    if (rect) setAim({ point, spot, screen: { x: rect.left + position.x, y: rect.top + position.y } });
+    if (!rect) return;
+    const screen = { x: rect.left + position.x, y: rect.top + position.y };
+    const { point, spot } = targetInput(advanceAim(position, movement, screen, performance.now()), profile);
+    setAim({ point, spot, screen });
+  }
+
+  function beginAim(anchor: AimAnchor, position: Point): AimMovement {
+    const movement = { anchor, last: anchor, contact: null, contactSince: 0, slowUntil: 0, slowed: false };
+    showAim(position, movement);
+    return movement;
   }
 
   function start(event: ReactPointerEvent<HTMLDivElement>) {
@@ -363,7 +419,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
       return;
     }
     const id = event.pointerId;
-    track.aim = { id, origin: position, startsOnFace, anchor: null };
+    track.aim = { id, origin: position, startsOnFace, movement: null };
     track.timer = window.setTimeout(() => {
       track.timer = null;
       const current = track.pointers.get(id);
@@ -372,8 +428,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
       track.touchTap = null;
       const anchor = { position: current, point: normalized(current),
         screen: { x: rect.left + current.x, y: rect.top + current.y } };
-      track.aim.anchor = anchor;
-      showAim(current, anchor);
+      track.aim.movement = beginAim(anchor, current);
     }, 115);
   }
 
@@ -410,8 +465,8 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
       }
       let panFrom = previous;
       if (track.aim?.id === event.pointerId) {
-        const { anchor, origin, startsOnFace } = track.aim;
-        if (anchor) { showAim(position, anchor); return; }
+        const { movement, origin, startsOnFace } = track.aim;
+        if (movement) { showAim(position, movement); return; }
         if (startsOnFace && distance(position, origin) > 0) {
           if (track.timer !== null) window.clearTimeout(track.timer);
           track.timer = null;
@@ -419,8 +474,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
           const rect = event.currentTarget.getBoundingClientRect();
           const immediateAnchor = { position: origin, point: normalized(origin),
             screen: { x: rect.left + origin.x, y: rect.top + origin.y } };
-          track.aim.anchor = immediateAnchor;
-          showAim(position, immediateAnchor);
+          track.aim.movement = beginAim(immediateAnchor, position);
           return;
         }
         if (distance(position, origin) <= TAP_SLOP) return;
@@ -444,9 +498,11 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
     const touchTap = commit && tap?.id === event.pointerId && event.timeStamp - tap.startedAt < DOUBLE_TAP_MS
       && distance(position, tap.origin) <= TAP_SLOP;
     const shouldScore = commit && inputEnabled && !panOnly && !track.multi && aiming?.id === event.pointerId
-      && (aiming.startsOnFace || aiming.anchor !== null);
-    const anchor = aiming?.anchor;
-    const aimPoint = anchor ? aimedPoint(position, anchor) : normalized(position);
+      && (aiming.startsOnFace || aiming.movement !== null);
+    const movement = aiming?.movement;
+    const aimPoint = movement
+      ? advanceAim(position, movement, { x: event.clientX, y: event.clientY }, performance.now())
+      : normalized(position);
     const { point, spot } = targetInput(aimPoint, profile);
     const view = viewRef.current;
     const bounds = event.currentTarget.getBoundingClientRect();

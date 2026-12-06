@@ -1,8 +1,9 @@
 import { conditionsKey } from './composite-scoring.ts';
-import { isConditions } from './conditions.ts';
+import { isConditions, targetSpecForConditions } from './conditions.ts';
 import type { Conditions } from './conditions.ts';
 import { validNumberedCount } from './equipment.ts';
-import { hitCentroid, hitGeometry, knownHitPoints } from './hit-map.ts';
+import { hitCentroid, hitGeometry, knownHitMarkers } from './hit-map.ts';
+import type { HitMarker } from './hit-map.ts';
 import { getTargetProfile } from './target.ts';
 import type { Point, Shot } from './target.ts';
 
@@ -11,7 +12,7 @@ export type NumberedArrowSample = {
   number: number;
   shotCount: number;
   average: number;
-  points: Point[];
+  points: HitMarker[];
   centroid: Point | null;
   rmsMm: number | null;
   shiftMm: number | null;
@@ -59,7 +60,7 @@ export function buildNumberedArrowAnalysis(series: readonly NumberedArrowSeries[
       getTargetProfile(targetProfileId)?.title, equipment?.name, equipment?.arrows.name,
     ].filter(Boolean).join(' · ');
     const arrows = [...samples].sort(([a], [b]) => a - b).map(([number, shots]) => {
-      const points = knownHitPoints(shots);
+      const points = knownHitMarkers(shots, targetSpecForConditions(conditions));
       // Match the native numbered-arrow panel's minimum for both geometry measurements.
       const geometry = points.length >= 3 ? hitGeometry(shots, targetDiameterMm) : null;
       return {

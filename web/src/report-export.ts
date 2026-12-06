@@ -14,6 +14,7 @@ import { groupAchievementGrants } from './achievement-ledger.ts';
 import type { AchievementGrant } from './achievement-ledger.ts';
 import type { StatisticFeature } from './statistics-visibility.ts';
 import { techniqueFocusItems } from './technique.ts';
+import { distributionLineCuts } from './shot-distribution-layout.ts';
 
 export const REPORT_CSV_COLUMNS = ['format', 'record_type', 'session_id', 'session_revision', 'title', 'local_date',
   'time_zone', 'time_source', 'source', 'block_id', 'block_number', 'mode', 'distance_m', 'target_profile',
@@ -113,7 +114,8 @@ export function reportSnapshot(entry: DiaryEntry, category: RankCategory | null,
       spread: details.maximumSpread ? maximumSpread(shots, condition.targetDiameterMm) : geometry?.rmsMm ?? null,
       composite: group ? calculateCompositeScore(group.ends, group.ends.length, group.maximumPerArrow, group.geometryVerified) : null,
       progress, shots, series: series.map(series => summarize(series.shots)),
-      distribution: Array.from({ length: 11 }, (_, zone) => shots.filter(shot => shot.points === zone).length) };
+      distribution: Array.from({ length: 11 }, (_, zone) => shots.filter(shot => shot.points === zone).length),
+      lineCuts: distributionLineCuts(series) };
   });
   const composite = conditions.length === 1 && groups.length === 1
     ? calculateCompositeScore(groups[0].ends, groups[0].ends.length, groups[0].maximumPerArrow, groups[0].geometryVerified) : null;

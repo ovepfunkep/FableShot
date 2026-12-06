@@ -1,6 +1,5 @@
 import { ChoicePicker } from './ChoicePicker.tsx';
 import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { TargetBoard } from './TargetBoard.tsx';
 import { DEFAULT_CONDITIONS } from './conditions.ts';
 import { ShotDistribution } from './ShotDistribution.tsx';
@@ -11,17 +10,16 @@ import { Icon } from './TrainingChrome.tsx';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { formatAverage } from './preferences.ts';
 import { WebThemeSettings } from './WebThemeSettings.tsx';
-import { DEFAULT_THEME_STYLE } from './web-theme.ts';
+import { resolveThemeAccent } from './web-theme.ts';
 import { RANK_CATEGORIES } from './sport-ranks.ts';
 import type { RankCategory } from './sport-ranks.ts';
 import { releasePush, releasePushSupported } from './release-push.ts';
 import { autoBackupEnabled, driveBackupAvailable, setAutoBackup } from './drive-backup.ts';
-import { scoreOutline } from './score-appearance.ts';
 import './web-onboarding.css';
 
 export type OnboardingChapter = 'welcome' | 'target' | 'report' | 'preferences';
 
-type OnboardingActions = { onStart: () => void; onImport: () => void; onRestore: () => void; onClose: () => void; onEnableHundredths?: () => void; onOpenTargetGuide: () => void };
+type OnboardingActions = { onStart: () => void; onImport: () => void; onRestore?: () => void; onClose: () => void; onEnableHundredths?: () => void; onOpenTargetGuide: () => void };
 
 const tutorial = [
   { title: 'Поймай свою точку', hint: 'Удержи палец, уточни попадание в лупе и отпусти. Короткое касание тоже работает.' },
@@ -59,9 +57,9 @@ function Welcome({ onStart, onImport, onRestore, onClose, onExample, onPreferenc
       <button type="button" className="web-onboard-outline" data-testid="onboard-example" onClick={onExample}>Попробовать на примере</button>
       <button type="button" className="web-onboard-link" data-testid="onboard-open-preferences" onClick={onPreferences}>Быстрые настройки</button>
       <button type="button" className="web-onboard-link" data-testid="onboard-import" onClick={onImport}>Перенести из MyTargets</button>
-      <button type="button" className="web-onboard-link" data-testid="onboard-restore" onClick={onRestore}>Восстановить из резервной копии</button>
+      {onRestore && <button type="button" className="web-onboard-link" data-testid="onboard-restore" onClick={onRestore}>Восстановить из резервной копии</button>}
     </div>
-    <p className="web-onboard-storage">Дневник хранится на устройстве. Историю можно сохранить в резервную копию.</p>
+    <p className="web-onboard-storage">Дневник хранится на устройстве.{onRestore && ' Историю можно сохранить в резервную копию.'}</p>
   </main>;
 }
 
@@ -186,8 +184,11 @@ function TutorialReport({ onStart, onClose, onBack }: Pick<OnboardingActions, 'o
 function QuickPreferences({ onDone, onBack, standalone, onEnableHundredths }: {
   onDone: () => void; onBack: () => void; standalone: boolean; onEnableHundredths?: () => void;
 }) {
-  const { preferences, update, readable, error } = useTrainingPreferences();
-  const [themeStyle, setThemeStyle] = useState(preferences.themeStyle ?? DEFAULT_THEME_STYLE);
+  const { preferences, update, readable, error, themeMode, previewAppearance, clearAppearancePreview } = useTrainingPreferences();
+  const [themeAccent, setThemeAccent] = useState(() => resolveThemeAccent(preferences));
+  const [draftMode, setDraftMode] = useState(themeMode);
+  const [fatigueWarnings, setFatigueWarnings] = useState(preferences.fatigueWarnings !== false);
+  useEffect(() => () => clearAppearancePreview(), [clearAppearancePreview]);
   const [hundredths, setHundredths] = useState(preferences.averageHundredths);
   const [inputNotices, setInputNotices] = useState(preferences.showAchievementsDuringInput !== false);
   const [rankCategory, setRankCategory] = useState<RankCategory | undefined>(preferences.rankCategory);
@@ -197,7 +198,6 @@ function QuickPreferences({ onDone, onBack, standalone, onEnableHundredths }: {
   const [noticeError, setNoticeError] = useState('');
   const [autoBackup, setBackup] = useState(() => driveBackupAvailable && autoBackupEnabled());
   const [colorTrainingBorders, setColorTrainingBorders] = useState(preferences.colorTrainingBorders !== false);
-  const outline = scoreOutline([{ ...exampleShot, points: 8 }, { ...exampleShot, points: 9 }, { ...exampleShot, points: 10 }], colorTrainingBorders);
   useEffect(() => {
     if (!releasePushSupported()) return;
     let live = true;
@@ -230,7 +230,7 @@ function QuickPreferences({ onDone, onBack, standalone, onEnableHundredths }: {
         return;
       }
     }
-    const success = await update({ ...preferences, themeStyle, averageHundredths: hundredths, rankCategory,
+    const success = await update({ ...preferences, themeAccent, themeMode: draftMode, fatigueWarnings, averageHundredths: hundredths, rankCategory,
       showAchievementsDuringInput: inputNotices, colorTrainingBorders, ...(standalone ? {} : { onboardingSeen: true }) });
     if (success) {
       if (hundredths && !preferences.averageHundredths) onEnableHundredths?.();
@@ -244,14 +244,9 @@ function QuickPreferences({ onDone, onBack, standalone, onEnableHundredths }: {
       <Brand />
     </header>
     <div className="web-onboard-copy"><h1>Быстрые настройки</h1></div>
-    <WebThemeSettings value={{ themeStyle }} stylesOnly disabled={saving} onChange={patch => {
-      if (patch.themeStyle) setThemeStyle(patch.themeStyle);
-    }} />
-    <section className="web-onboard-preference-sample" data-style={themeStyle} aria-label="Пример результата"
-      data-score-outline={outline ? true : undefined} style={outline ? { '--score-outline': outline } as CSSProperties : undefined}>
-      <div><span>Результат</span><strong>192/230</strong></div>
-      <div><span>Средний</span><strong data-testid="onboard-average-example">{formatAverage(192 / 23, hundredths)}</strong></div>
-    </section>
+    <WebThemeSettings value={{ themeAccent, themeMode: draftMode }} mode={draftMode} disabled={saving}
+      onModeChange={(mode, origin) => { setDraftMode(mode); previewAppearance({ themeMode: mode }, origin); }}
+      onChange={patch => { if (patch.themeAccent) { setThemeAccent(patch.themeAccent); previewAppearance(patch); } }} />
     <div className="web-onboard-option"><span>Категория нормативов</span>
       <ChoicePicker label="Категория нормативов" value={rankCategory ?? ''} disabled={saving}
         options={[{ value: '', label: 'Выбрать позже' }, ...Object.entries(RANK_CATEGORIES).map(([value, label]) => ({ value, label }))]}
@@ -274,7 +269,12 @@ function QuickPreferences({ onDone, onBack, standalone, onEnableHundredths }: {
       </button>}
       <button type="button" role="switch" aria-checked={hundredths} className="web-onboard-option" disabled={saving}
         onClick={() => setHundredths(!hundredths)}>
-        <span>Средний до сотых</span>
+        <span>Средний до сотых <small data-testid="onboard-average-example">{formatAverage(192 / 23, hundredths)}</small></span>
+        <span className="preference-switch" aria-hidden="true"><span /></span>
+      </button>
+      <button type="button" role="switch" aria-checked={fatigueWarnings} className="web-onboard-option" disabled={saving}
+        onClick={() => setFatigueWarnings(!fatigueWarnings)}>
+        <span>Признаки утомления</span>
         <span className="preference-switch" aria-hidden="true"><span /></span>
       </button>
       <button type="button" role="switch" aria-checked={inputNotices} className="web-onboard-option" disabled={saving}

@@ -1,0 +1,22 @@
+.fatigue-button.icon-button {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  flex: none;
+  color: light-dark(#985500, #ffc462);
+  background: transparent;
+  border-color: transparent;
+}
+
+.fatigue-button.icon-button > svg { width: 26px; height: 26px; }
+.fatigue-sheet { max-inline-size: 420px; }
+.fatigue-comparison { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35em .7em; font-variant-numeric: tabular-nums; }
+.fatigue-comparison span { color: light-dark(#985500, #ffc462); }
+.fatigue-understood { width: 100%; }
+.fatigue-illustration { display: grid; place-items: center; aspect-ratio: 1; width: min(100%, 200px); margin: 0 auto 12px; }
+.fatigue-title { text-align: center; }
+.fatigue-illustration img { width: 100%; height: 100%; object-fit: contain; }
+.fatigue-trend-marker { color: light-dark(#985500, #ffc462); pointer-events: none; }
+.fatigue-trend-marker line { stroke: currentColor; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.fatigue-trend-marker path { fill: currentColor; }
+.fatigue-trend-label { color: light-dark(#985500, #ffc462); }

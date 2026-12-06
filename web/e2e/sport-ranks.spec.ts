@@ -23,7 +23,16 @@ test('rank category is saved, series and round forecasts differ, and the grid op
   await expect(page.getByTestId('rank-details')).toBeVisible();
   await page.getByTestId('rank-category-female').click();
   await expect(page.getByTestId('rank-details').getByText('Предпросмотр · Женщины')).toBeVisible();
-  await page.keyboard.press('Escape');
+  const details = page.getByTestId('rank-details');
+  await expect(details.getByRole('button', { name: /Закрыть/ })).toHaveCount(0);
+  const handle = details.locator('.sheet-handle');
+  await expect(handle).toBeVisible();
+  const bounds = (await handle.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + 100, { steps: 8 });
+  await page.mouse.up();
+  await expect(details).toBeHidden();
   for (let i = 0; i < 3; i++) await page.getByTestId('target').click();
   await expect(page.getByTestId('rank-round')).toContainText('МСМК');
   await expect(page.getByTestId('rank-round')).not.toContainText('Темп');
@@ -37,6 +46,9 @@ test('rank category is saved, series and round forecasts differ, and the grid op
   await page.getByTestId('rank-series').click();
   await page.getByTestId('rank-open-reference').click();
   await expect(page.getByTestId('rank-reference')).toBeVisible();
+  await expect(page.getByTestId('rank-reference').getByRole('button', { name: /Закрыть/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('rank-reference')).toBeHidden();
   await page.reload();
   await openTraining(page);
   await expect(page.getByTestId('rank-round')).toContainText('II');

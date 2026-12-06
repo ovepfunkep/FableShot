@@ -2,6 +2,7 @@
 import { openIndexedJournal } from './indexed-journal.ts';
 import type { JournalSnapshot } from './indexed-journal.ts';
 import type { Diary } from './persistence.ts';
+import { demoMode } from './demo-mode.ts';
 
 export const ACTIVE_DATA_KEY = 'app.fableshot.active-data.v1';
 export const RECOVERY_DATA_KEY = 'app.fableshot.recovery-data.v1';
@@ -19,7 +20,9 @@ export const DATA_KEYS = [...CORE_DATA_KEYS, ...VIEW_DATA_KEYS] as const;
 export const LEGACY_DATA_KEYS = ['app.fableshot.practice-pilot.v1', 'app.fableshot.practice-pilot.v2', 'app.fableshot.practice-pilot.v3'] as const;
 export type DataRecords = Record<string, string | null>;
 export type StoredData = { version: 1; epoch: string; records: DataRecords };
-const allowed = new Set<string>([...DATA_KEYS, ...LEGACY_DATA_KEYS]);
+// Optional local-only event history, outside the existing ZIP schema.
+export const FATIGUE_DATA_KEY = 'app.fableshot.fatigue.v1';
+const allowed = new Set<string>([...DATA_KEYS, ...LEGACY_DATA_KEYS, FATIGUE_DATA_KEY]);
 
 export function isViewDataKey(key: string): key is ViewDataKey {
   return (VIEW_DATA_KEYS as readonly string[]).includes(key);
@@ -97,7 +100,8 @@ let indexed: Awaited<ReturnType<typeof openIndexedJournal>> | null = null;
 let active: JournalSnapshot | null = null;
 let pending: Promise<unknown> = Promise.resolve();
 let replaced = false;
-const newRevision = () => crypto.randomUUID();
+let revisionPrefix = '';
+const newRevision = () => revisionPrefix + crypto.randomUUID();
 const journalChanges = new EventTarget();
 
 export function onJournalCommit(listener: () => void) {
@@ -136,6 +140,42 @@ export async function initializeAppStorage(isDiary: (value: unknown) => value is
     }
     indexed = storage;
     active = loaded;
+  } catch (cause) {
+    storage.close();
+    throw cause;
+  }
+}
+
+export const DEMO_DATABASE = 'fableshot-demo-journal-v1';
+const demoRevisionPrefix = 'fableshot-demo:';
+
+export async function initializeDemoStorage(isDiary: (value: unknown) => value is Diary,
+  seed: () => { diary: Diary; records: DataRecords } | Promise<{ diary: Diary; records: DataRecords }>): Promise<void> {
+  if (!demoMode) throw new Error('Тестовый дневник доступен только на локальном адресе демо.');
+  const refuse = () => new Error('На адресе демо уже есть сторонние данные. Открой демо в отдельном профиле браузера.');
+  if (typeof indexedDB.databases !== 'function') {
+    throw new Error('Для проверки изоляции демо нужен современный браузер с поддержкой IndexedDB.databases().');
+  }
+  const databases = await indexedDB.databases();
+  if (databases.some(database => database.name !== DEMO_DATABASE)) throw refuse();
+  // Inspect storage presence only. The demo never migrates legacy data or imports view settings.
+  if (!databases.some(database => database.name === DEMO_DATABASE) && localStorage.length) throw refuse();
+  const storage = await openIndexedJournal(DEMO_DATABASE);
+  try {
+    let loaded = await storage.read();
+    if (!loaded) {
+      if (localStorage.length) throw refuse();
+      const fixture = await seed();
+      if (localStorage.length) throw refuse();
+      if (!isDiary(fixture.diary)) throw new Error('Не удалось проверить тестовый дневник.');
+      loaded = { ...fixture, revision: demoRevisionPrefix + crypto.randomUUID(), recovery: null };
+      await storage.write(loaded, null, true);
+    } else if (typeof loaded.revision !== 'string' || !loaded.revision.startsWith(demoRevisionPrefix) || !isDiary(loaded.diary)) {
+      throw refuse();
+    }
+    indexed = storage;
+    active = loaded;
+    revisionPrefix = demoRevisionPrefix;
   } catch (cause) {
     storage.close();
     throw cause;

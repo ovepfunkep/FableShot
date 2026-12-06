@@ -21,9 +21,9 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-function openDatabase(): Promise<IDBDatabase> {
+function openDatabase(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 1);
+    const request = indexedDB.open(name, 1);
     let blocked = false;
     request.onblocked = () => {
       blocked = true;
@@ -43,8 +43,8 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-export async function openIndexedJournal() {
-  const database = await openDatabase();
+export async function openIndexedJournal(name = databaseName) {
+  const database = await openDatabase(name);
 
   async function read(): Promise<JournalSnapshot | null> {
     const transaction = database.transaction([snapshots, entries], 'readonly');
@@ -67,7 +67,7 @@ export async function openIndexedJournal() {
     return { revision: manifest.revision, records: manifest.records, diary, recovery: recovery ?? null };
   }
 
-  function write(next: JournalSnapshot, previous: JournalSnapshot | null): Promise<void> {
+  function write(next: JournalSnapshot, previous: JournalSnapshot | null, onlyIfEmpty = false): Promise<void> {
     return new Promise((resolve, reject) => {
       const transaction = database.transaction([snapshots, entries], 'readwrite', { durability: 'strict' });
       const data = transaction.objectStore(snapshots);
@@ -77,7 +77,16 @@ export async function openIndexedJournal() {
       transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('Запись дневника прервана.'));
       transaction.onerror = event => { failure ??= (event.target as IDBRequest).error ?? transaction.error; };
       const head = data.get(currentKey);
-      head.onsuccess = () => {
+      // A demo bootstrap also checks for orphan rows or other snapshot keys in the write transaction.
+      const counts = onlyIfEmpty ? [data.count(), training.count()] : [];
+      let outstanding = 1 + counts.length;
+      function ready() {
+        if (--outstanding) return;
+        if (counts.some(count => count.result !== 0)) {
+          failure = new Error('В хранилище демо уже есть данные. Заполнение отменено.');
+          transaction.abort();
+          return;
+        }
         const revision = (head.result as Manifest | undefined)?.revision;
         if (revision !== previous?.revision) {
           failure = new Error('Дневник изменён в другом окне. Обнови приложение.');
@@ -104,7 +113,9 @@ export async function openIndexedJournal() {
           failure = cause;
           transaction.abort();
         }
-      };
+      }
+      head.onsuccess = ready;
+      for (const count of counts) count.onsuccess = ready;
     });
   }
 

@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { exchangeBrowserRoom } from './browser-room-probe.ts';
+import { demoMode } from './demo-mode.ts';
 import type { GroupSeriesRevision, GroupSeriesTransport } from './group-series.ts';
 
 type RoomCapabilities = { cg3?: boolean; pg1?: boolean; shotPositions?: boolean; tableV2?: boolean };
@@ -19,8 +20,8 @@ export const roomBridge = registerPlugin<{
 }>('LocalRoomProbe');
 
 export function supportsLocalRoom() {
-  return Capacitor.isPluginAvailable('LocalRoomProbe') ||
-    ['https://ovepfunkep.github.io', 'http://localhost:4173'].includes(window.location.origin);
+  return !demoMode && (Capacitor.isPluginAvailable('LocalRoomProbe') ||
+    ['https://ovepfunkep.github.io', 'http://localhost:4173'].includes(window.location.origin));
 }
 
 const encode = (buffer: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
@@ -40,6 +41,7 @@ function derSignature(raw: ArrayBuffer) {
 }
 
 export async function createRoomMembership(invitation: string, name = '', roomName?: string, capabilities: RoomCapabilities = {}): Promise<RoomMembership> {
+  if (demoMode) throw new Error('Подключение к комнатам недоступно в демо.');
   const fields = /^FS1:[\d.]+:\d+:([\w-]{32})$/.exec(invitation);
   if (!fields) throw new Error('Нужен код приглашения из комнаты FableShot.');
   const secret = decode(fields[1].replace(/-/g, '+').replace(/_/g, '/'));
@@ -63,6 +65,7 @@ export function loadRoomMembership(entryId: string): RoomMembership | null {
 }
 
 export function roomSnapshot(invitation: string) {
+  if (demoMode) return Promise.reject(new Error('Подключение к комнатам недоступно в демо.'));
   return Capacitor.isPluginAvailable('LocalRoomProbe') ? roomBridge.snapshot({ invitation }) : exchangeBrowserRoom(invitation, { action: 'snapshot' });
 }
 
@@ -72,6 +75,7 @@ export function readRoomName(snapshot: unknown): string | undefined {
 }
 
 async function signedRoomRequest(value: RoomMembership, operation: object) {
+  if (demoMode) throw new Error('Подключение к комнатам недоступно в демо.');
   const payload = JSON.stringify({ roomId: value.roomId, entryId: value.entryId, ...operation });
   const key = await crypto.subtle.importKey('pkcs8', decode(value.privateKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(payload));

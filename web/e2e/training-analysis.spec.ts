@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { openHistoryEntry, openTraining } from './journal-navigation.ts';
+import { readStoredJournal } from './stored-journal.ts';
 import { advanceSeries, appendShot, applyConditions, completePractice, emptyPractice } from '../src/practice.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 import { DEFAULT_PREFERENCES } from '../src/preferences.ts';
@@ -65,9 +66,50 @@ test('the accessible pie and its selected zone survive reopening the same report
   await page.keyboard.press('Enter');
   await expect(zone).toHaveAttribute('aria-pressed', 'true');
   await expect(distribution.locator('.shot-zone-keys')).toHaveCount(0);
+  await expect.poll(async () => {
+    const raw = (await readStoredJournal(page)).records['app.fableshot.report-views.v1'];
+    return JSON.parse(raw ?? '[]').some((item: { fields: Record<string, unknown> }) => item.fields['zone:all'] === 9);
+  }).toBe(true);
   await page.reload();
   await open();
   await expect(zone).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('statistics shows line cuts on the target and mosaic and highlights both requested shares', async ({ page }) => {
+  let practice = emptyPractice();
+  for (const [points, x] of [[10, .11], [9, .21], [8, .26]]) {
+    practice = appendShot(practice, { code: String(points), points, point: { x, y: 0 } });
+  }
+  await page.addInitScript(data => localStorage.setItem('app.fableshot.practice-pilot.v3', JSON.stringify(data)), practice);
+  await page.goto('./');
+  await openTraining(page);
+  await page.getByRole('button', { name: 'Статистика', exact: true }).click();
+  const map = page.getByTestId('training-hit-map');
+  await expect(map.getByTestId('line-cut-diamond')).toHaveCount(2);
+  await expect(map.getByTestId('hit-map-hit')).toHaveCount(3);
+  const distribution = page.getByTestId('report-zone-distribution');
+  const diamonds = distribution.getByTestId('shot-mosaic').getByTestId('line-cut-diamond');
+  await expect(diamonds).toHaveCount(2);
+  await expect(diamonds.first()).toHaveAttribute('fill', '#182018');
+  await expect(diamonds.first()).toHaveAttribute('stroke', 'none');
+  expect(await diamonds.first().evaluate((diamond: SVGPolygonElement) => diamond.getBBox().width)).toBeLessThan(6);
+  const ten = distribution.getByTestId('report-zone-10');
+  const nine = distribution.getByTestId('report-zone-9');
+  const eight = distribution.getByTestId('report-zone-8');
+  await distribution.getByRole('button', { name: 'Доля 10', exact: true }).press('Enter');
+  await expect(ten).toHaveAttribute('aria-pressed', 'true');
+  await expect(nine).toHaveAttribute('aria-pressed', 'false');
+  const top = distribution.getByRole('button', { name: 'Доля 10+9', exact: true });
+  await top.click();
+  await expect(ten).toHaveAttribute('aria-pressed', 'true');
+  await expect(nine).toHaveAttribute('aria-pressed', 'true');
+  await expect(eight).toHaveAttribute('aria-pressed', 'false');
+  await expect(distribution.getByTestId('shot-distribution-reading')).toContainText('2 из 3');
+  await distribution.getByRole('button', { name: 'Круговая' }).click();
+  await expect(distribution.getByTestId('shot-distribution-pie')).toBeVisible();
+  await expect(nine).toHaveAttribute('aria-pressed', 'true');
+  await top.click();
+  await expect(ten).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('traffic-light map filters individual faces and keeps map and score consistent', async ({ page }) => {

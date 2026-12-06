@@ -5,12 +5,220 @@ import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 import { appendShot, applyConditions, completePractice, emptyPractice } from '../src/practice.ts';
 import { conditionsKey } from '../src/composite-scoring.ts';
 import { DEFAULT_PREFERENCES } from '../src/preferences.ts';
+import { ACCENT_PRESETS } from '../src/web-theme.ts';
+
+test('appearance changes and reloads independently of score colors on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+  await page.addInitScript(preferences => {
+    localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+  }, { ...DEFAULT_PREFERENCES, onboardingSeen: true, themeStyle: 'pop', themeMode: 'system' });
+  await page.addInitScript(() => {
+    const start = document.startViewTransition?.bind(document);
+    if (!start) return;
+    document.startViewTransition = new Proxy(start, {
+      apply(target, receiver, args) {
+        const root = document.documentElement;
+        root.dataset.testThemeReveals = String(Number(root.dataset.testThemeReveals ?? 0) + 1);
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+  });
+  await page.goto('./');
+
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-theme-appearance', 'dark');
+  await expect(root).toHaveCSS('background-color', 'rgb(16, 22, 16)');
+  const settings = page.getByTestId('open-settings');
+  await expect(settings).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(settings).toHaveCSS('border-top-width', '0px');
+  await expect(settings).toHaveCSS('min-width', '44px');
+  await expect(settings).toHaveCSS('min-height', '44px');
+  await expect(settings.locator('svg')).toHaveCSS('width', '26px');
+  await settings.click();
+  await page.getByTestId('settings-appearance').click();
+
+  const panel = page.getByTestId('web-theme-settings');
+  const tokens = () => panel.evaluate(element => {
+    const css = getComputedStyle(element);
+    return ['--score-ten', '--score-outline-nine', '--score-outline-ten', '--tournament-gold', '--progress-gain']
+      .map(name => css.getPropertyValue(name));
+  });
+  const before = await tokens();
+  const editor = panel.getByTestId('accent-editor');
+  await expect(editor).toHaveAttribute('aria-expanded', 'false');
+  await expect(editor).toContainText('Лаванда');
+  await expect(panel.getByRole('radio')).toHaveCount(0);
+  await editor.click();
+  const swatchBoxes = await panel.locator('.web-theme-swatch-option').evaluateAll(nodes =>
+    nodes.map(node => ({ width: node.clientWidth, height: node.clientHeight, top: node.getBoundingClientRect().top })));
+  expect(swatchBoxes).toHaveLength(8);
+  expect(new Set(swatchBoxes.map(box => box.top)).size).toBe(2);
+  expect(swatchBoxes.every(box => box.width >= 44 && box.height >= 44)).toBe(true);
+  await expect(panel.getByRole('radio', { name: 'Лаванда' })).toBeChecked();
+  for (const preset of ACCENT_PRESETS) {
+    const swatch = panel.getByRole('radio', { name: preset.name });
+    await swatch.click();
+    await expect(swatch).toBeChecked();
+    await expect.poll(() => root.evaluate(node => node.style.getPropertyValue('--action'))).toBe(preset.hex);
+    expect(await tokens()).toEqual(before);
+  }
+  const hex = panel.getByRole('textbox', { name: 'HEX' });
+  const hexToggle = panel.getByRole('button', { name: 'Ввести HEX' });
+  await expect(hex).toHaveCount(0);
+  await hexToggle.click();
+  await expect(hex).toBeFocused();
+  await hex.fill('bad');
+  await expect(hex).toHaveAttribute('aria-invalid', 'true');
+  await expect(panel.getByText('Введи цвет в формате #RRGGBB.')).toBeVisible();
+  expect(await root.evaluate(node => node.style.getPropertyValue('--action'))).toBe(ACCENT_PRESETS.at(-1)?.hex);
+  await hex.press('ControlOrMeta+a');
+  await hex.pressSequentially('#112954');
+  await expect.poll(() => root.evaluate(node => node.style.getPropertyValue('--action'))).toBe('#112954');
+  await hex.evaluate(node => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', ' AABBCC ');
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => root.evaluate(node => node.style.getPropertyValue('--action'))).toBe('#aabbcc');
+  await expect(panel.getByTestId('theme-result-preview')).toHaveCount(0);
+  await hex.press('Escape');
+  await expect(hexToggle).toBeFocused();
+  const centers = await panel.locator('.web-theme-accent-tools').evaluate(node => {
+    const row = node.getBoundingClientRect();
+    const circle = node.querySelector('.web-theme-rainbow')!.getBoundingClientRect();
+    return Math.abs(row.left + row.width / 2 - circle.left - circle.width / 2);
+  });
+  expect(centers).toBeLessThan(2);
+  await panel.getByLabel('Свой цвет', { exact: true }).fill('#026853');
+  await expect.poll(() => root.evaluate(node => node.style.getPropertyValue('--action'))).toBe('#026853');
+  expect(await tokens()).toEqual(before);
+  expect(await panel.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+
+  const toggle = panel.getByRole('switch', { name: 'Тёмная тема' });
+  const system = panel.getByTestId('appearance-system');
+  const thumb = toggle.locator('.web-theme-toggle-thumb');
+  const supportsTransition = await page.evaluate(() => typeof document.startViewTransition === 'function');
+  await expect(thumb).toHaveCSS('transition-duration', '0.22s');
+  await expect(toggle).toBeChecked();
+  await expect(system).toHaveCount(0);
+  await toggle.focus();
+  await toggle.press('Space');
+  await expect(toggle).toBeFocused();
+  await expect(toggle).not.toBeChecked();
+  await expect(system).toHaveCount(0);
+  await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+  await expect(root).toHaveCSS('background-color', 'rgb(244, 246, 241)');
+  if (supportsTransition) await expect(root).toHaveAttribute('data-test-theme-reveals', '1');
+  await expect.poll(() => root.evaluate(node => node.hasAttribute('data-theme-reveal'))).toBe(false);
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  if (supportsTransition) await expect(root).toHaveAttribute('data-test-theme-reveals', '2');
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(thumb).toHaveCSS('transition-duration', '0s');
+  if (supportsTransition) await expect(root).toHaveAttribute('data-test-theme-reveals', '2');
+  await expect.poll(async () => JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences)
+    .toMatchObject({ themeMode: 'light', themeAccent: '#026853' });
+
+  await page.reload();
+  await expect.poll(() => root.evaluate(node => node.style.getPropertyValue('--action'))).toBe('#026853');
+  await settings.click();
+  await page.getByTestId('settings-appearance').click();
+  await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+  await expect(editor).toHaveAttribute('aria-expanded', 'false');
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+  await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+  await expect(toggle).not.toBeChecked();
+  await editor.click();
+  await hexToggle.click();
+  await expect(hex).toHaveValue('#026853');
+  await panel.getByRole('radio', { name: 'Лайм' }).click();
+  await expect(panel.getByRole('radio', { name: 'Лайм' })).toBeChecked();
+  await expect.poll(() => root.evaluate(node => node.style.getPropertyValue('--action'))).toBe('#c6f43d');
+
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await page.getByTestId('settings-motion').click();
+  const animations = page.getByRole('switch', { name: 'Анимации' });
+  const flight = page.getByRole('switch', { name: 'Полёт оценки' });
+  await expect(flight.locator('span')).toHaveCSS('transition-duration', '0.22s');
+  await expect(animations).toBeChecked();
+  await animations.click();
+  await expect(animations).not.toBeChecked();
+  await expect(flight.locator('span')).toHaveCSS('transition-duration', '0s');
+  await flight.click();
+  await expect(flight).not.toBeChecked();
+  await expect(flight.locator('span')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await page.getByTestId('settings-appearance').click();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(thumb).toHaveCSS('transition-duration', '0s');
+  expect(await root.getAttribute('data-test-theme-reveals')).toBeNull();
+
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await page.getByTestId('settings-motion').click();
+  await animations.click();
+  await expect(animations).toBeChecked();
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await page.getByTestId('settings-appearance').click();
+  await page.evaluate(() => Object.defineProperty(document, 'startViewTransition', { value: undefined }));
+  await toggle.focus();
+  await toggle.press('Space');
+  await expect(toggle).toBeFocused();
+  await expect(toggle).not.toBeChecked();
+  await expect.poll(async () => JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences.themeMode).toBe('light');
+});
+
+test('progress controls stay above the chart in the real journal scroller', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-18T12:00:00Z'));
+  const entries = [5, 6, 8, 10, 12, 14, 16, 18].map(day => {
+    const localDate = `2026-11-${String(day).padStart(2, '0')}`;
+    const practice = completePractice(appendShot(emptyPractice(), { code: '10', points: 10, point: { x: 0, y: 0 } }),
+      `${localDate}T10:00:00Z`);
+    return { id: `scroll-${day}`, localDate, startedAt: `${localDate}T09:00:00Z`, practice };
+  });
+  await page.addInitScript(entries => localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries })), entries);
+  await page.setViewportSize({ width: 320, height: 410 });
+  await page.goto('./');
+  await page.addStyleTag({ content: 'html { font-size: 24px !important; }' });
+  await page.getByTestId('nav-progress').click();
+  await page.getByTestId('progress-period').click();
+  await page.getByRole('button', { name: 'Неделя', exact: true }).click();
+  const content = page.locator('.journal-shell[data-tab=progress] > .journal-content');
+  const sticky = page.getByTestId('progress-selection');
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 410 });
+    await content.evaluate(node => { node.scrollTop = 170; });
+    await expect.poll(() => content.evaluate(node => node.scrollTop)).toBeGreaterThan(100);
+    await expect.poll(() => sticky.evaluate(node => {
+      const scroller = node.closest('.journal-content')!;
+      return Math.abs(node.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+    })).toBeLessThan(2);
+    expect(await sticky.evaluate(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(x + width / 2, y + height - 2));
+    })).toBe(true);
+    expect(await content.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await expect(sticky).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.getByRole('button', { name: 'Предыдущий период' }).click();
+  await expect(page.getByTestId('progress-period-range')).toHaveText('05.11.2026 — 11.11.2026');
+  expect(await content.evaluate(node => node.scrollTop)).toBeGreaterThan(100);
+  await page.getByTestId('analytics-filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Критерии прогресса' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Отмена' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(sticky).toBeInViewport();
+});
 
 test('recent practice uses a single graded outline even on the newest card', async ({ page }) => {
   const entries = [[9, 10, 9], [10, 10, 10]].map((scores, index) => {
     let practice = emptyPractice();
     for (const points of scores) practice = appendShot(practice, { points, code: String(points), point: { x: points === 10 ? 0 : .17, y: 0 } });
-    const date = `2026-01-0${index + 1}T11:00:00Z`;
+    const date = `2026-0${index + 1}-01T11:00:00Z`;
     return { id: `outline-${index}`, startedAt: date, practice: completePractice(practice, date) };
   });
   await page.addInitScript(({ entries, preferences }) => {
@@ -31,38 +239,46 @@ test('recent practice uses a single graded outline even on the newest card', asy
   expect(outlines[0].colors).toContain('rgb(230, 178, 28)');
   expect(outlines[0].colors).toContain('rgb(255, 242, 164)');
   expect(outlines[1].colors).not.toContain('rgb(230, 178, 28)');
+  const timeline = page.getByTestId('home-practice-horizontal');
+  const boundary = timeline.locator('.journal-timeline-month[data-boundary]');
+  await expect(boundary).toHaveText('февраль');
+  await expect(boundary.locator('span')).toHaveCSS('font-size', '22px');
+  const dateCenters = await timeline.locator('time').evaluateAll(nodes => nodes.map(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.left + rect.width / 2;
+  }));
+  const marker = await boundary.evaluate(node => ({
+    left: node.getBoundingClientRect().left,
+    height: getComputedStyle(node, '::after').height,
+  }));
+  expect(marker.left).toBeCloseTo((dateCenters[0] + dateCenters[1]) / 2, 1);
+  expect(marker.height).toBe('10px');
   await page.getByTestId('home-week').screenshot({ path: '../.tools/recent-practice-single-outline.png' });
 });
 
 test('home starts the expanded practice timeline at the newest training and opens older entries', async ({ page }) => {
-  const entries = Array.from({ length: 12 }, (_, index) => {
+  const entries = Array.from({ length: 24 }, (_, index) => {
     const day = String(index + 1).padStart(2, '0');
     const localDate = `2026-01-${day}`;
     const practice = completePractice(appendShot(emptyPractice(), { code: '10', points: 10, point: { x: 0, y: 0 } }),
       `${localDate}T11:00:00Z`);
     return { id: `practice-${day}`, title: `Практика ${day}`, startedAt: `${localDate}T10:00:00Z`, localDate, practice };
   });
-  await page.addInitScript(entries => localStorage.setItem('app.fableshot.practice-diary.v1',
-    JSON.stringify({ version: 1, entries })), entries);
+  await page.addInitScript(({ entries, preferences }) => {
+    localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries }));
+    localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+  }, { entries: [...entries, { ...entries[0], id: 'deleted', deletedAt: '2026-01-02T00:00:00Z' }],
+    preferences: { ...DEFAULT_PREFERENCES, recentPracticeLimit: 5 } });
   await page.setViewportSize({ width: 320, height: 660 });
   await page.goto('./');
   const sessions = page.getByTestId('home-practice-session');
-  await expect(sessions).toHaveCount(5);
-  await expect(page.getByTestId('home-practice-viewport')).toHaveCount(0);
-
+  await expect(sessions).toHaveCount(24);
   await page.getByTestId('open-settings').click();
   await page.getByTestId('settings-appearance').click();
-  const limit = page.getByRole('spinbutton', { name: 'Недавних тренировок на Главной' });
-  await expect(limit).toHaveValue('5');
-  await page.getByRole('button', { name: 'Показывать на одну тренировку больше' }).click();
-  await expect(limit).toHaveValue('6');
-  await limit.fill('10');
-  await limit.press('Enter');
-  // IndexedDB persistence is asynchronous. Reload only after the setting is committed.
-  await expect.poll(async () => JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences.recentPracticeLimit).toBe(10);
+  await expect(page.getByRole('spinbutton', { name: 'Недавних тренировок на Главной' })).toHaveCount(0);
   await page.reload();
 
-  await expect(sessions).toHaveCount(10);
+  await expect(sessions).toHaveCount(24);
   const viewport = page.getByTestId('home-practice-viewport');
   await viewport.scrollIntoViewIfNeeded();
   await expect.poll(() => viewport.evaluate(el => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBeLessThanOrEqual(2);
@@ -71,7 +287,7 @@ test('home starts the expanded practice timeline at the newest training and open
   await viewport.evaluate(el => { el.scrollLeft = 0; });
   await expect(sessions.first()).toBeInViewport({ ratio: .999 });
   await sessions.first().click();
-  await expect(page.getByRole('heading', { name: 'Практика 03' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Практика 01' })).toBeVisible();
 });
 
 test('Home shows the current kit shaft diameter and its missing value', async ({ page }) => {
@@ -90,7 +306,19 @@ test('Home shows the current kit shaft diameter and its missing value', async ({
     }));
   }, conditions);
   await page.goto('./');
-  await expect(page.getByLabel('Диаметр стрелы 12 мм')).toContainText('12 мм');
+  const diameter = page.getByRole('button', { name: 'Диаметр стрелы 12 мм' });
+  await expect(diameter).toContainText('12 мм');
+  expect(await diameter.evaluate(node => {
+    const css = getComputedStyle(node);
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--muted)';
+    node.append(probe);
+    const muted = getComputedStyle(probe).color;
+    probe.remove();
+    return css.color === muted && getComputedStyle(node.querySelector('path')!).stroke === muted;
+  })).toBe(true);
+  await diameter.click();
+  await expect(page.getByTestId('nav-equipment')).toHaveAttribute('aria-current', 'page');
   const key = 'app.fableshot.equipment.v1';
   const equipment = JSON.parse((await readStoredJournal(page)).records[key]!);
   equipment.arrows[0].diameterMm = null;
@@ -115,21 +343,14 @@ test('Home uses recorded dates and asks for a kit when the habitual kit is archi
   await page.goto('./');
   await expect(page.getByTestId('home-practice-session')).toHaveCount(1);
   await expect(page.getByTestId('home-practice-horizontal').locator('time')).toHaveAttribute('datetime', '2026-01-05');
-  await expect(page.getByTestId('home-all-time-totals')).toContainText('2Тренировок');
+  await expect(page.getByTestId('home-all-time-totals')).toHaveCount(0);
+  await expect(page.getByTestId('home-activity-period')).toHaveCount(0);
+  await expect(page.getByTestId('home-insight')).toBeVisible();
   await expect(page.getByTestId('home-conditions-grid')).not.toContainText('3 в серии');
-  const period = page.getByTestId('home-activity-period');
-  await page.getByTestId('home-arrow-count').click();
-  await expect(period).toHaveAttribute('data-choice-value', '365');
-  await page.getByTestId('home-training-count').click();
-  await expect(period).toHaveAttribute('data-choice-value', '30');
-  await period.click();
-  await page.getByRole('button', { name: 'За неделю', exact: true }).click();
-  await expect(period).toHaveAttribute('data-choice-value', '7');
-  await page.reload();
-  await expect(period).toHaveAttribute('data-choice-value', '7');
-  await page.getByTestId('home-training-count').click();
-  await expect(period).toHaveAttribute('data-choice-value', '0');
-  await expect(page.getByTestId('home-all-time-totals')).toContainText('2Тренировок');
+  await page.getByTestId('open-profile').click();
+  await expect(page.getByTestId('profile-screen').locator('.profile-metrics')).toContainText('Тренировок');
+  await expect(page.getByTestId('profile-screen').locator('.profile-metrics')).toContainText('Стрел');
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await page.getByTestId('nav-history').click();
   await expect(page.getByTestId('history-screen')).toBeVisible();
   await page.getByTestId('nav-home').click();

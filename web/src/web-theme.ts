@@ -1,12 +1,98 @@
-import { useLayoutEffect } from 'react';
-
 export const THEME_STYLES = ['sport', 'pop', 'minimal'] as const;
 export const THEME_MODES = ['system', 'light', 'dark'] as const;
 export type ThemeStyle = typeof THEME_STYLES[number];
 export type ThemeMode = typeof THEME_MODES[number];
-export type ThemePreferences = { themeStyle?: ThemeStyle; themeMode?: ThemeMode };
+export type ThemeAppearance = Exclude<ThemeMode, 'system'>;
+export type ThemePreferences = { themeStyle?: ThemeStyle; themeMode?: ThemeMode; themeAccent?: string };
 export const DEFAULT_THEME_STYLE: ThemeStyle = 'sport';
 export const DEFAULT_THEME_MODE: ThemeMode = 'system';
+export const ACCENT_PRESETS = [
+  { id: 'lime', name: 'Лайм', hex: '#c6f43d' },
+  { id: 'emerald', name: 'Изумруд', hex: '#43dda0' },
+  { id: 'turquoise', name: 'Бирюза', hex: '#43d9db' },
+  { id: 'ice', name: 'Лёд', hex: '#77baff' },
+  { id: 'lavender', name: 'Лаванда', hex: '#bc9bff' },
+  { id: 'rose', name: 'Роза', hex: '#ff91c4' },
+  { id: 'coral', name: 'Коралл', hex: '#ff937a' },
+  { id: 'amber', name: 'Янтарь', hex: '#ffca62' },
+] as const;
+export const DEFAULT_THEME_ACCENT = ACCENT_PRESETS[0].hex;
+const legacyAccents: Record<ThemeStyle, string> = {
+  sport: DEFAULT_THEME_ACCENT, pop: ACCENT_PRESETS[4].hex, minimal: ACCENT_PRESETS[3].hex,
+};
+
+// Keep in sync with the surface tokens in web-theme.css.
+const surfaces = { light: ['#f4f6f1', '#ffffff', '#e9eee3'], dark: ['#101610', '#1a231c', '#202c22'] } as const;
+type RGB = readonly [number, number, number];
+const black: RGB = [0, 0, 0];
+const white: RGB = [255, 255, 255];
+
+export function isThemeAccent(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 7 && /^#[0-9a-f]{6}$/i.test(value);
+}
+
+export function resolveThemeAccent({ themeAccent, themeStyle }: ThemePreferences): string {
+  if (isThemeAccent(themeAccent)) return themeAccent.toLowerCase();
+  return isThemeStyle(themeStyle) ? legacyAccents[themeStyle] : DEFAULT_THEME_ACCENT;
+}
+
+export function resolveThemeAppearance(mode: ThemeMode, systemDark: boolean): ThemeAppearance {
+  return mode === 'system' ? (systemDark ? 'dark' : 'light') : mode;
+}
+
+function rgb(hex: string): RGB {
+  const channel = (index: number) => Number.parseInt(hex.slice(index, index + 2), 16);
+  return [channel(1), channel(3), channel(5)];
+}
+
+function mix(from: RGB, to: RGB, amount: number): RGB {
+  const channel = (index: number) => Math.round(from[index] + (to[index] - from[index]) * amount);
+  return [channel(0), channel(1), channel(2)];
+}
+
+function asHex(color: RGB): string {
+  return `#${color.map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function luminance(color: RGB): number {
+  const [red, green, blue] = color.map(channel => {
+    const srgb = channel / 255;
+    return srgb <= .04045 ? srgb / 12.92 : ((srgb + .055) / 1.055) ** 2.4;
+  });
+  return .2126 * red + .7152 * green + .0722 * blue;
+}
+
+function contrast(a: RGB, b: RGB): number {
+  const first = luminance(a), second = luminance(b);
+  return (Math.max(first, second) + .05) / (Math.min(first, second) + .05);
+}
+
+export function accentForeground(fill: string): string {
+  const color = rgb(isThemeAccent(fill) ? fill : DEFAULT_THEME_ACCENT);
+  return contrast(color, black) >= contrast(color, white) ? '#000000' : '#ffffff';
+}
+
+export function themeAccentProperties(value: string): Record<`--${string}`, string> {
+  const action = resolveThemeAccent({ themeAccent: value });
+  const base = rgb(action);
+  function textAccent(appearance: ThemeAppearance) {
+    const backgrounds = surfaces[appearance].map(rgb);
+    const endpoint = appearance === 'light' ? black : white;
+    for (let step = 0; step < 100; step++) {
+      const candidate = mix(base, endpoint, step / 100);
+      if (backgrounds.every(surface => contrast(candidate, surface) >= 4.5 && contrast(candidate, mix(surface, candidate, .08)) >= 4.55)) {
+        return asHex(candidate);
+      }
+    }
+    return asHex(endpoint);
+  }
+  const light = textAccent('light'), dark = textAccent('dark');
+  return {
+    '--action': action, '--on-action': accentForeground(action),
+    '--accent-light': light, '--accent-dark': dark,
+    '--on-accent-light': accentForeground(light), '--on-accent-dark': accentForeground(dark),
+  };
+}
 
 export function isThemeStyle(value: unknown): value is ThemeStyle {
   return THEME_STYLES.some(style => style === value);
@@ -14,32 +100,4 @@ export function isThemeStyle(value: unknown): value is ThemeStyle {
 
 export function isThemeMode(value: unknown): value is ThemeMode {
   return THEME_MODES.some(mode => mode === value);
-}
-
-/** Apply the active palette before painting and follow OS changes in System mode. */
-export function useWebTheme({ themeStyle = DEFAULT_THEME_STYLE, themeMode = DEFAULT_THEME_MODE }: ThemePreferences) {
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    const previousColor = meta?.content;
-    const system = themeMode === 'system' ? window.matchMedia?.('(prefers-color-scheme: dark)') : undefined;
-
-    function apply() {
-      root.dataset.themeStyle = themeStyle;
-      root.dataset.themeMode = themeMode;
-      root.dataset.themeAppearance = themeMode === 'system' ? system?.matches ? 'dark' : 'light' : themeMode;
-      const background = getComputedStyle(root).getPropertyValue('--app-bg').trim();
-      if (meta && background) meta.content = background;
-    }
-
-    apply();
-    system?.addEventListener('change', apply);
-    return () => {
-      system?.removeEventListener('change', apply);
-      delete root.dataset.themeStyle;
-      delete root.dataset.themeMode;
-      delete root.dataset.themeAppearance;
-      if (meta && previousColor !== undefined) meta.content = previousColor;
-    };
-  }, [themeStyle, themeMode]);
 }

@@ -253,7 +253,7 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
               <button type="button" role="switch" aria-label="Нумерация стрел" aria-checked={numberedArrows ?? true}
                 data-testid="numbered-arrows-toggle" className="preference-switch" onClick={() => setNumberedArrows(!(numberedArrows ?? true))}><span /></button>
             </div>}
-            <TrainingPreferenceControls keys={['hideScores', 'averageHundredths', 'showAchievementsDuringInput', 'animations', 'scoreFlight', 'celebrationEffects', 'haptics', 'keepAwake', 'trainingOnLockScreen']} />
+            <TrainingPreferenceControls keys={['slowAimOnRing', 'hideScores', 'averageHundredths', 'showAchievementsDuringInput', 'fatigueWarnings', 'animations', 'scoreFlight', 'celebrationEffects', 'haptics', 'keepAwake', 'trainingOnLockScreen']} />
             {achievementPreference}
           </div>
         </div>
@@ -318,8 +318,8 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
     </BottomSheet>}
     {sheet === 'round' && <BottomSheet title="Ограничение раунда" onClose={() => setSheet(null)} tag="conditions-options-sheet">
       <div className="round-options">
-        <div className="inline-heading round-options-heading"><h3>Формат</h3><button type="button" className="help-icon" aria-label="О формате раунда" onClick={() => setHelp(true)}>?</button></div>
-        <div className="condition-tabs" role="group" aria-label="Формат раунда">
+        <div className="inline-heading round-options-heading"><h3>Формат</h3><button type="button" className="help-icon" aria-label="О формате раунда" onClick={() => setHelp(true)}><span className="design-help-glyph" aria-hidden="true">?</span></button></div>
+        <div className="condition-tabs design-segments design-segments-three" role="group" aria-label="Формат раунда">
           {(['arrows', 'series', 'unlimited'] as const).map(unit => <button type="button" key={unit}
             data-testid={unit === 'arrows' ? 'volume-arrows' : unit === 'series' ? 'volume-fixed' : 'volume-free'}
             aria-pressed={roundUnit === unit} onClick={() => {

@@ -18,7 +18,6 @@
 .condition-input.invalid { border-color: #edb2a7; }
 .condition-number-choices { display: flex; gap: 4px; }
 .condition-number-choices button { flex: 1; min-width: 0; min-height: 48px; padding: 5px 2px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface); color: var(--muted); font-size: 14px; font-weight: 700; }
-.condition-number-choices button[aria-pressed=true], .condition-tabs button[aria-pressed=true] { background: #263328; color: #e4ece0; }
 .condition-row-wrap { position: relative; flex: none; }
 .condition-row { display: flex; width: 100%; align-items: center; gap: 12px; padding: 9px 12px; flex: none; min-height: 64px; text-align: left; border: 1px solid var(--edge); border-radius: 16px; background: var(--surface); }
 .condition-row.has-edit > span { padding-right: 42px; }
@@ -58,6 +57,8 @@ html[data-motion="off"] :is(.condition-sheet, [data-gesture-sheet])::backdrop { 
 .condition-sheet-body { padding: 8px 20px calc(20px + env(safe-area-inset-bottom)); }
 .condition-sheet-body > header { touch-action: pan-x; padding-bottom: 12px; user-select: none; }
 .sheet-handle { display: block; width: 32px; height: 4px; border-radius: 4px; background: #9ba99a; opacity: .65; margin: 2px auto 18px; }
+.condition-sheet-body > header.sheet-header-handle-only { padding: 0; min-height: 16px; }
+.sheet-header-handle-only > .sheet-handle { margin: 2px auto 6px; }
 .condition-sheet h2 { font-size: 22px; margin: 0 0 4px; }
 .condition-sheet h3 { font-size: 16px; margin: 0; }
 .statistic-rules { margin-block: 12px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 12px; }
@@ -66,7 +67,7 @@ html[data-motion="off"] :is(.condition-sheet, [data-gesture-sheet])::backdrop { 
 .condition-sheet .condition-input > span { background: var(--surface); }
 .target-profile-list { display: grid; gap: 8px; }
 .target-profile-option { display: flex; align-items: center; gap: 12px; border: 1px solid var(--edge); background: transparent; padding: 12px; text-align: left; border-radius: 16px; }
-.target-profile-option[aria-pressed=true] { border-color: #c6f43d7a; }
+.target-profile-option[aria-pressed=true] { border-color: var(--accent-line); }
 .target-profile-option > span { display: grid; gap: 4px; }
 .target-profile-option strong { font-size: 14px; font-weight: 700; }
 .target-profile-option small { color: var(--muted); font-size: 12px; }

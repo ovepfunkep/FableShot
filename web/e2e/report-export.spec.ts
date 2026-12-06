@@ -9,7 +9,7 @@ test('PNG and paged PDF preview offline without downloading, remain cached and s
   let practice = emptyPractice();
   for (let series = 0; series < 12; series++) {
     for (let shot = 0; shot < 3; shot++) practice = appendShot(practice,
-      { code: '9', points: 9, point: { x: .15, y: .02 } });
+      { code: '9', points: 9, point: { x: shot === 0 ? .209 : .15, y: .02 } });
     if (series < 11) practice = advanceSeries(practice);
   }
   practice = completePractice(practice, '2026-11-11T10:00:00Z');

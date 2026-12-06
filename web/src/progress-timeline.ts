@@ -46,23 +46,48 @@ export type TimelinePoint = {
 export type TimelineGroup = { key: string; label: string; comparable: boolean; points: TimelinePoint[] };
 export type ProgressPeriod = 0 | 7 | 30 | 90 | 365 | -1;
 export type ProgressFilters = { period: ProgressPeriod; from: string; to: string; sessionIds: readonly string[] | null;
+  periodOffset?: number;
   conditionKey: string | null; equipmentId: string | null; distance?: string; bow?: string;
   participation?: ParticipationFilter; tournament?: 'linked' | 'ordinary' };
 export const DEFAULT_PROGRESS_FILTERS: ProgressFilters = { period: 0, from: '', to: '', sessionIds: null, conditionKey: null, equipmentId: null };
 
-function localToday(): string {
+export function localToday(): string {
   const date = new Date();
   return `${date.getFullYear().toString().padStart(4, '0')}-${(date.getMonth() + 1).toString().padStart(2, '0')}-${date.getDate().toString().padStart(2, '0')}`;
 }
 
 export function progressPeriodRange(filters: ProgressFilters, today = localToday()): { valid: boolean; from: string | null; to: string | null } {
   if (filters.period === 0) return { valid: true, from: null, to: null };
-  if (filters.period === -1) return { valid: isLocalDate(filters.from) && isLocalDate(filters.to) && filters.from <= filters.to,
-    from: filters.from, to: filters.to };
   if (!isLocalDate(today)) return { valid: false, from: null, to: null };
-  const end = new Date(`${today}T12:00:00Z`);
-  end.setUTCDate(end.getUTCDate() - filters.period + 1);
-  return { valid: true, from: end.toISOString().slice(0, 10), to: today };
+  if (filters.period === -1) return { valid: isLocalDate(filters.from) && isLocalDate(filters.to) && filters.from <= filters.to && filters.to <= today,
+    from: filters.from, to: filters.to };
+  const offset = filters.periodOffset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0) return { valid: false, from: null, to: null };
+  const to = shiftLocalDate(today, -offset * filters.period);
+  const from = to && shiftLocalDate(to, 1 - filters.period);
+  return { valid: from !== null && to !== null, from, to };
+}
+
+function dateOnlyDay(date: string): number {
+  return Date.parse(`${date}T00:00:00Z`) / DAY;
+}
+
+function shiftLocalDate(date: string, days: number): string | null {
+  const shifted = new Date((dateOnlyDay(date) + days) * DAY);
+  if (!Number.isFinite(shifted.getTime())) return null;
+  const iso = shifted.toISOString().split('T')[0];
+  return isLocalDate(iso) ? iso : null;
+}
+
+export function shiftProgressPeriod(filters: ProgressFilters, direction: -1 | 1, today = localToday()): ProgressFilters | null {
+  const { valid, from, to } = progressPeriodRange(filters, today);
+  if (!valid || !from || !to) return null;
+  const length = dateOnlyDay(to) - dateOnlyDay(from) + 1;
+  const nextFrom = shiftLocalDate(from, direction * length);
+  const nextTo = shiftLocalDate(to, direction * length);
+  if (!nextFrom || !nextTo || nextTo > today) return null;
+  if (filters.period === -1) return { ...filters, from: nextFrom, to: nextTo };
+  return { ...filters, periodOffset: (filters.periodOffset ?? 0) - direction };
 }
 
 export function timelineConditionKey(entry: Pick<DiaryEntry, 'id'>, series: Series): string {
@@ -80,6 +105,7 @@ export function filterProgressEntries(entries: readonly DiaryEntry[], filters: P
     if (filters.participation && isGroupTraining(entry) !== (filters.participation === 'group')) return [];
     if (filters.tournament && (filters.tournament === 'linked') !== !!tournamentIds?.has(entry.id)) return [];
     const date = timelineDate(entry);
+    if (date && date > today) return [];
     if (range.from !== null && (!date || date < range.from || date > range.to!)) return [];
     if (filters.conditionKey === null && filters.equipmentId === null && !filters.distance && !filters.bow) return [entry];
     const rounds = entry.practice.rounds.flatMap(round => {
@@ -92,8 +118,8 @@ export function filterProgressEntries(entries: readonly DiaryEntry[], filters: P
   });
 }
 
-export function progressFilterOptions(entries: readonly DiaryEntry[], filters: ProgressFilters, tournamentIds?: ReadonlySet<string>) {
-  const conditions = (field: 'distance' | 'bow') => filterProgressEntries(entries, { ...filters, [field]: '' }, undefined, tournamentIds)
+export function progressFilterOptions(entries: readonly DiaryEntry[], filters: ProgressFilters, tournamentIds?: ReadonlySet<string>, today = localToday()) {
+  const conditions = (field: 'distance' | 'bow') => filterProgressEntries(entries, { ...filters, [field]: '' }, today, tournamentIds)
     .flatMap(entry => entry.practice.rounds.flatMap(round => round.series.filter(series => series.shots.length).map(series => series.conditions)));
   return { distances: trainingConditionOptions(conditions('distance')).distances, bows: trainingConditionOptions(conditions('bow')).bows };
 }
@@ -207,7 +233,7 @@ export function timelineDate(entry: DiaryEntry): string | null {
   const date = new Date(entry.startedAt);
   return `${date.getFullYear().toString().padStart(4, '0')}-${(date.getMonth() + 1).toString().padStart(2, '0')}-${date.getDate().toString().padStart(2, '0')}`;
 }
-function conditionLabel(conditions: Conditions): string {
+export function conditionLabel(conditions: Conditions): string {
   const bow = BOW_CATEGORIES.find(item => item.value === conditions.equipment?.bow.category)?.label ?? 'Класс лука неизвестен';
   return `${conditions.distanceMeters.toLocaleString('ru-RU')} м · Ø ${(conditions.targetDiameterMm / 10).toLocaleString('ru-RU')} см · ${getTargetProfile(conditions.targetProfileId)?.title ?? 'Мишень неизвестна'} · ${bow}`;
 }
@@ -249,17 +275,30 @@ export function buildTrainingHistoryTimeline(entries: readonly DiaryEntry[], pre
   return group;
 }
 
+function seriesComposite(series: readonly Series[]) {
+  const conditions = series[0].conditions;
+  const profile = getTargetProfile(conditions.targetProfileId);
+  const verifiedTarget = !!profile && acceptsDiameter(profile, conditions.targetDiameterMm);
+  const ends = series.filter(item => {
+    const planned = item.plannedCount ?? Math.max(3, item.shots.length);
+    return planned >= 1 && item.shots.length === planned;
+  }).map((item, index) => ({ id: item.id, number: index + 1, plannedCount: item.plannedCount ?? Math.max(3, item.shots.length), closed: true, shots: item.shots }));
+  return calculateCompositeScore(ends, ends.length, profile ? Math.max(...profile.zones.map(zone => zone.points)) : null, verifiedTarget);
+}
+
+export function timelineStability(series: readonly Series[]): number | null {
+  if (!series.length) return null;
+  const stability = seriesComposite(series).stability;
+  return stability === undefined ? null : stability * 100;
+}
+
 function measurements(entry: DiaryEntry, series: readonly Series[], preferences: ChartPreferences): Pick<TimelinePoint, 'values' | 'arrows' | 'geometry' | 'rank'> {
   const shots = series.flatMap(item => item.shots), conditions = series[0].conditions;
   const profile = getTargetProfile(conditions.targetProfileId);
   const verifiedTarget = !!profile && acceptsDiameter(profile, conditions.targetDiameterMm);
   const measured = verifiedTarget ? hitGeometry(shots, conditions.targetDiameterMm) : null;
   const geometry = measured && measured.rmsMm !== null ? { rmsMm: measured.rmsMm, shiftMm: measured.shiftMm, known: measured.known } : null;
-  const ends = series.filter(item => {
-    const planned = item.plannedCount ?? Math.max(3, item.shots.length);
-    return planned >= 1 && item.shots.length === planned;
-  }).map((item, index) => ({ id: item.id, number: index + 1, plannedCount: item.plannedCount ?? Math.max(3, item.shots.length), closed: true, shots: item.shots }));
-  const composite = calculateCompositeScore(ends, ends.length, profile ? Math.max(...profile.zones.map(zone => zone.points)) : null, verifiedTarget);
+  const composite = seriesComposite(series);
   const share = (matches: (shot: Series['shots'][number]) => boolean) =>
     shots.length ? 100 * shots.filter(matches).length / shots.length : null;
   const xKnown = shots.some(shot => shot.code === 'X') || (verifiedTarget && profile.zones.some(zone => zone.code === 'X'));
@@ -325,7 +364,9 @@ function sortTimelinePoints(points: TimelinePoint[]) {
 }
 export function availableTimelineMetrics(group: TimelineGroup, preferences: TrainingPreferences): TimelineMetric[] {
   if (!statisticVisible(preferences, 'progress_trend')) return [];
+  const showGeometry = statisticVisible(preferences, 'geometry_trend');
   return TIMELINE_METRICS.filter(metric => statisticVisible(preferences, metric.feature) &&
+    (showGeometry || (metric.feature !== 'grouping' && metric.feature !== 'offset')) &&
     group.points.some(point => point.values[metric.key] !== null)).map(metric => metric.key);
 }
 export function timelineViewport(points: readonly TimelinePoint[], requestedEnd?: number | null) {

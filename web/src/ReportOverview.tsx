@@ -84,11 +84,12 @@ function ReportDuration({ time }: { time: TrainingTime }) {
   </span>;
 }
 
-export function ReportOverview({ practice, entries, entryId, tournaments = [], onBack, onSelectSeries, onResume, onTechnique, onChange, onOpenMemo, onRank, onRankReference, onRankProfile, onTrash, onNotes, onRename, grants, onAchievement, onOpenRecordSession, onPause, onRepeat, onDeleteStage, onRoomLeaderboard, roomFinalized, moment, onCorrectConditions, navigation }: {
+export function ReportOverview({ practice, entries, entryId, tournaments = [], onBack, onSelectSeries, onResume, onTechnique, onChange, onOpenMemo, onRank, onRankReference, onRankProfile, onTrash, onNotes, onRename, grants, onAchievement, onOpenRecordSession, onPause, onRepeat, onDeleteStage, onRoomLeaderboard, roomFinalized, moment, onCorrectConditions, navigation, fatigueSeriesId }: {
   onCorrectConditions?: () => void;
   practice: Practice;
   entries: readonly DiaryEntry[];
   entryId: string | null;
+  fatigueSeriesId?: number;
   tournaments?: readonly Tournament[];
   onBack: () => void;
   onSelectSeries: (seriesId: number) => void;
@@ -230,7 +231,8 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
           })}
         </section>;
       }),
-      mean_trend: visible('mean_trend') && <TrainingMeanTrend practice={practice} notes={deleted ? [] : entry?.notes} initialSeriesPosition={restorePosition?.series} />,
+      mean_trend: visible('mean_trend') && <TrainingMeanTrend practice={practice} notes={deleted ? [] : entry?.notes}
+        initialSeriesPosition={restorePosition?.series} fatigueSeriesId={deleted ? undefined : fatigueSeriesId} />,
       norms: hasShots && visible('norms') && <ExerciseRankCard practice={practice} category={preferences.rankCategory ?? null}
         onProfile={onRankProfile} onOpenReference={onRankReference} />,
       }} />

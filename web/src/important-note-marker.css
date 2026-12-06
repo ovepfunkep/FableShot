@@ -4,11 +4,18 @@
 .important-note-marker:focus-visible .important-note-dot { stroke: var(--muted); stroke-width: 2.5; }
 .important-note-marker[aria-pressed="true"] .important-note-dot { stroke: var(--ink); stroke-width: 2.5; }
 .important-note-glyph { flex: none; pointer-events: none; }
+.important-note-glyph[data-active="true"] { color: var(--accent); }
+.important-note-glyph[data-active="false"] { color: var(--muted); }
+.important-note-label { display: inline-flex; gap: .35em; align-items: center; }
+.diary-note-importance-row { display: flex; align-items: center; gap: 6px; justify-content: flex-start; }
+.diary-note-importance-help { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 1px solid var(--edge); border-radius: 50%; color: var(--muted); background: transparent; font: inherit; font-size: .8125rem; }
+.diary-note-importance-help[aria-expanded=true] { color: var(--accent); border-color: var(--accent); }
+.diary-note-importance-explanation { color: var(--muted); font-size: .8125rem; line-height: 1.4; }
 .important-note-marker .important-note-glyph { color: var(--on-accent); }
 .important-note-toggle { display: grid; place-items: center; padding: 0; }
 .important-note-toggle[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
-.important-note-reading { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 36px; border: 0; padding: 3px 0; background: transparent; text-align: left; color: var(--accent); cursor: pointer; }
-.important-note-reading strong { font-size: .9rem; white-space: normal; overflow-wrap: anywhere; }
+.important-note-reading { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; min-height: 36px; border: 0; padding: 3px 0; background: transparent; text-align: left; color: var(--accent); cursor: pointer; }
+.important-note-reading strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; flex: 1 1 auto; min-width: 0; overflow: hidden; font-size: .9rem; white-space: normal; overflow-wrap: anywhere; }
 .important-note-detail { padding: 10px 0; min-width: 0; overflow-wrap: anywhere; }
 .important-note-detail p { white-space: pre-wrap; }
 .chart-selection-line { stroke: var(--accent); opacity: .32; vector-effect: non-scaling-stroke; pointer-events: none; }

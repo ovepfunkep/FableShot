@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { BottomSheet } from './BottomSheet.tsx';
 import type { ReactNode } from 'react';
 import { bowCategoryName } from './equipment.ts';
 import { formatAverage } from './preferences.ts';
@@ -29,25 +30,9 @@ export function RankTag({ rank, onOpen, testId }: { rank: StageRank; onOpen?: ()
 function RankDialog({ title, testId, onClose, children }: {
   title: string; testId: string; onClose: () => void; children: ReactNode;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
-
-  return <dialog ref={dialog} className="rank-dialog" data-testid={testId} aria-labelledby={titleId}
-    onCancel={event => { event.preventDefault(); onClose(); }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="rank-dialog__body">
-      <header className="rank-dialog__header">
-        <h2 id={titleId}>{title}</h2>
-        <button type="button" className="icon-button" aria-label={`Закрыть · ${title}`} onClick={onClose}>×</button>
-      </header>
-      {children}
-    </div>
-  </dialog>;
+  return <BottomSheet title={title} tag={testId} className="rank-dialog" onClose={onClose}>
+    {children}
+  </BottomSheet>;
 }
 
 export function RankCategoryPreview({ category, profileCategory, onCategory, testId, onProfile }: {

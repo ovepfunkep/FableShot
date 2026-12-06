@@ -3,8 +3,11 @@ import { StatisticRules } from './StatisticRules.tsx';
 import { useId, useMemo, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { BottomSheet } from './ConditionsScreen.tsx';
+import { targetSpecForConditions } from './conditions.ts';
 import type { Conditions } from './conditions.ts';
-import { boundedMapMarkers, centeredGroup, hitCentroid, hitGeometry, hitMapLimit, knownHitPoints, knownMissPoints, maximumSpread } from './hit-map.ts';
+import { boundedMapMarkers, centeredGroup, hitCentroid, hitGeometry, hitMapLimit, knownHitMarkers, knownHitPoints, knownMissPoints, maximumSpread } from './hit-map.ts';
+import type { HitMarker } from './hit-map.ts';
+import { LineCutDiamond } from './LineCutDiamond.tsx';
 import { zoneColor } from './target.ts';
 import { getTargetProfile, MISS_RING_WIDTH, summarize } from './target.ts';
 import type { Point, Shot, TargetProfile, TargetSpot } from './target.ts';
@@ -16,7 +19,7 @@ import { clampTargetZoom, TargetZoom } from './TargetZoom.tsx';
 import { ReportRoundFilter } from './ReportRoundFilter.tsx';
 import { useReportView } from './report-view.ts';
 
-type MapSeries = { id: number; round: number; roundId?: number; number: number; shots: readonly Shot[] };
+type MapSeries = { id: number; round: number; roundId?: number; number: number; shots: readonly Shot[]; conditions?: Conditions };
 const side = 260;
 const center = side / 2;
 const gridRadius = side * .46;
@@ -24,7 +27,7 @@ const millimeters = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, m
 const initialView = { zoom: 1, x: center, y: center };
 
 function HitMapPlot({ points, misses, profile, limit, showOffset, centered, layerKey, reportId, previous, next, reserveEmptySpace, aggregate }: {
-  points: readonly Point[];
+  points: readonly HitMarker[];
   misses: readonly Point[];
   profile: TargetProfile;
   limit: number;
@@ -113,11 +116,14 @@ function HitMapPlot({ points, misses, profile, limit, showOffset, centered, laye
     {[...profile.zones].reverse().map(zone => <circle key={zone.code} cx={center} cy={center} r={radius * zone.outerRadius}
       fill={zoneColor(zone.points)} stroke="#30352c" strokeWidth={.75} />)}
     <g key={layerKey} className="hit-map-layer">
-    {plottedPoints.map(({ x, y }, index) => {
+    {plottedPoints.map(({ x, y, lineCut }, index) => {
         const zone = profile.zones.find(zone => Math.hypot(x, y) <= zone.outerRadius + 1e-9);
         const light = zone !== undefined && zone.points >= 3 && zone.points <= 8;
-        return <circle key={index} data-testid="hit-map-hit" cx={at(x)} cy={at(y)} r={2.7}
-          fill={light ? '#fff' : '#111811'} stroke={light ? 'none' : '#fff'} strokeWidth={.6} />;
+        return <g key={index}>
+          <circle data-testid="hit-map-hit" cx={at(x)} cy={at(y)} r={2.7}
+            fill={lineCut ? '#111811' : light ? '#fff' : '#111811'} stroke={lineCut || !light ? '#fff' : 'none'} strokeWidth={.6} />
+          {lineCut && <LineCutDiamond x={at(x)} y={at(y)} radius={2.3} score={lineCut} />}
+        </g>;
       })}
     {plottedMisses.map(({ x, y }, index) => <g key={index} transform={`translate(${at(x)} ${at(y)})`} data-testid="hit-map-miss">
       <circle r={4} fill="#536052" stroke="white" strokeWidth={.8} />
@@ -165,14 +171,13 @@ export function TrainingHitMap({ series, conditions, reportId, aggregate = false
 
   const index = roundSeries.findIndex(entry => entry.id === selectedId);
   const selected = roundSeries[index];
-  const baseShots = selected?.shots ?? allShots;
-  const shots = profile.vertical && selectedSpot !== null ? baseShots.filter(shot => shot.spot === selectedSpot) : baseShots;
-  const potential = !aggregate && visible('result') && visible('offset') ? centeredGroup(shots, {
-    profileId: conditions.targetProfileId, diameterMm: conditions.targetDiameterMm,
-    shaftDiameterMm: conditions.equipment?.arrows.diameterMm ?? 6,
-  }) : null;
+  const scopedSeries = selected ? [selected] : roundSeries;
+  const scopedShots = (shots: readonly Shot[]) => profile.vertical && selectedSpot !== null ? shots.filter(shot => shot.spot === selectedSpot) : shots;
+  const shots = scopedSeries.flatMap(entry => scopedShots(entry.shots));
+  const potential = !aggregate && visible('result') && visible('offset') ? centeredGroup(shots, targetSpecForConditions(conditions)) : null;
   const centered = simulation === 'centered' && potential !== null;
-  const points = centered ? potential.points : knownHitPoints(shots);
+  const points = centered ? potential.points : scopedSeries.flatMap(entry => knownHitMarkers(scopedShots(entry.shots),
+    targetSpecForConditions(entry.conditions ?? conditions)));
   const misses = centered ? potential.misses : knownMissPoints(shots);
   const limit = hitMapLimit([...allPoints, ...allMisses, ...(potential?.points ?? []), ...(potential?.misses ?? [])],
     profile.zones.at(-1)!.outerRadius + MISS_RING_WIDTH);
@@ -233,7 +238,7 @@ export function TrainingHitMap({ series, conditions, reportId, aggregate = false
     {help && <BottomSheet title="Карта попаданий" onClose={() => setHelp(false)}>
       <p>{relativeMap ? 'Карта совмещает попадания из выбранных тренировок в долях радиуса полной мишени. Очки взяты из дневника.' : aggregate ? 'Карта объединяет попадания выбранных тренировок при сопоставимых условиях. Общий разброс включает перемещение центра группы между занятиями.' : 'Карта показывает, куда легли стрелы. Стрелки под мишенью перелистывают серии.'}</p>
       <StatisticRules>
-        <p>Крестики отмечают промахи с координатами. Кучность и смещение учитывают только зачётные попадания с известными координатами.</p>
+        <p>Ромбы отмечают зачёт по габариту, крестики — промахи с координатами. Кучность и смещение учитывают только зачётные попадания с известными координатами.</p>
         {profile.vertical && <p>«Все вместе» совмещает пятна по их центрам. Выбор пятна учитывает только его стрелы. Записи без номера пятна видны в общей выборке.</p>}
         <p>Белое кольцо показывает среднюю точку. Смещение — расстояние от неё до центра мишени. RMS — корень из среднего квадрата расстояний от попаданий до средней точки, от трёх координат.</p>
         <p>«Без смещения» — симуляция, а не новый результат. Средняя точка исходных зачётных попаданий переносится в центр; все стрелы, включая промахи с координатами, сдвигаются одинаково. Очки пересчитываются по профилю мишени и диаметру стрелы (6 мм, если не указан). Кучность исходной группы остаётся прежней, даже если изменилось число зачётных попаданий. Результат может снизиться. Это не поиск максимума и не прогноз будущей стрельбы.</p>

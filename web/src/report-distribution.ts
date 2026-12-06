@@ -1,17 +1,17 @@
 import { formatAverage } from './preferences.ts';
 import type { DistributionView } from './report-composition.ts';
-import { center, distributionMosaic, inner, outer, ringLabels } from './shot-distribution-layout.ts';
+import { center, distributionMosaic, inner, mosaicDiamond, mosaicLineCutTiles, outer, ringLabels } from './shot-distribution-layout.ts';
 import { zoneColor } from './target.ts';
 
 export type DistributionMark =
   | { type: 'tile'; x: number; y: number; side: number; color: string }
-  | { type: 'path'; points: [number, number][]; color?: string }
+  | { type: 'path'; points: [number, number][]; color?: string; fillOnly?: true }
   | { type: 'label'; x: number; y: number; text: string; size: number; color?: string };
 
 export const distributionWidth = 450;
 export const distributionHeight = 252;
 
-export function reportDistribution(counts: readonly number[], view: DistributionView): DistributionMark[] {
+export function reportDistribution(counts: readonly number[], view: DistributionView, lineCuts?: readonly number[]): DistributionMark[] {
   const marks: DistributionMark[] = [];
   const zones = counts.map((count, score) => ({ count, score, label: score ? String(score) : 'M' })).reverse().filter(zone => zone.count > 0);
   const total = zones.reduce((sum, zone) => sum + zone.count, 0);
@@ -25,9 +25,13 @@ export function reportDistribution(counts: readonly number[], view: Distribution
     const top = (184 - side * layout.rows) / 2;
     for (const zone of zones) {
       const cells = layout.cellsByScore.get(zone.score) ?? [];
+      const diamondTiles = mosaicLineCutTiles(lineCuts?.[zone.score] ?? 0, zone.count, cells.length);
       cells.forEach(({ column, row }, i) => {
         const x = left + column * side, y = top + row * side;
         marks.push({ type: 'tile', x, y, side: side - 2, color: fill(zone.score) });
+        if (i >= cells.length - diamondTiles) {
+          marks.push({ type: 'path', ...mosaicDiamond(x, y, side - 2, zone.score, !i), fillOnly: true });
+        }
         if (!i) marks.push({ type: 'label', x: x + side / 2 - 1, y: y + side / 2 - 1, size: Math.min(13, side * .56), text: zone.label, color: ink(zone.score) });
       });
     }

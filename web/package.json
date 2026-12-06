@@ -1,16 +1,18 @@
 {
   "name": "fableshot-web",
   "private": true,
-  "version": "0.30.37",
+  "version": "0.30.38",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "config": {
-    "androidVersionCode": 81
+    "androidVersionCode": 82
   },
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort --mode demo",
+    "dev:demo": "vite --host 127.0.0.1 --port 5173 --strictPort --mode demo",
+    "dev:personal": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build && node scripts/build-offline.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",

@@ -1,6 +1,7 @@
 import { archiveDigest, captureArchiveRecords, createWebArchive, inspectWebArchive, projectArchiveRecords, validateArchiveRecords, MAX_ARCHIVE_BYTES } from './web-archive.ts';
 import packageInfo from '../package.json';
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { demoMode } from './demo-mode.ts';
 
 const scope = 'https://www.googleapis.com/auth/drive.appdata';
 const profileScope = 'https://www.googleapis.com/auth/userinfo.profile';
@@ -49,8 +50,8 @@ function loadGoogleAccount() {
 }
 
 const nativeAuthorization = registerPlugin<{ authorize(options: { interactive: boolean }): Promise<{ token?: string }> }>('DriveAuthorization');
-const nativeDrive = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('DriveAuthorization');
-export const driveBackupAvailable = nativeDrive || (!Capacitor.isNativePlatform() && !!clientId);
+const nativeDrive = !demoMode && Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('DriveAuthorization');
+export const driveBackupAvailable = !demoMode && (nativeDrive || (!Capacitor.isNativePlatform() && !!clientId));
 let connection: Connection | undefined;
 let provider: IdentityServices | undefined;
 let scriptLoad: Promise<IdentityServices> | undefined;
@@ -62,7 +63,8 @@ let controller: AbortController | undefined;
 let reconnecting = false;
 let authorization: Promise<void> | undefined;
 let generation = 0;
-let state = { connected: false, account: loadGoogleAccount(), autoBackup: readAutoBackup(), busy: false, last: undefined as DriveFile | undefined, message: '' };
+let state = { connected: false, account: demoMode ? undefined : loadGoogleAccount(), autoBackup: !demoMode && readAutoBackup(),
+  busy: false, last: undefined as DriveFile | undefined, message: '' };
 const listeners = new Set<() => void>();
 export const subscribeDriveBackup = (update: () => void) => { listeners.add(update); return () => { listeners.delete(update); }; };
 export const driveBackupState = () => state;
@@ -158,6 +160,7 @@ export async function resumeDriveBackup() {
 
 /** Call from a click after preloading the Google library. Keep the short-lived token in memory. */
 export function connectDrive() {
+  if (demoMode) return Promise.reject(new Error('Google Диск недоступен в демо.'));
   if (authorization) return authorization;
   authorization = authorizeGoogle(++generation).finally(() => { authorization = undefined; });
   return authorization;

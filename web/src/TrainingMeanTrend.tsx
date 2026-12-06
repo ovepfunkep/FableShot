@@ -9,6 +9,7 @@ import { seriesRank } from './sport-ranks.ts';
 import type { RankEvaluation } from './sport-ranks.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import './training-mean-trend.css';
+import './fatigue.css';
 import { statisticVisible } from './statistics-visibility.ts';
 import { conditionsKey } from './composite-scoring.ts';
 import { ChoicePicker } from './ChoicePicker.tsx';
@@ -45,7 +46,9 @@ const explanations: Record<typeof metrics[number]['key'], string> = {
 
 export type TrendSeriesPosition = { round: number; series: number };
 
-export function TrainingMeanTrend({ practice, notes = [], initialSeriesPosition }: { practice: Practice; notes?: readonly DiaryNote[]; initialSeriesPosition?: TrendSeriesPosition }) {
+export function TrainingMeanTrend({ practice, notes = [], initialSeriesPosition, fatigueSeriesId }: {
+  practice: Practice; notes?: readonly DiaryNote[]; initialSeriesPosition?: TrendSeriesPosition; fatigueSeriesId?: number;
+}) {
   const { preferences, update } = useTrainingPreferences();
   const restoredSeries = useRef(initialSeriesPosition);
   const chart = useRef<SVGSVGElement>(null);
@@ -103,6 +106,7 @@ export function TrainingMeanTrend({ practice, notes = [], initialSeriesPosition 
   const last = points.at(-1);
   const rightInset = last && noteMap.get(last.id)?.length ? 32 : top;
   const x = (i: number) => points.length === 1 ? width / 2 : top + i * (width - top - rightInset) / (points.length - 1);
+  const fatigueIndex = points.findIndex(point => point.id === fatigueSeriesId);
   const noteMarkers = showNotes ? points.flatMap((point, i) => {
     const items = notesAt(point.id), next = points[i + 1];
     if (!items.length) return [];
@@ -169,7 +173,7 @@ export function TrainingMeanTrend({ practice, notes = [], initialSeriesPosition 
         options={choices.map(item => ({ value: item.key, label: item.label }))}
         onChange={seriesMetric => { void update({ ...preferences, statisticsView: { ...preferences.statisticsView, seriesMetric } }); }} />
       {hasNotes && <button type="button" className="training-mean-help important-note-toggle" aria-pressed={showNotes} aria-label="Важные заметки на графике" data-testid="series-important-toggle"
-        onClick={() => { setShowNotes(value => !value); setSelectedNoteId(null); }}><ImportantNoteIcon /></button>}
+        onClick={() => { setShowNotes(value => !value); setSelectedNoteId(null); }}><ImportantNoteIcon active={showNotes} /></button>}
       <button type="button" className="training-mean-help" aria-label={`О показателе «${metric.label}»`} onClick={() => setHelp(true)}>?</button>
     </header>
     {index === undefined ? <p>Нет данных для этого показателя.</p> : <>
@@ -191,6 +195,12 @@ export function TrainingMeanTrend({ practice, notes = [], initialSeriesPosition 
             <line key={point.id} className="training-mean-round" x1={(x(i - 1) + x(i)) / 2} x2={(x(i - 1) + x(i)) / 2} y1={top} y2={bottom} />)}
           {guide && <path className="training-mean-running" data-testid="training-mean-running" d={guide} />}
           <path className="training-mean-line" d={path} />
+          {fatigueIndex >= 0 && <g className="fatigue-trend-marker" role="img"
+            aria-label={`Обнаружено ухудшение кучности · раунд ${points[fatigueIndex].round}, серия ${points[fatigueIndex].series}`}
+            data-testid="fatigue-trend-marker" transform={`translate(${x(fatigueIndex)} 0)`}>
+            <line x1={0} x2={0} y1={top} y2={bottom} />
+            <path d={`M -4 ${top} h 8 l -4 5 Z`} />
+          </g>}
           <line className="chart-selection-line" x1={selectionX} x2={selectionX} y1={top} y2={bottom} />
           {noteMarkers.map(({ point, next, items, pointX, x: markerX }) => {
             const pointY = point.value === null ? bottom : y(point.value);
@@ -215,6 +225,7 @@ export function TrainingMeanTrend({ practice, notes = [], initialSeriesPosition 
           {chartLabel(rankAxis ? 'average' : metric.key, selected.runningAverage, preferences.averageHundredths)} {rankAxis ? '/ 10' : metric.unit}
         </span>}
         {selected && statisticVisible(preferences, 'volume') && <span>Стрел: {selected.count}</span>}
+        {selected && selected.id === fatigueSeriesId && <span className="fatigue-trend-label">Обнаружено ухудшение кучности</span>}
         </>}
       </div>
     </>}

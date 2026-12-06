@@ -2,6 +2,7 @@ import { readDiary } from './stored-journal.ts';
 import { openTraining, openHistoryEntry } from './journal-navigation.ts';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { DEFAULT_TARGET, scorePoint, zoneColor } from '../src/target.ts';
 
 async function targetBounds(page: Page) {
   const bounds = await page.getByTestId('target').boundingBox();
@@ -722,6 +723,95 @@ test('the lens follows small touch movements even after a long hold', async ({ p
   await expect(lensScore).toHaveText('9');
   await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(page.getByTestId('series-score')).toHaveText('9/10');
+  await client.detach();
+});
+
+test.describe('line cut canvas rendering', () => {
+  // The real-size diamond needs enough device pixels for a fully covered center pixel.
+  test.use({ deviceScaleFactor: 3 });
+
+  test('a line cut shows the credited ring color inside the hit', async ({ page }) => {
+    await page.goto('./');
+    await openTraining(page);
+    const bounds = await targetBounds(page);
+    const radius = Math.min(bounds.width, bounds.height) * .44;
+    for (const distance of [.21, .26]) {
+      await page.mouse.click(bounds.x + bounds.width / 2 + radius * distance, bounds.y + bounds.height / 2);
+    }
+    await expect(page.getByTestId('series-score')).toHaveText('17/20');
+    const shots = (await readDiary(page)).entries[0].practice.rounds[0].series[0].shots;
+    const points = shots.map(shot => shot.point!);
+    expect(shots.map(shot => shot.points)).toEqual([9, 8]);
+    expect(points.map(point => scorePoint(point, DEFAULT_TARGET, false).points)).toEqual([8, 8]);
+
+    const colors = await page.getByTestId('target').locator('canvas').evaluate((canvas: HTMLCanvasElement, { radius, points }) => {
+      const bounds = canvas.getBoundingClientRect();
+      const ctx = canvas.getContext('2d')!;
+      const scale = ctx.getTransform().a;
+      return points.map(({ x, y }) => Array.from(ctx.getImageData(
+        Math.floor((bounds.width / 2 + x * radius) * scale),
+        Math.floor((bounds.height / 2 + y * radius) * scale),
+        1, 1,
+      ).data.slice(0, 3)));
+    }, { radius, points });
+    const creditedColor = zoneColor(9);
+    const creditedRgb = [1, 3, 5].map(start => Number.parseInt(creditedColor.slice(start, start + 2), 16));
+    expect(colors).toEqual([creditedRgb, [20, 32, 13]]);
+  });
+});
+
+test('a sustained ring contact slows the lens until one second after leaving', async ({ page, context }) => {
+  await page.goto('./');
+  await openTraining(page);
+  await page.clock.pauseAt(new Date());
+  const bounds = await targetBounds(page);
+  const radius = Math.min(bounds.width, bounds.height) * .44;
+  const x = bounds.x + bounds.width / 2 + radius * .1;
+  const y = bounds.y + bounds.height / 2;
+  const client = await context.newCDPSession(page);
+  for (const [hold, afterExit] of [[490, 0], [510, 990], [510, 1010]]) {
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await page.clock.runFor(115 + hold);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 12, y }] });
+    await page.clock.runFor(afterExit);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 24, y }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  await expect.poll(async () => (await readDiary(page)).entries[0]?.practice.rounds[0].series[0].shots.length).toBe(3);
+  const shots = (await readDiary(page)).entries[0].practice.rounds[0].series[0].shots;
+  const [normal, slow, resumed] = shots.map(shot => shot.point!.x);
+  expect(slow).toBeLessThan(resumed);
+  expect(resumed).toBeLessThan(normal);
+  expect(resumed - slow).toBeGreaterThan(.015);
+  await client.detach();
+});
+
+test('advanced conditions can turn off lens slowdown across reloads', async ({ page, context }) => {
+  await page.goto('./');
+  await openTraining(page);
+  await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
+  await page.getByTestId('conditions-advanced').click();
+  const slowdown = page.getByRole('switch', { name: 'Замедлять лупу у линии' });
+  await expect(slowdown).toBeChecked();
+  await slowdown.click();
+  await expect(slowdown).not.toBeChecked();
+  await page.reload();
+  await openTraining(page);
+  await page.clock.pauseAt(new Date());
+  const bounds = await targetBounds(page);
+  const radius = Math.min(bounds.width, bounds.height) * .44;
+  const x = bounds.x + bounds.width / 2 + radius * .1;
+  const y = bounds.y + bounds.height / 2;
+  const client = await context.newCDPSession(page);
+  for (const hold of [300, 800]) {
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await page.clock.runFor(hold);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 24, y }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  await expect.poll(async () => (await readDiary(page)).entries[0]?.practice.rounds[0].series[0].shots.length).toBe(2);
+  const [short, long] = (await readDiary(page)).entries[0].practice.rounds[0].series[0].shots;
+  expect(long.point!.x).toBeCloseTo(short.point!.x, 3);
   await client.detach();
 });
 

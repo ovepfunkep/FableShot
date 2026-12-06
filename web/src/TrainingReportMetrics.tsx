@@ -1,6 +1,6 @@
 import { ChoicePicker } from './ChoicePicker.tsx';
 import { useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { getAchievementDefinition } from './achievement-catalog.ts';
 import { BottomSheet } from './ConditionsScreen.tsx';
 import { CompositeScoreCard } from './CompositeScoreCard.tsx';
@@ -20,6 +20,7 @@ import { NumberedArrowAnalysis } from './NumberedArrowAnalysis.tsx';
 import { ReportRoundFilter } from './ReportRoundFilter.tsx';
 import { ShotDistribution } from './ShotDistribution.tsx';
 import type { DistributionView } from './ShotDistribution.tsx';
+import { distributionLineCuts } from './shot-distribution-layout.ts';
 import { exerciseRank, exerciseRankCoverage, exerciseRankDisplay } from './exercise-rank.ts';
 import type { TrainingMoment } from './training-moments.ts';
 import { RankDetails, RankMedal } from './SportRanks.tsx';
@@ -68,6 +69,26 @@ function FinishHighlight({ moment }: { moment: TrainingMoment }) {
   </div>;
 }
 
+export function ReportResultCard({ points, maximum, duration, rank, highlight, children, moment, preview = false, outline }: {
+  points?: number; maximum: number; duration?: ReactNode; rank?: ReactNode; highlight?: ReactNode;
+  children?: ReactNode; moment?: TrainingMoment['kind']; preview?: boolean; outline?: string;
+}) {
+  return <section className="report-metrics-card report-metrics-result" aria-label={preview ? 'Пример результата' : 'Результат'}
+    data-testid={preview ? 'theme-result-preview' : 'report-result'} data-finish-moment={moment}
+    data-score-outline={outline ? true : undefined} style={outline ? { '--score-outline': outline } as CSSProperties : undefined}>
+    {highlight}
+    <div className="report-result-score-row">
+      <div className="report-result-main">
+        <div className="report-result-label"><h3>{preview ? 'Пример результата' : points === undefined ? 'Показатели' : 'Результат'}</h3>{duration}</div>
+        {points !== undefined && <div className="report-metrics-score" data-testid={preview ? undefined : 'report-result-score'}><strong>{points}</strong><span>/ {maximum}</span></div>}
+      </div>
+      {rank}
+    </div>
+    {points !== undefined && <progress aria-label="Доля от максимума" value={points} max={maximum} />}
+    {children}
+  </section>;
+}
+
 function ResultCard({ shots, diameterMm, practice, onRankReference, onRankProfile, moment, duration }: {
   shots: readonly Shot[]; diameterMm: number | null; practice: Practice; onRankReference: () => void;
   onRankProfile: () => void; moment?: TrainingMoment; duration?: ReactNode;
@@ -86,23 +107,16 @@ function ResultCard({ shots, diameterMm, practice, onRankReference, onRankProfil
   const rankCoverage = exerciseRankCoverage(rank);
   const hasMetrics = visible('average') || showGrouping || visible('volume') || showOffset;
   const highlight = moment && (moment.kind === 'rank' ? visible('norms') : moment.kind === 'progress' ? visible('average') : visible('result'));
-  return <section className="report-metrics-card report-metrics-result" aria-label="Результат" data-testid="report-result" data-finish-moment={highlight ? moment.kind : undefined}>
-    {highlight && <FinishHighlight moment={moment} />}
-    <div className="report-result-score-row">
-      <div className="report-result-main">
-        <div className="report-result-label"><h3>{visible('result') ? 'Результат' : 'Показатели'}</h3>{duration}</div>
-        {visible('result') && <div className="report-metrics-score" data-testid="report-result-score"><strong>{points}</strong><span>/ {maximum}</span></div>}
-      </div>
-      {visible('norms') && <button type="button" className="report-result-rank" title={rankCoverage?.explanation ?? rank.reason ?? (rank.finalResult ? 'Разряд по зачётным стрелам' : 'Прогноз по среднему баллу')}
+  return <ReportResultCard points={visible('result') ? points : undefined} maximum={maximum} duration={duration}
+    moment={highlight ? moment.kind : undefined} highlight={highlight && <FinishHighlight moment={moment} />}
+    rank={visible('norms') && <button type="button" className="report-result-rank" title={rankCoverage?.explanation ?? rank.reason ?? (rank.finalResult ? 'Разряд по зачётным стрелам' : 'Прогноз по среднему баллу')}
         aria-label={rankCoverage ? `Разряд по зачётным стрелам · ${rankCoverage.label}` : 'Норматив тренировки'} aria-haspopup="dialog" onClick={() => setRankOpen(true)}
         data-forecast={rankDisplay.forecast}>
         <span>{rankDisplay.forecast ? 'Темп' : 'Разряд'}</span>
         <strong>{rankDisplay.label && rankDisplay.label !== '—' && <RankMedal />}<span data-testid="report-result-rank">{rankDisplay.label ?? '—'}</span></strong>
         {rankDisplay.actual && <span>{rankDisplay.actual}</span>}
         {rankCoverage && <span data-testid="report-result-rank-coverage">{rankCoverage.label}</span>}
-      </button>}
-    </div>
-    {visible('result') && <progress aria-label="Доля от максимума" value={points} max={maximum} />}
+      </button>}>
     {hasMetrics && <dl className="report-metric-grid report-result-metrics">
       {visible('average') && <div><dt>Средний</dt><dd data-testid="report-result-average">{formatAverage(average, preferences.averageHundredths)}</dd></div>}
       {showGrouping && <div><dt>{spreadLabel}</dt><dd data-testid="report-result-grouping">{spread == null ? '—' : `${formatAverage(spread, false)} мм`}</dd></div>}
@@ -112,7 +126,7 @@ function ResultCard({ shots, diameterMm, practice, onRankReference, onRankProfil
     {rankOpen && <RankDetails rank={rank} forecast={rankDisplay.actual ? rank.forecast : null} onClose={() => setRankOpen(false)}
       rankForCategory={category => exerciseRank(practice, category)} onProfile={onRankProfile}
       onOpenReference={() => { setRankOpen(false); onRankReference(); }} />}
-  </section>;
+  </ReportResultCard>;
 }
 
 function ZoneDistribution({ series, view, onView, reportId }: {
@@ -122,35 +136,30 @@ function ZoneDistribution({ series, view, onView, reportId }: {
   const [selectedRound, setSelectedRound] = useReportView<number | null>(reportId, 'distributionRound', null);
   const rounds = [...new Set(series.map(entry => entry.round))];
   const round = selectedRound === null ? null : series.find(item => item.roundId === selectedRound)?.round ?? null;
-  const shots = series.filter(entry => round === null || entry.round === round).flatMap(entry => entry.shots);
+  const scopedSeries = series.filter(entry => round === null || entry.round === round);
+  const shots = scopedSeries.flatMap(entry => entry.shots);
   const { preferences } = useTrainingPreferences();
   const distribution = statisticVisible(preferences, 'distribution');
   const showShare = statisticVisible(preferences, 'zone_trend');
   const counts = new Array<number>(11).fill(0);
   for (const shot of shots) counts[shot.points]++;
-  const tenShare = shots.length ? 100 * counts[10] / shots.length : null;
-  const topShare = shots.length ? 100 * (counts[10] + counts[9]) / shots.length : null;
   if (!distribution && !showShare) return null;
   return <section className="report-metrics-card" aria-label="Распределение попаданий" data-testid="report-zone-distribution">
     <header className="report-metrics-heading"><h3>{distribution ? 'Распределение попаданий' : 'Доля 10 и 10+9'}</h3>
-      <button type="button" className="training-mean-help" aria-label="О распределении попаданий" onClick={() => setHelp(true)}>?</button>
+      <button type="button" className="training-mean-help" aria-label="О распределении попаданий" onClick={() => setHelp(true)}><span className="design-help-glyph" aria-hidden="true">?</span></button>
     </header>
     <div className="shot-distribution-controls">
       <ReportRoundFilter rounds={rounds} value={round} onChange={value => setSelectedRound(series.find(item => item.round === value)?.roundId ?? null)} label="Раунд распределения попаданий" />
-      {distribution && <div className="shot-distribution-views" role="group" aria-label="Вид распределения">
+      {distribution && <div className="shot-distribution-views design-segments" role="group" aria-label="Вид распределения">
         <button type="button" aria-pressed={view === 'mosaic'} onClick={() => onView('mosaic')}>Мозаика</button>
         <button type="button" aria-pressed={view === 'pie'} onClick={() => onView('pie')}>Круговая</button>
       </div>}
     </div>
-    {distribution && <ShotDistribution key={round ?? 'all'} counts={counts} total={shots.length} view={view} reportId={reportId} scope={round === null ? null : selectedRound} />}
-    {showShare && <div className="report-zone-shares">
-      <div><p className="report-metrics-muted">Доля 10 <strong data-testid="report-ten-share">{formatAverage(tenShare, false)}%</strong></p>
-        <progress max={100} value={tenShare ?? 0} aria-label="Доля десяток" /></div>
-      <div><p className="report-metrics-muted">Доля 10+9 <strong data-testid="report-top-share">{formatAverage(topShare, false)}%</strong></p>
-        <progress max={100} value={topShare ?? 0} aria-label="Доля девяток и десяток" /></div>
-    </div>}
+    <ShotDistribution key={round ?? 'all'} counts={counts} total={shots.length} view={view} reportId={reportId}
+      scope={round === null ? null : selectedRound} showShares={showShare} showChart={distribution}
+      lineCuts={distribution && view === 'mosaic' ? distributionLineCuts(scopedSeries) : undefined} />
     {help && <BottomSheet title="Распределение попаданий" onClose={() => setHelp(false)}>
-      <p>В мозаике одна плитка соответствует стреле. Для длинной тренировки плитки показывают пропорции. В круговой диаграмме ширина сектора показывает долю оценки. Нажми на оценку, чтобы увидеть точное количество и долю.</p>
+      <p>В мозаике одна плитка соответствует стреле. Ромб отмечает попадание по габариту. Для длинной тренировки плитки показывают пропорции. Нажми на оценку или на долю десяток и девяток, чтобы выделить их на диаграмме.</p>
       <p>M — промах. X входит в десятки. Координаты для расчёта не нужны.</p>
     </BottomSheet>}
   </section>;

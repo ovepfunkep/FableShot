@@ -3,6 +3,64 @@ import { expect, test } from '@playwright/test';
 import { appendShot, applyConditions, emptyPractice } from '../src/practice.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 
+test('period arrows move by inclusive calendar days and keep criteria on empty periods', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-18T12:00:00Z'));
+  const entries = ['2026-11-12', '2026-11-18'].map((localDate, index) => {
+    const practice = appendShot(emptyPractice(), { code: '10', points: 10, point: { x: 0, y: 0 } });
+    return { id: `period-${index}`, title: `Период ${index}`, localDate, startedAt: `${localDate}T09:00:00Z`,
+      practice: { ...practice, savedAt: `${localDate}T10:00:00Z` } };
+  });
+  await page.addInitScript(entries => localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries })), entries);
+  await page.goto('./');
+  await page.getByTestId('nav-progress').click();
+  const previous = page.getByRole('button', { name: 'Предыдущий период' });
+  const next = page.getByRole('button', { name: 'Следующий период' });
+  const range = page.getByTestId('progress-period-range');
+  const exportReport = page.getByRole('button', { name: 'Экспорт отчёта по выборке' });
+  await expect(previous).toHaveCount(0);
+  await page.getByTestId('progress-period').click();
+  await page.getByRole('button', { name: 'Неделя', exact: true }).click();
+  await expect(range).toHaveText('12.11.2026 — 18.11.2026');
+  await expect(next).toBeDisabled();
+  await expect(exportReport).toBeEnabled();
+  await page.getByTestId('analytics-filters').click();
+  await page.getByRole('button', { name: 'Участие', exact: true }).click();
+  await page.getByRole('button', { name: 'Личные', exact: true }).click();
+  await page.getByTestId('analytics-apply').click();
+  await previous.click();
+  await expect(range).toHaveText('05.11.2026 — 11.11.2026');
+  await expect(page.getByText('По этим критериям результатов нет')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Снять фильтр: Личные' })).toBeVisible();
+  await expect(exportReport).toBeDisabled();
+  await previous.click();
+  await expect(range).toHaveText('29.10.2026 — 04.11.2026');
+  await next.click();
+  await expect(range).toHaveText('05.11.2026 — 11.11.2026');
+  await page.getByRole('button', { name: 'К текущему периоду' }).click();
+  await expect(range).toHaveText('12.11.2026 — 18.11.2026');
+  await expect(next).toBeDisabled();
+  await expect(page.locator('.progress-training-row')).toHaveCount(2);
+  await expect(page.getByText('Кучность и эффективность', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('geometry-trend')).toHaveCount(0);
+
+  await page.getByTestId('progress-period').click();
+  await page.getByRole('button', { name: 'Свои даты', exact: true }).click();
+  await page.getByTestId('analytics-from').fill('2026-11-14');
+  await page.getByTestId('analytics-to').fill('2026-11-16');
+  await page.getByTestId('analytics-apply').click();
+  await expect(range).toHaveText('14.11.2026 — 16.11.2026');
+  await expect(next).toBeDisabled();
+  await previous.click();
+  await expect(range).toHaveText('11.11.2026 — 13.11.2026');
+  await expect(page.locator('.progress-training-row')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Сбросить', exact: true }).click();
+  await expect(previous).toHaveCount(0);
+  await expect(page.locator('.progress-training-row')).toHaveCount(2);
+  await page.getByTestId('progress-period').click();
+  await page.getByRole('button', { name: 'Неделя', exact: true }).click();
+  await expect(range).toHaveText('12.11.2026 — 18.11.2026');
+});
+
 test('progress compares equipment aliases within the same bow class and selects workouts', async ({ page }) => {
   const entries = ['2026-01-05', '2026-06-12', '2026-10-25', '2026-11-01'].map((date, i) => {
     let practice = applyConditions(emptyPractice(), { ...DEFAULT_CONDITIONS, equipment: {
@@ -50,7 +108,11 @@ test('progress compares equipment aliases within the same bow class and selects 
   await page.getByTestId('analytics-to').fill('2026-11-01');
   await expect(page.getByTestId('analytics-count')).toHaveText('Завершённых занятий 2');
   await page.getByTestId('analytics-apply').click();
-  await expect(page.getByRole('region', { name: 'Итог периода' })).toContainText('9,5');
+  const periodResult = page.getByRole('region', { name: 'Итог периода' });
+  await expect(periodResult).toContainText('9,5');
+  await expect(periodResult.getByRole('progressbar', { name: 'Доля от максимума' })).toBeVisible();
+  await expect(periodResult.locator('.report-metrics-score')).toHaveCount(1);
+  await expect(periodResult.locator('.report-metric-grid')).toContainText('Средний');
   await page.getByTestId('analytics-filters').click();
   await page.getByTestId('analytics-choose').click();
   await page.getByTestId('analytics-session-timeline-3').uncheck();

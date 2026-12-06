@@ -1,9 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { DiaryEntry } from './persistence.ts';
 import { formatAverage } from './preferences.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { BottomSheet } from './ConditionsScreen.tsx';
-import { availableTimelineMetrics, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressPeriodRange, progressFilterOptions, summarizeProgress, TIMELINE_METRICS, timelineComparison, timelineDate } from './progress-timeline.ts';
+import { availableTimelineMetrics, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, localToday, progressPeriodRange, progressFilterOptions, summarizeProgress, TIMELINE_METRICS, timelineComparison, timelineDate } from './progress-timeline.ts';
 import { chartLabel, chartScale, rankAverageScale } from './chart-metrics.ts';
 import { progressTone } from './progress-scoring.ts';
 import type { ProgressFilters, ProgressPeriod, TimelineGroup, TimelineMetric } from './progress-timeline.ts';
@@ -198,9 +199,9 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
   </>;
 }
 
-export function ProgressTimeline({ groups, history, comparisonKey, onCompare, onOpen, selectedId, onSelect, tournamentIds = new Set<string>() }: {
+export function ProgressTimeline({ groups, history, comparisonKey, onCompare, onOpen, selectedId, onSelect, afterPlot, tournamentIds = new Set<string>() }: {
   groups: readonly TimelineGroup[]; history: TimelineGroup; tournamentIds?: ReadonlySet<string>; comparisonKey: string | null; onCompare: (key: string | null) => void; onOpen: (id: string) => void;
-  selectedId: string | null; onSelect: (id: string) => void;
+  selectedId: string | null; onSelect: (id: string) => void; afterPlot?: ReactNode;
 }) {
   const { preferences, update } = useTrainingPreferences();
   const requestedMetric = TIMELINE_METRICS.find(item => item.key === preferences.statisticsView?.progressMetric)?.key ?? 'average';
@@ -214,7 +215,7 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   };
   const supported = groups.filter(group => availableTimelineMetrics(group, preferences).length > 0);
   const historyMetrics = availableTimelineMetrics(history, preferences);
-  if (!historyMetrics.length && !supported.length) return null;
+  if (!historyMetrics.length && !supported.length) return <>{afterPlot}</>;
   const comparing = supported.length > 0 && (view === 'compare' || !historyMetrics.length);
   const group = comparing ? supported.find(item => item.key === comparisonKey) ?? supported[0] : history;
   const metrics = group ? availableTimelineMetrics(group, preferences) : [];
@@ -229,10 +230,10 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   return <><section className="progress-timeline journal-tab-panel" aria-label="По тренировкам" data-testid="progress-trend">
     <header><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 4v16h16M7 15l4-5 4 2 5-7" /></svg><h2>По тренировкам</h2>
       {group?.points.some(point => point.importantNotes?.length) && <button type="button" className="progress-timeline-help important-note-toggle" aria-pressed={showNotes} aria-label="Важные заметки на графике" data-testid="progress-important-toggle"
-        onClick={() => { setShowNotes(value => !value); setSelectedNoteId(null); }}><ImportantNoteIcon /></button>}
-      <button type="button" className="progress-timeline-help" aria-label="О динамике прогресса" onClick={() => setHelp(true)}>?</button>
+        onClick={() => { setShowNotes(value => !value); setSelectedNoteId(null); }}><ImportantNoteIcon active={showNotes} /></button>}
+      <button type="button" className="progress-timeline-help" aria-label="О динамике прогресса" onClick={() => setHelp(true)}><span className="design-help-glyph" aria-hidden="true">?</span></button>
     </header>
-    {historyMetrics.length > 0 && <div className="progress-timeline-metrics" role="group" aria-label="Выбор тренировок для графика">
+    {historyMetrics.length > 0 && <div className="progress-timeline-metrics design-segments" role="group" aria-label="Выбор тренировок для графика">
       <button type="button" aria-pressed={!comparing} onClick={() => setView('history')} data-testid="progress-view-history">Все тренировки</button>
       <button type="button" aria-pressed={comparing} onClick={() => setView('compare')} data-testid="progress-view-compare">По условиям</button>
     </div>}
@@ -275,6 +276,7 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
       </StatisticRules>
     </BottomSheet>}
   </section>
+    {afterPlot}
     {group && <section className="journal-tab-panel progress-training-list">
       <h2>Тренировки</h2>
       <div className="progress-training-scroll" role="region" aria-label="Список тренировок" tabIndex={0}>
@@ -292,55 +294,55 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   </>;
 }
 
-export function ProgressFiltersSheet({ entries, tournamentIds, value, onApply, onClose }: {
-  entries: readonly DiaryEntry[]; tournamentIds?: ReadonlySet<string>; value: ProgressFilters; onApply: (next: ProgressFilters) => void; onClose: () => void;
+export function ProgressFiltersSheet({ entries, tournamentIds, today = localToday(), value, onApply, onClose }: {
+  entries: readonly DiaryEntry[]; tournamentIds?: ReadonlySet<string>; today?: string;
+  value: ProgressFilters; onApply: (next: ProgressFilters) => void; onClose: () => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [choosing, setChoosing] = useState(false);
   const [visible, setVisible] = useState(40);
-  const range = progressPeriodRange(draft);
-  const dated = useMemo(() => filterProgressEntries(entries, { ...draft, sessionIds: null }, undefined, tournamentIds)
+  const range = progressPeriodRange(draft, today);
+  const dated = useMemo(() => filterProgressEntries(entries, { ...draft, sessionIds: null }, today, tournamentIds)
     .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length)))
-    .sort((a, b) => (timelineDate(b) ?? '').localeCompare(timelineDate(a) ?? '') || a.id.localeCompare(b.id)), [entries, draft, tournamentIds]);
+    .sort((a, b) => (timelineDate(b) ?? '').localeCompare(timelineDate(a) ?? '') || a.id.localeCompare(b.id)), [entries, draft, today, tournamentIds]);
   const selected = new Set(draft.sessionIds ?? dated.map(entry => entry.id));
-  const conditionEntries = useMemo(() => filterProgressEntries(entries, { ...draft, conditionKey: null, equipmentId: null }, undefined, tournamentIds),
-    [entries, draft, tournamentIds]);
+  const conditionEntries = useMemo(() => filterProgressEntries(entries, { ...draft, conditionKey: null, equipmentId: null }, today, tournamentIds),
+    [entries, draft, today, tournamentIds]);
   const equipment = new Map<string, string>();
   for (const entry of conditionEntries) for (const round of entry.practice.rounds) for (const series of round.series) {
     const kit = series.conditions.equipment;
     if (series.shots.length && kit && !equipment.has(kit.id)) equipment.set(kit.id, kit.name);
   }
-  const groups = useMemo(() => summarizeProgress(filterProgressEntries(conditionEntries, { ...DEFAULT_PROGRESS_FILTERS, equipmentId: draft.equipmentId })).geometry,
-    [conditionEntries, draft.equipmentId]);
-  const facets = useMemo(() => progressFilterOptions(entries, { ...draft, conditionKey: null }, tournamentIds), [entries, draft, tournamentIds]);
-  const count = filterProgressEntries(entries, draft, undefined, tournamentIds)
+  const groups = useMemo(() => summarizeProgress(filterProgressEntries(conditionEntries, { ...DEFAULT_PROGRESS_FILTERS, equipmentId: draft.equipmentId }, today)).geometry,
+    [conditionEntries, draft.equipmentId, today]);
+  const facets = useMemo(() => progressFilterOptions(entries, { ...draft, conditionKey: null }, tournamentIds, today), [entries, draft, tournamentIds, today]);
+  const count = filterProgressEntries(entries, draft, today, tournamentIds)
     .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length))).length;
   const periods: readonly [ProgressPeriod, string][] = [[0, 'Всё время'], [7, '7 дней'], [30, '30 дней'], [90, '90 дней'], [365, 'Год'], [-1, 'Свои даты']];
 
   return <BottomSheet title="Критерии прогресса" tag="progress-filter-sheet" onClose={onClose}>
     <form className="progress-filter-form" onSubmit={event => { event.preventDefault(); if (range.valid) onApply(draft); }}>
-      <div className="progress-timeline-metrics" role="group" aria-label="Период">
+      <div className="progress-timeline-metrics progress-filter-periods" role="group" aria-label="Период">
         {periods.map(([period, title]) => <button type="button" key={period} aria-pressed={draft.period === period}
-          data-testid={`analytics-period-${period}`} onClick={() => setDraft(current => ({ ...current, period }))}>{title}</button>)}
+          data-testid={`analytics-period-${period}`} onClick={() => setDraft(current => ({ ...current, period, periodOffset: 0 }))}>{title}</button>)}
       </div>
       <div className="progress-filter-actions">
         <button type="button" onClick={() => {
-          const year = new Date().getFullYear();
-          setDraft(current => ({ ...current, period: -1, from: `${year}-01-01`, to: `${year}-12-31` }));
+          setDraft(current => ({ ...current, period: -1, from: `${today.slice(0, 4)}-01-01`, to: today, periodOffset: 0 }));
         }}>Текущий сезон</button>
         <button type="button" onClick={() => {
-          const year = new Date().getFullYear() - 1;
-          setDraft(current => ({ ...current, period: -1, from: `${year}-01-01`, to: `${year}-12-31` }));
+          const year = Number(today.slice(0, 4)) - 1;
+          setDraft(current => ({ ...current, period: -1, from: `${year}-01-01`, to: `${year}-12-31`, periodOffset: 0 }));
         }}>Прошлый сезон</button>
       </div>
       {draft.period === -1 && <>
         <div className="progress-filter-dates">
-          <label>С даты<input type="date" value={draft.from} data-testid="analytics-from" aria-invalid={!range.valid}
+          <label>С даты<input type="date" max={today} value={draft.from} data-testid="analytics-from" aria-invalid={!range.valid}
             onChange={event => setDraft(current => ({ ...current, from: event.target.value }))} /></label>
-          <label>По дату<input type="date" value={draft.to} data-testid="analytics-to" aria-invalid={!range.valid}
+          <label>По дату<input type="date" max={today} value={draft.to} data-testid="analytics-to" aria-invalid={!range.valid}
             onChange={event => setDraft(current => ({ ...current, to: event.target.value }))} /></label>
         </div>
-        {!range.valid && <p className="progress-filter-error" role="alert">Укажи обе даты. Начало должно быть не позже окончания.</p>}
+        {!range.valid && <p className="progress-filter-error" role="alert">Укажи обе даты по порядку, без дней в будущем.</p>}
       </>}
       <div className="progress-filter-dates">
         <label>Дистанция<ChoicePicker label="Дистанция" value={draft.distance ?? ''}

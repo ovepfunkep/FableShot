@@ -181,10 +181,11 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
       box(56, distributionTop, 968, distributionCardHeight);
       text('Распределение попаданий', 88, distributionTop + 42, 25, palette.ink, true);
       const counts = zoneColors.map((_, zone) => snapshot.analysis.reduce((sum, scope) => sum + scope.distribution[zone], 0));
+      const lineCuts = counts.map((_, zone) => snapshot.analysis.reduce((sum, scope) => sum + scope.lineCuts[zone], 0));
       ctx.save();
       ctx.translate((1080 - distributionWidth * distributionScale) / 2, distributionTop + 47);
       ctx.scale(distributionScale, distributionScale);
-      for (const mark of reportDistribution(counts, snapshot.distributionView)) {
+      for (const mark of reportDistribution(counts, snapshot.distributionView, lineCuts)) {
         if (mark.type === 'tile') {
           ctx.beginPath(); ctx.roundRect(mark.x, mark.y, mark.side, mark.side, 2);
           ctx.fillStyle = mark.color; ctx.fill();
@@ -192,7 +193,7 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
           ctx.beginPath(); mark.points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
           ctx.lineWidth = .85; ctx.strokeStyle = mark.color ? palette.surface : palette.muted;
           if (mark.color) { ctx.closePath(); ctx.fillStyle = mark.color; ctx.fill(); }
-          ctx.stroke();
+          if (!mark.fillOnly) ctx.stroke();
         } else {
           face(mark.size, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillStyle = mark.color ?? palette.ink; ctx.fillText(mark.text, mark.x, mark.y);

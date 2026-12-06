@@ -21,10 +21,6 @@
   font: inherit;
   cursor: pointer;
 }
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .settings-entries .settings-entry:nth-child(3n + 1) {
-  background: radial-gradient(circle at 92% 0%, transparent 22px, var(--geometry-line) 23px, transparent 24px 43px,
-    var(--geometry-line) 44px, transparent 45px), var(--surface);
-}
 .settings-action-label { font-size: .9375rem; font-weight: 700; line-height: 1.4; }
 .settings-glyph {
   display: grid;

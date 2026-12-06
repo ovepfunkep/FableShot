@@ -1,4 +1,5 @@
 import { ChoicePicker } from './ChoicePicker.tsx';
+import { LineCutDiamond } from './LineCutDiamond.tsx';
 import { StatisticRules } from './StatisticRules.tsx';
 import { useId, useMemo, useState } from 'react';
 import { BottomSheet } from './ConditionsScreen.tsx';
@@ -50,8 +51,10 @@ function ArrowComparison({ group }: { group: NumberedArrowGroup }) {
       {showGrouping && shown.map(arrow => arrow.centroid && arrow.rmsMm !== null && <circle key={arrow.number}
         cx={at(arrow.centroid.x)} cy={at(arrow.centroid.y)} r={scale * arrow.rmsMm / radiusMm}
         fill={arrow.color} fillOpacity=".18" stroke={arrow.color} strokeOpacity=".7" strokeWidth="1.25" data-testid="numbered-arrow-rms-circle" />)}
-      {shown.flatMap(arrow => arrow.points.map((point, index) => <circle key={`${arrow.number}:${index}`}
-        cx={at(point.x)} cy={at(point.y)} r="3.4" fill={arrow.color} stroke="white" strokeWidth="1.35" data-testid="numbered-arrow-point" />))}
+      {shown.flatMap(arrow => arrow.points.map((point, index) => <g key={`${arrow.number}:${index}`}>
+        <circle cx={at(point.x)} cy={at(point.y)} r="3.4" fill={arrow.color} stroke="white" strokeWidth="1.35" data-testid="numbered-arrow-point" />
+        {point.lineCut && <LineCutDiamond x={at(point.x)} y={at(point.y)} radius={2.6} score={point.lineCut} />}
+      </g>))}
     </svg> : <p className="numbered-arrow-empty" data-testid="numbered-arrow-empty">Нет попаданий с известными координатами.</p>}
     {details && <button className="numbered-arrow-details-toggle" type="button" aria-expanded={expanded} aria-controls={detailsId}
       data-testid="numbered-arrow-details" onClick={() => setExpanded(!expanded)}>{expanded ? 'Скрыть подробности' : 'Подробнее'}</button>}

@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { Conditions } from './conditions.ts';
-import { formatAverage, RECENT_PRACTICE_LIMIT } from './preferences.ts';
+import { formatAverage } from './preferences.ts';
 import type { DiaryEntry } from './persistence.ts';
 import { getTargetProfile, summarize } from './target.ts';
 import { Icon } from './TrainingChrome.tsx';
@@ -10,9 +10,10 @@ import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { statisticVisible } from './statistics-visibility.ts';
 import { compactProgress } from './progress-scoring.ts';
 import { timelineDate } from './progress-timeline.ts';
-import { CALENDAR_PERIODS, homeActivityCounts } from './diary-history.ts';
-import type { CalendarPeriod } from './diary-history.ts';
-import { ChoicePicker } from './ChoicePicker.tsx';
+import type { DiaryNote } from './diary-notes.ts';
+import { homeInsight } from './home-insight.ts';
+import { BottomSheet } from './BottomSheet.tsx';
+import { ImportantNoteIcon } from './ImportantNoteMarker.tsx';
 import { scoreOutline } from './score-appearance.ts';
 import { tournamentLinks, tournamentTitle, upcomingTournament } from './tournaments.ts';
 import type { Tournament } from './tournaments.ts';
@@ -126,6 +127,7 @@ function HomeConditions({ conditions, onEquipment }: { conditions: Conditions; o
   </dl>;
 }
 
+const visibleTimelineCards = 5;
 const fullDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' });
 
 function PracticeTimelineViewport({ children }: { children: ReactNode }) {
@@ -175,15 +177,14 @@ function PracticeTimeline({ recent, onOpen, tournamentIds }: { recent: readonly 
         !entry.practice.rounds.some(round => round.series.some(series => series.shots.length > 0))) return [];
       return [{ ...entry, localDate, date: new Date(`${localDate}T12:00:00`) }];
     })
-    .sort((left, right) => right.localDate.localeCompare(left.localDate) ||
-      Date.parse(right.startedAt) - Date.parse(left.startedAt) || right.id.localeCompare(left.id))
-    .slice(0, preferences.recentPracticeLimit ?? RECENT_PRACTICE_LIMIT.min).reverse();
+    .sort((left, right) => left.localDate.localeCompare(right.localDate) ||
+      Date.parse(left.startedAt) - Date.parse(right.startedAt) || left.id.localeCompare(right.id));
   const monthName = new Intl.DateTimeFormat('ru-RU', { month: 'long' });
   const monthChanged = (index: number) => index === 0 || (
     ordered[index].date.getMonth() !== ordered[index - 1].date.getMonth() ||
     ordered[index].date.getFullYear() !== ordered[index - 1].date.getFullYear()
   );
-  const visibleCount = Math.min(ordered.length, RECENT_PRACTICE_LIMIT.min);
+  const visibleCount = Math.min(ordered.length, visibleTimelineCards);
   const chartStyle = {
     '--card-share': `${200 / (visibleCount + 1)}%`,
     '--card-gap': `${10 * (visibleCount - 1) / (visibleCount + 1)}px`,
@@ -205,8 +206,11 @@ function PracticeTimeline({ recent, onOpen, tournamentIds }: { recent: readonly 
           const description = [showResult && score, showAverage && `средний ${average}`,
             showVolume && `${shots.length} стрел`, progress && `прогресс ${progress.text}`].filter(Boolean).join(', ');
           return <li key={entry.id} className="journal-timeline-entry" data-tournament={tournamentIds.has(entry.id) || undefined}>
+            {monthChanged(index) && <span className="journal-timeline-month" aria-hidden="true"
+              data-boundary={index > 0 || undefined} style={{ left: index === 0 ? 0 : position(index - .5) }}>
+              <span>{monthName.format(entry.date)}</span>
+            </span>}
             <div className="journal-timeline-point" style={{ left: position(index) }}>
-              {monthChanged(index) && <span className="journal-timeline-month" aria-hidden="true">{monthName.format(entry.date)}</span>}
               <time dateTime={entry.localDate}>{entry.date.getDate()}</time>
               <button type="button" data-testid="home-practice-session" onClick={() => onOpen(entry.id)}
                 data-tournament={tournamentIds.has(entry.id) || undefined}
@@ -227,19 +231,64 @@ function PracticeTimeline({ recent, onOpen, tournamentIds }: { recent: readonly 
   return <section className="journal-home-card journal-home-practice" data-testid="home-week">
     <h2>Твоя недавняя практика <JournalGlyph name="spark" /></h2>
     {ordered.length === 0 ? <p data-testid="home-practice-empty">Пока нет завершённых тренировок со стрелами и известной датой.</p> :
-      ordered.length > RECENT_PRACTICE_LIMIT.min
+      ordered.length > visibleTimelineCards
         ? <PracticeTimelineViewport key={`${ordered.length}:${ordered.at(-1)?.id}`}>{timeline}</PracticeTimelineViewport>
         : timeline}
   </section>;
 }
 
-export function JournalHome({ active, paused, recent, practiceCount, arrowCount, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onEquipment,
-  tournaments, activeId, onTournament }: {
+function HomeInsightCard({ recent, notes, today, onOpen, onProgress }: {
+  recent: readonly DiaryEntry[]; notes: readonly DiaryNote[]; today: string;
+  onOpen: (id: string) => void; onProgress: () => void;
+}) {
+  const { preferences } = useTrainingPreferences();
+  const insight = useMemo(() => homeInsight(recent, notes, preferences, today), [recent, notes, preferences, today]);
+  const [detail, setDetail] = useState(false);
+  if (insight.kind === 'empty') return <section className="journal-home-card journal-home-insight" data-testid="home-insight" data-kind="empty">
+    <span className="home-insight-symbol"><ImportantNoteIcon active size={24} /></span>
+    <div className="home-insight-copy"><small>Твои открытия</small><strong>Не потеряй удачное наблюдение</strong>
+      <span>Отмечай полезные заметки лампочкой — они появятся здесь.</span></div>
+  </section>;
+  const note = insight.kind === 'note' ? insight : null;
+  const change = note?.change;
+  const signed = (value: number) => (value > 0 ? '+' : '') + formatAverage(value, preferences.averageHundredths);
+  const title = insight.kind === 'note' ? 'Последнее важное замечание' : insight.kind === 'record' ? 'Личный рекорд' : 'Следующая вершина';
+  return <>
+    <button type="button" className="journal-home-card journal-home-insight" data-testid="home-insight" data-kind={insight.kind}
+      onClick={() => note ? setDetail(true) : insight.entryId && onOpen(insight.entryId)}>
+      <span className="home-insight-symbol">{note ? <ImportantNoteIcon active size={24} /> : <Icon name={insight.kind === 'rank' ? 'podium' : 'trophy'} />}</span>
+      <span className="home-insight-copy">
+        <small>{title}</small>
+        <strong>{insight.title}</strong>
+        <span>{insight.kind === 'note' ? insight.note.localDate.split('-').reverse().join('.') : insight.context}</span>
+        {change && <span className="home-insight-measure">
+          <span>Средний после замечания</span><b data-tone={change.difference > 0 ? 'positive' : 'negative'}>{signed(change.difference)}</b>
+        </span>}
+        {insight.kind === 'record' && <span className="home-insight-measure"><span>{insight.score}</span><b data-tone="positive">+{insight.improvement} оч.</b></span>}
+        {insight.kind === 'rank' && <span className="home-insight-measure"><span>Результат / порог: {insight.score}</span><b>{insight.gap} оч.</b></span>}
+      </span>
+      <Icon name="right" />
+    </button>
+    {detail && note && <BottomSheet title="Важное замечание" tag="home-insight-detail" onClose={() => setDetail(false)}>
+      <div className="home-insight-detail"><small>{note.note.localDate.split('-').reverse().join('.')}</small>
+        <p>{note.note.body.trim() || note.title}</p>
+        {[note.note.place, note.note.feeling, note.note.conditions, note.note.tags.join(', ')].filter(Boolean).map((text, index) => <p key={index}>{text}</p>)}
+        {change && <><strong>{formatAverage(change.before, preferences.averageHundredths)} → {formatAverage(change.after, preferences.averageHundredths)}</strong>
+          <p>Сопоставимые условия: {change.conditions}. Изменение после замечания, не доказательство его влияния.</p>
+          {statisticVisible(preferences, 'volume') && <p>До / после: {change.beforeCount} / {change.afterCount} {change.scope === 'series' ? 'серий' : 'тренировок'}.</p>}</>}
+      </div>
+      {note.entryId && <button type="button" className="primary" onClick={() => { setDetail(false); onOpen(note.entryId!); }}>Открыть тренировку</button>}
+      {change && <button type="button" className="text-action" onClick={() => { setDetail(false); onProgress(); }}>Открыть прогресс</button>}
+    </BottomSheet>}
+  </>;
+}
+
+export function JournalHome({ active, paused, recent, notes, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onEquipment,
+  tournaments, activeId, onTournament, onProgress }: {
   active: boolean;
   paused?: boolean;
   recent: readonly DiaryEntry[];
-  practiceCount: number;
-  arrowCount: number;
+  notes: readonly DiaryNote[];
   conditions: Conditions;
   needsEquipment: boolean;
   onStart: () => void;
@@ -247,13 +296,11 @@ export function JournalHome({ active, paused, recent, practiceCount, arrowCount,
   onEquipment: () => void;
   onOpen: (id: string) => void;
   onGroup?: () => void;
-  onHistory: () => void;
+  onProgress: () => void;
   tournaments: readonly Tournament[];
   activeId?: string;
   onTournament: (item: NonNullable<ReturnType<typeof upcomingTournament>>) => void;
 }) {
-  const { preferences, update } = useTrainingPreferences();
-  const [periodSaving, setPeriodSaving] = useState(false);
   const localDay = () => new Intl.DateTimeFormat('sv-SE').format(new Date());
   const [today, setToday] = useState(localDay);
   useEffect(() => {
@@ -264,18 +311,7 @@ export function JournalHome({ active, paused, recent, practiceCount, arrowCount,
     return () => { window.clearInterval(interval); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, []);
   const tournament = upcomingTournament(tournaments, today, activeId);
-  const period = preferences.homeActivityPeriod ?? 0;
-  const periodLabel = period === 0 ? 'За всё время' : period === 365 ? 'За год' : period === 30 ? 'За месяц' : 'За неделю';
-  const totals = period === 0 ? { trainings: practiceCount, arrows: arrowCount } : homeActivityCounts(recent, period, today);
-  async function changePeriod(next: CalendarPeriod) {
-    if (periodSaving || next === period) return;
-    setPeriodSaving(true);
-    try { await update({ ...preferences, homeActivityPeriod: next }); }
-    finally { setPeriodSaving(false); }
-  }
-  function cyclePeriod() {
-    void changePeriod(CALENDAR_PERIODS[(CALENDAR_PERIODS.findIndex(item => item.value === period) + 1) % CALENDAR_PERIODS.length].value);
-  }
+
   return <div className="journal-home" data-testid="home-screen">
     <section className="journal-home-hero" data-testid="home-hero">
       <p className="journal-home-eyebrow" hidden>{active ? 'В процессе' : 'Время для себя'}</p>
@@ -299,23 +335,7 @@ export function JournalHome({ active, paused, recent, practiceCount, arrowCount,
       <b>{tournament.days ? <>{tournament.days}<small>{new Intl.PluralRules('ru').select(tournament.days) === 'one' ? 'день' :
         new Intl.PluralRules('ru').select(tournament.days) === 'few' ? 'дня' : 'дней'}</small></> : tournament.canContinue ? 'Продолжить' : 'Начать'}</b>
     </button>}
-    {statisticVisible(preferences, 'volume') && <section className="journal-home-activity" data-testid="home-all-time-totals" aria-label={`Активность · ${periodLabel}`}>
-      <header className="journal-home-activity-header"><h2 className="sr-only">Моя активность</h2>
-        <ChoicePicker label="Период активности" testId="home-activity-period" variant="ghost" disabled={periodSaving} value={String(period)}
-          options={CALENDAR_PERIODS.map(item => ({ value: String(item.value), label: item.value === 0 ? 'За всё время' : item.value === 365 ? 'За год' : item.value === 30 ? 'За месяц' : 'За неделю' }))}
-          onChange={value => { const next = CALENDAR_PERIODS.find(item => String(item.value) === value); if (next) void changePeriod(next.value); }} />
-      </header>
-      <div className="journal-home-totals" aria-live="polite">
-        <button type="button" className="journal-home-card journal-home-arrows" data-testid="home-arrow-count" disabled={periodSaving}
-          onClick={cyclePeriod} aria-label={`Стрел: ${totals.arrows}. ${periodLabel}. Сменить период`}>
-          <JournalGlyph name="arrow" /><span><strong>{totals.arrows.toLocaleString('ru-RU')}</strong>Стрел</span>
-        </button>
-        <button type="button" className="journal-home-card journal-home-history" data-testid="home-training-count" disabled={periodSaving}
-          onClick={cyclePeriod} aria-label={`Тренировок: ${totals.trainings}. ${periodLabel}. Сменить период`}>
-          <JournalGlyph name="target" /><span><strong>{totals.trainings.toLocaleString('ru-RU')}</strong>Тренировок</span>
-        </button>
-      </div>
-    </section>}
+    <HomeInsightCard recent={recent} notes={notes} today={today} onOpen={onOpen} onProgress={onProgress} />
     <PracticeTimeline recent={recent} onOpen={onOpen} tournamentIds={new Set(tournamentLinks(tournaments).keys())} />
   </div>;
 }

@@ -2,6 +2,7 @@ import { readStoredJournal } from './stored-journal.ts';
 import { expect, test } from '@playwright/test';
 import { DATA_KEYS } from '../src/app-storage.ts';
 import { appendShot, completePractice, emptyPractice } from '../src/practice.ts';
+import { ACCENT_PRESETS } from '../src/web-theme.ts';
 import { createWebArchive } from '../src/web-archive.ts';
 import { openSettingsCategory } from './journal-navigation.ts';
 
@@ -9,6 +10,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 test('first launch previews quick settings, saves them and lets the user revisit the choices', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.goto('./');
   await page.getByTestId('onboard-start').click();
   const quick = page.getByTestId('onboard-preferences');
@@ -16,9 +18,21 @@ test('first launch previews quick settings, saves them and lets the user revisit
   await expect(average).toHaveText('8,3');
   await quick.getByRole('switch', { name: 'Средний до сотых' }).click();
   await expect(average).toHaveText('8,35');
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-theme-appearance', 'dark');
+  await expect(quick.getByTestId('appearance-system')).toHaveCount(0);
+  await quick.getByTestId('appearance-toggle').click();
+  await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+  await expect(quick.getByTestId('accent-editor')).toHaveAttribute('aria-expanded', 'false');
+  await quick.getByTestId('accent-editor').click();
+  await quick.getByRole('button', { name: 'Ввести HEX' }).click();
+  await quick.getByRole('textbox', { name: 'HEX' }).fill('#112954');
+  const action = () => root.evaluate(node => node.style.getPropertyValue('--action'));
+  await expect.poll(action).toBe('#112954');
   await quick.getByTestId('style-pop').click();
-  await expect(quick.getByRole('region', { name: 'Пример результата' })).toHaveAttribute('data-style', 'pop');
-  await expect(page.locator('html')).toHaveAttribute('data-theme-style', 'sport');
+  await expect.poll(action).toBe(ACCENT_PRESETS[4].hex);
+  await expect(quick.getByRole('region', { name: 'Пример результата' })).toHaveCount(0);
+  await quick.getByRole('switch', { name: 'Признаки утомления' }).click();
   await expect(quick.getByTestId('onboard-achievement-example')).toBeVisible();
   await quick.getByRole('switch', { name: 'Достижения при отметке попаданий' }).click();
   await expect(quick.getByTestId('onboard-achievement-example')).toHaveCount(0);
@@ -30,31 +44,35 @@ test('first launch previews quick settings, saves them and lets the user revisit
   expect(diary?.entries ?? []).toHaveLength(0);
   await expect.poll(async () => (await readStoredJournal(page)).diary?.achievementLedger?.grants.map(grant => grant.id)).toEqual(['APP11']);
   expect(JSON.parse(records['app.fableshot.training-preferences.v1']!).preferences).toMatchObject({
-    themeStyle: 'pop', averageHundredths: true, showAchievementsDuringInput: false, onboardingSeen: true, rankCategory: 'female',
+    themeAccent: ACCENT_PRESETS[4].hex, themeMode: 'light', fatigueWarnings: false, averageHundredths: true, showAchievementsDuringInput: false, onboardingSeen: true, rankCategory: 'female',
   });
   await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-theme-style', 'pop');
+  await expect.poll(action).toBe(ACCENT_PRESETS[4].hex);
   await page.getByTestId('open-settings').click();
   await openSettingsCategory(page, 'help', 'help-quick-preferences');
   await page.getByTestId('help-quick-preferences').click();
   await expect(average).toHaveText('8,35');
+  await quick.getByTestId('accent-editor').click();
   await quick.getByTestId('style-minimal').click();
+  await expect.poll(action).toBe(ACCENT_PRESETS[3].hex);
   await quick.getByRole('button', { name: 'Назад', exact: true }).click();
   await expect(page.getByTestId('help-quick-preferences')).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-theme-style', 'pop');
+  await expect.poll(action).toBe(ACCENT_PRESETS[4].hex);
 });
 
 test('skipping quick settings keeps the existing choices', async ({ page }) => {
   await page.goto('./');
   await page.getByTestId('onboard-start').click();
+  await page.getByTestId('accent-editor').click();
   await page.getByTestId('style-pop').click();
+  await page.getByTestId('appearance-toggle').click();
   await page.getByTestId('onboard-skip-preferences').click();
   await expect(page.getByTestId('start-training')).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-theme-style', 'sport');
+  expect(await page.locator('html').evaluate(node => node.style.getPropertyValue('--action'))).toBe(ACCENT_PRESETS[0].hex);
   const { records } = await readStoredJournal(page);
   const { preferences } = JSON.parse(records['app.fableshot.training-preferences.v1']!);
   expect(preferences.onboardingSeen).toBe(true);
-  expect(preferences.themeStyle).toBeUndefined();
+  expect(preferences.themeAccent).toBeUndefined();
 });
 
 test('first launch offers an isolated example and lets the user reopen it from settings', async ({ page }) => {
@@ -96,58 +114,43 @@ test('first launch offers an isolated example and lets the user reopen it from s
   await expect(page.getByTestId('mytargets-import')).toBeVisible();
 });
 
-test('style and light theme persist and System follows an appearance change', async ({ page }) => {
+test('accent and explicit theme carry across journal tabs and first launch samples OS once', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.goto('./');
-  await page.getByTestId('onboard-skip').click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme-style', 'sport');
-  expect(await page.locator('html').evaluate(root => getComputedStyle(root).fontVariantNumeric)).toBe('tabular-nums');
-  const hero = page.getByTestId('home-hero');
-  await expect(hero).not.toHaveCSS('background-image', 'none');
-  await page.getByTestId('open-settings').click();
-  await openSettingsCategory(page, 'appearance', 'style-pop');
-  const choose = (id: string) => page.locator('.web-theme-settings label').filter({ has: page.getByTestId(id) }).click({ timeout: 5000 });
-  await choose('style-pop');
-  await choose('appearance-light');
-  await expect(page.locator('html')).toHaveAttribute('data-theme-style', 'pop');
-  await expect(page.locator('html')).toHaveAttribute('data-theme-appearance', 'light');
-  await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-theme-style', 'pop');
-  await expect(page.locator('html')).toHaveAttribute('data-theme-appearance', 'light');
-  await page.screenshot({ path: '../artifacts/web-0.18.0-pop-light.png' });
-  const tabCards = [
-    ['home', '.journal-home-hero'],
-    ['history', '.journal-tab-empty'],
-    ['progress', '.journal-tab-empty'],
-    ['equipment', '.equipment-catalog-empty'],
-  ];
-  const backgrounds = new Set<string>();
-  for (const [tab, card] of tabCards) {
-    await page.getByTestId(`nav-${tab}`).click();
-    const shell = page.locator(`.journal-shell[data-tab="${tab}"]`);
-    for (const surface of [shell, shell.locator(card)]) {
-      await expect(surface).not.toHaveCSS('background-image', 'none');
-      backgrounds.add(await surface.evaluate(element => getComputedStyle(element).backgroundImage));
-    }
-  }
-  expect(backgrounds.size).toBe(tabCards.length * 2);
-  await page.getByTestId('open-settings').click();
-  await openSettingsCategory(page, 'appearance', 'style-minimal');
-  await choose('style-minimal');
-  await choose('appearance-system');
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-theme-appearance', 'dark');
+  await expect.poll(async () => JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences.themeMode).toBe('dark');
   await page.emulateMedia({ colorScheme: 'light' });
-  await expect(page.locator('html')).toHaveAttribute('data-theme-appearance', 'light');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('html')).toHaveAttribute('data-theme-appearance', 'dark');
-  await expect(page.locator('html')).toHaveAttribute('data-theme-style', 'minimal');
-  await page.getByRole('button', { name: 'Назад', exact: true }).click();
-  await page.getByRole('button', { name: 'Назад', exact: true }).click();
-  for (const [tab, card] of tabCards) {
+  await expect(root).toHaveAttribute('data-theme-appearance', 'dark');
+  await page.reload();
+  await expect(root).toHaveAttribute('data-theme-appearance', 'dark');
+  await page.getByTestId('onboard-skip').click();
+  expect(await root.evaluate(node => getComputedStyle(node).fontVariantNumeric)).toBe('tabular-nums');
+  await page.getByTestId('open-settings').click();
+  await openSettingsCategory(page, 'appearance', 'accent-editor');
+  await page.getByTestId('accent-editor').click();
+  await page.getByRole('radio', { name: 'Лаванда' }).click();
+  await page.getByTestId('appearance-toggle').click();
+  const action = () => root.evaluate(node => getComputedStyle(node).getPropertyValue('--action').trim());
+  await expect.poll(action).toBe(ACCENT_PRESETS[4].hex);
+  await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+  await expect.poll(async () => JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences.themeMode).toBe('light');
+  await page.reload();
+  for (const tab of ['home', 'history', 'progress', 'equipment']) {
     await page.getByTestId(`nav-${tab}`).click();
-    const shell = page.locator(`.journal-shell[data-tab="${tab}"]`);
-    await expect(shell).toHaveCSS('background-image', 'none');
-    await expect(shell.locator(card)).toHaveCSS('background-image', 'none');
+    await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+    expect(await action()).toBe(ACCENT_PRESETS[4].hex);
   }
+
+  await page.getByTestId('open-settings').click();
+  await openSettingsCategory(page, 'appearance', 'accent-editor');
+  await expect(page.getByTestId('appearance-system')).toHaveCount(0);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+  expect(await action()).toBe(ACCENT_PRESETS[4].hex);
 });
 
 test('a new installation can restore a FableShot archive directly from welcome', async ({ page }) => {

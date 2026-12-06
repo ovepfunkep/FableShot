@@ -1,10 +1,38 @@
 import { packMosaicGroups } from './mosaic-layout.ts';
+import { targetSpecForConditions } from './conditions.ts';
+import type { Conditions } from './conditions.ts';
+import { lineCutScore } from './target.ts';
+import type { Shot } from './target.ts';
 
 export type Zone = { score: number; count: number; label: string };
 export const mosaicLimit = 120;
 export const center = 110;
 export const outer = 104;
 export const inner = 58;
+
+export function distributionLineCuts(series: readonly { conditions: Conditions; shots: readonly Shot[] }[]): number[] {
+  const counts = Array<number>(11).fill(0);
+  for (const { conditions, shots } of series) {
+    const spec = targetSpecForConditions(conditions);
+    for (const shot of shots) {
+      if (lineCutScore(shot, spec) !== null) counts[shot.points]++;
+    }
+  }
+  return counts;
+}
+
+export function mosaicLineCutTiles(cuts: number, count: number, tiles: number): number {
+  if (!cuts || !count || !tiles) return 0;
+  return Math.max(1, Math.round(cuts * tiles / count));
+}
+
+export function mosaicDiamond(x: number, y: number, side: number, score: number, labeled: boolean) {
+  const cx = x + side * (labeled ? .81 : .5);
+  const cy = y + side * (labeled ? .19 : .5);
+  const radius = side * (labeled ? .13 : .2);
+  const points: [number, number][] = [[cx, cy - radius], [cx + radius, cy], [cx, cy + radius], [cx - radius, cy]];
+  return { points, color: score === 3 || score === 4 ? '#ffffff' : '#182018' };
+}
 
 export function distributionMosaic(zones: readonly Zone[], total: number) {
   const exact = total <= mosaicLimit;

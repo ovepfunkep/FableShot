@@ -1,14 +1,17 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AIM_SPEED_SETTING, DEFAULT_PREFERENCES, LENS_ZOOM_SETTING, loadPreferences, RECENT_PRACTICE_LIMIT, savePreferences } from './preferences.ts';
+import { AIM_SPEED_SETTING, DEFAULT_PREFERENCES, LENS_ZOOM_SETTING, loadPreferences, savePreferences } from './preferences.ts';
 import type { TrainingPreferences } from './preferences.ts';
-import { useWebTheme } from './web-theme.ts';
+import { revealTheme, useWebTheme } from './use-web-theme.ts';
+import { resolveThemeAppearance } from './web-theme.ts';
+import type { ThemeMode, ThemePreferences } from './web-theme.ts';
 import { Capacitor } from '@capacitor/core';
 import { setTrainingWindowActive } from './native-training-window.ts';
 import { supportsAppScale, useNativeAppScale } from './native-app-scale.ts';
 import './training-preferences.css';
+import './web-theme.css';
 
-type PreferencesState = { preferences: TrainingPreferences; error: string; readable: boolean; update: (value: TrainingPreferences) => Promise<boolean> };
+type PreferencesState = { preferences: TrainingPreferences; error: string; readable: boolean; themeMode: ThemeMode; previewAppearance: (patch: ThemePreferences, origin?: HTMLElement) => void; clearAppearancePreview: () => void; setThemeMode: (mode: ThemeMode, origin?: HTMLElement) => void; update: (value: TrainingPreferences) => Promise<boolean>; patch: (value: Partial<TrainingPreferences>) => Promise<boolean> };
 const PreferencesContext = createContext<PreferencesState | null>(null);
 
 function initialPreferences() {
@@ -20,7 +23,23 @@ export function TrainingPreferencesProvider({ children }: { children: ReactNode 
   const [state, setState] = useState(initialPreferences);
   const preferences = state.value ?? DEFAULT_PREFERENCES;
   const writes = useRef(Promise.resolve());
-  useWebTheme(preferences);
+  const [previewMode, setPreviewMode] = useState<ThemeMode>();
+  const [appearanceDraft, setAppearanceDraft] = useState<ThemePreferences | undefined>();
+  const [initialMode] = useState(() => resolveThemeAppearance('system', window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ?? false));
+  const initialModeSaved = useRef(false);
+  const themeRequest = useRef(0);
+  const persistedMode = preferences.themeMode === 'light' || preferences.themeMode === 'dark' ? preferences.themeMode : initialMode;
+  const themeMode = appearanceDraft?.themeMode ?? previewMode ?? persistedMode;
+  useWebTheme({ ...preferences, ...appearanceDraft, themeMode });
+  useEffect(() => {
+    if (initialModeSaved.current || !state.value) return;
+    initialModeSaved.current = true;
+    if (state.value.themeMode !== 'light' && state.value.themeMode !== 'dark') void write({ themeMode: initialMode });
+  }, [state.value, initialMode]);
+  const clearAppearancePreview = useCallback(() => setAppearanceDraft(undefined), []);
+  function previewAppearance(patch: ThemePreferences, origin?: HTMLElement) {
+    revealTheme(() => setAppearanceDraft(previous => ({ ...previous, ...patch })), preferences.animations ? origin : undefined);
+  }
   useNativeAppScale(preferences.useSystemScale === true);
   useLayoutEffect(() => {
     document.documentElement.dataset.motion = preferences.animations ? 'on' : 'off';
@@ -28,6 +47,9 @@ export function TrainingPreferencesProvider({ children }: { children: ReactNode 
   function update(value: TrainingPreferences): Promise<boolean> {
     const keys = Object.keys({ ...preferences, ...value }) as (keyof TrainingPreferences)[];
     const patch = Object.fromEntries(keys.filter(key => preferences[key] !== value[key]).map(key => [key, value[key]]));
+    return write(patch);
+  }
+  function write(patch: Partial<TrainingPreferences>) {
     const result = writes.current.then(async () => {
       try {
         const next = { ...loadPreferences(), ...patch };
@@ -42,7 +64,17 @@ export function TrainingPreferencesProvider({ children }: { children: ReactNode 
     writes.current = result.then(() => {});
     return result;
   }
-  return <PreferencesContext.Provider value={{ preferences, update, readable: state.value !== null, error: state.error }}>{children}</PreferencesContext.Provider>;
+  function setThemeMode(mode: ThemeMode, origin?: HTMLElement) {
+    const request = ++themeRequest.current;
+    revealTheme(() => {
+      if (request !== themeRequest.current) return;
+      setPreviewMode(mode);
+      void write({ themeMode: mode }).then(() => {
+        if (request === themeRequest.current) setPreviewMode(undefined);
+      });
+    }, preferences.animations ? origin : undefined);
+  }
+  return <PreferencesContext.Provider value={{ preferences, update, patch: write, themeMode, setThemeMode, previewAppearance, clearAppearancePreview, readable: state.value !== null, error: state.error }}>{children}</PreferencesContext.Provider>;
 }
 
 export function useTrainingPreferences(): PreferencesState {
@@ -51,37 +83,8 @@ export function useTrainingPreferences(): PreferencesState {
   return value;
 }
 
-export function RecentPracticeLimitControl() {
-  const { preferences, update, readable, error } = useTrainingPreferences();
-  const { min, max } = RECENT_PRACTICE_LIMIT;
-  const limit = preferences.recentPracticeLimit ?? min;
-  const [draft, setDraft] = useState<string | null>(null);
-  function commit(value: number) {
-    setDraft(null);
-    if (!Number.isFinite(value)) return;
-    const next = Math.max(min, Math.min(max, Math.trunc(value)));
-    if (next !== limit) update({ ...preferences, recentPracticeLimit: next });
-  }
-  return <div className="settings-panel recent-practice-limit">
-    <div className="preference-row">
-      <label className="preference-title" htmlFor="recent-practice-limit">Недавних тренировок на Главной</label>
-      <div className="recent-practice-stepper">
-        <button type="button" aria-label="Показывать на одну тренировку меньше" disabled={!readable || limit <= min}
-          onClick={() => commit(limit - 1)}>−</button>
-        <input id="recent-practice-limit" type="number" inputMode="numeric" min={min} max={max}
-          disabled={!readable} value={draft ?? limit} onChange={event => setDraft(event.currentTarget.value)}
-          onBlur={event => commit(event.currentTarget.valueAsNumber)}
-          onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
-        <button type="button" aria-label="Показывать на одну тренировку больше" disabled={!readable || limit >= max}
-          onClick={() => commit(limit + 1)}>+</button>
-      </div>
-    </div>
-    <small>Более ранние тренировки видны при прокрутке шкалы.</small>
-    {error && <p className="preferences-error" role="alert">{error}</p>}
-  </div>;
-}
-
 const switches = [
+  { key: 'fatigueWarnings', title: 'Признаки утомления', tag: 'setting-fatigue-warnings', hint: 'Сравнивает разброс попаданий после закрытия серии. Для полных шестёрок нужны минимум 3 базовые и 3 недавние серии в одинаковых условиях, с координатами хотя бы 80% стрел в каждой. Падение очков или смещение всей группы само по себе подсказку не вызывает.' },
   { key: 'colorTrainingBorders', title: 'Цветные обводки тренировок', tag: 'setting-color-training-borders',
     hint: 'Цвета обводки отражают доли попаданий по зонам.' },
   { key: 'maximumSpread', title: 'Максимальный разброс', tag: 'setting-maximum-spread',
@@ -92,6 +95,8 @@ const switches = [
     hint: 'Показывает отметку в масштабе мишени и приближения. Для выбора стрелы используйте нижнюю панель попаданий.' },
   { key: 'hideScores', title: 'Скрывать очки', tag: 'setting-hide-scores', hint: 'Для интриги и большего места под мишень: убирает оценки стрел, суммы и средние вместе с подписями. Номера стрел, лупа и правка остаются. Результаты можно открыть в статистике. Попадания сохраняются как обычно.' },
   { key: 'averageHundredths', title: 'Средний до сотых', tag: 'setting-average-hundredths', hint: 'Показывает средний балл с двумя знаками после запятой в тренировке, списках серий и статистике.' },
+  { key: 'slowAimOnRing', title: 'Замедлять лупу у линии', tag: 'setting-slow-aim-on-ring',
+    hint: 'После 0,5 секунды касания линии наведение замедляется вдвое. Обычная скорость возвращается через секунду после выхода с линии.' },
   { key: 'animations', title: 'Анимации', tag: 'setting-animations', hint: 'Плавные изменения цифр и подсветка активной стрелы. Системная настройка уменьшения движения также учитывается.' },
   { key: 'scoreFlight', title: 'Полёт оценки', tag: 'setting-score-flight', hint: 'После отметки на мишени оценка за полторы секунды перелетает в свою ячейку серии.' },
   { key: 'celebrationEffects', title: 'Праздничные эффекты', tag: 'setting-celebration-effects',
@@ -139,7 +144,7 @@ export function TrainingPreferenceControls({ keys, onEnableHundredths }: {
         <span className="preference-title">{item.title}
           {'subtitle' in item && <small className="preference-subtitle">{item.subtitle}</small>}
         </span>
-        <button type="button" className="preference-help" aria-label={`О настройке «${item.title}»`} onClick={() => setHelp(item)}>?</button>
+        <button type="button" className="preference-help" aria-label={`О настройке «${item.title}»`} onClick={() => setHelp(item)}><span className="design-help-glyph" aria-hidden="true">?</span></button>
         <button type="button" role="switch" className="preference-switch" aria-label={item.title} aria-checked={checked}
           data-testid={item.tag} disabled={!!error} onClick={async () => {
             if (await update({ ...preferences, [item.key]: !checked }) && item.key === 'averageHundredths' && !checked) onEnableHundredths?.();

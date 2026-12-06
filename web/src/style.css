@@ -25,6 +25,26 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; }
+[data-fableshot-demo] {
+  --demo-label-height: calc(32px + env(safe-area-inset-top));
+  --app-vh: calc((100dvh / var(--app-scale, 1) - var(--demo-label-height)) / 100);
+}
+.demo-label {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: var(--demo-label-height);
+  padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+  background: #101610;
+  color: #c6f43d;
+  border-bottom: 1px solid #344238;
+  font-size: 12px;
+  line-height: 1.15;
+}
+.demo-label a { color: #f2f6ee; padding-block: 6px; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

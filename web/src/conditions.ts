@@ -9,6 +9,10 @@ export type Conditions = {
   targetDiameterMm: number;
   equipment: EquipmentSnapshot | null;
 };
+export const targetSpecForConditions = (conditions: Conditions) => ({
+  profileId: conditions.targetProfileId, diameterMm: conditions.targetDiameterMm,
+  shaftDiameterMm: conditions.equipment?.arrows.diameterMm ?? 6,
+});
 export type RoundRule = { unit: 'arrows' | 'series' | 'unlimited'; limit: number | null };
 export type TrainingPreset = { id: string; name: string; conditions: Conditions; rule: RoundRule; numberedArrows?: boolean | null };
 

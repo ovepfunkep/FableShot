@@ -105,11 +105,13 @@ export function useSheetDismiss(dialog: RefObject<HTMLDialogElement | null>, onC
   };
 }
 
-export function BottomSheet({ title, onClose, children, tag, headerAction, headerLeading, startAtTop, onDismissRequest, className }: {
+export function BottomSheet({ title, onClose, children, tag, headerAction, headerLeading, handleOnly = false, startAtTop, onDismissRequest, className }: {
   title: string; onClose: () => void; children: ReactNode; tag?: string; headerAction?: ReactNode; startAtTop?: boolean;
   onDismissRequest?: () => boolean;
   className?: string;
   headerLeading?: ReactNode;
+  /** Keep only the drag handle when content supplies its own heading. */
+  handleOnly?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const drag = useRef<{ pointerId: number; startY: number; height: number } | null>(null);
@@ -139,7 +141,7 @@ export function BottomSheet({ title, onClose, children, tag, headerAction, heade
       backdropPress.current = false;
     }}>
     <div className="condition-sheet-body">
-      <header onPointerDown={event => {
+      <header className={handleOnly ? "sheet-header-handle-only" : undefined} onPointerDown={event => {
         const panel = dialog.current;
         if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0 || !panel || panel.hasAttribute('data-sheet-closing') ||
           event.target instanceof Element && event.target.closest('button, a, input, select')) return;
@@ -165,7 +167,7 @@ export function BottomSheet({ title, onClose, children, tag, headerAction, heade
           if (panel && drag.current?.pointerId === event.pointerId) resetDrag(panel);
         }}>
         <span className="sheet-handle" aria-hidden="true" />
-        {headerAction || headerLeading ? <div className="sheet-title-actions">{headerLeading ?? <h2>{title}</h2>}{headerAction}</div> : <h2>{title}</h2>}
+        {!handleOnly && (headerAction || headerLeading ? <div className="sheet-title-actions">{headerLeading ?? <h2>{title}</h2>}{headerAction}</div> : <h2>{title}</h2>)}
       </header>
       {children}
     </div>

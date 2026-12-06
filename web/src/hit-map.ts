@@ -1,16 +1,24 @@
 import type { Point, Shot, TargetSpec } from './target.ts';
-import { acceptsDiameter, getTargetProfile, scorePoint, spotPoint } from './target.ts';
+import { acceptsDiameter, getTargetProfile, lineCutScore, scorePoint, spotPoint } from './target.ts';
 
 export const HIT_MAP_GRID_SIZE = 24;
+export type HitMarker = Point & { lineCut?: number };
+
+function hasHitPoint(shot: Shot): shot is Shot & { point: Point } {
+  return shot.points > 0 && shot.missPoint === undefined && !!shot.point &&
+    Number.isFinite(shot.point.x) && Number.isFinite(shot.point.y);
+}
 
 export function knownHitPoints(shots: readonly Shot[], layout = false): Point[] {
-  const points: Point[] = [];
-  for (const { points: score, point, missPoint, spot } of shots) {
-    if (score > 0 && missPoint === undefined && point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
-      points.push(layout ? spotPoint(point, spot) : point);
-    }
-  }
-  return points;
+  return shots.filter(hasHitPoint).map(({ point, spot }) => layout ? spotPoint(point, spot) : point);
+}
+
+export function knownHitMarkers(shots: readonly Shot[], spec: TargetSpec, layout = false): HitMarker[] {
+  return shots.filter(hasHitPoint).map(shot => {
+    const point = layout ? spotPoint(shot.point, shot.spot) : shot.point;
+    const lineCut = lineCutScore(shot, spec);
+    return lineCut === null ? point : { ...point, lineCut };
+  });
 }
 
 export function knownMissPoints(shots: readonly Shot[], layout = false): Point[] {
@@ -19,7 +27,7 @@ export function knownMissPoints(shots: readonly Shot[], layout = false): Point[]
 }
 
 /** Bound only the plotted markers; all original points remain in geometry and scores. */
-export function boundedMapMarkers(points: readonly Point[], limit: number): readonly Point[] {
+export function boundedMapMarkers<T extends Point>(points: readonly T[], limit: number): readonly T[] {
   if (!Number.isSafeInteger(limit) || limit < 1) return [];
   if (points.length <= limit) return points;
   return Array.from({ length: limit }, (_, index) => points[Math.floor((index + .5) * points.length / limit)]);
@@ -97,7 +105,7 @@ export function hitGeometry(shots: readonly Shot[], diameterMm: number): {
  * No prediction is made when the recorded score cannot be reproduced.
  */
 export function centeredGroup(shots: readonly Shot[], spec: TargetSpec): {
-  points: Point[];
+  points: HitMarker[];
   misses: Point[];
   score: number;
   actual: number;
@@ -120,13 +128,16 @@ export function centeredGroup(shots: readonly Shot[], spec: TargetSpec): {
   }
   if (hits.length < 3) return null;
   const center = hitCentroid(hits)!;
-  const points: Point[] = [], misses: Point[] = [];
+  const points: HitMarker[] = [], misses: Point[] = [];
   let score = 0;
   for (const point of positions) {
     const shifted = { x: point.x - center.x, y: point.y - center.y };
     const result = scorePoint(shifted, spec);
     score += result.points;
-    (result.points > 0 ? points : misses).push(shifted);
+    if (result.points > 0) {
+      const lineCut = lineCutScore({ ...result, point: shifted }, spec);
+      points.push(lineCut === null ? shifted : { ...shifted, lineCut });
+    } else misses.push(shifted);
   }
   return { points, misses, score, actual, delta: score - actual };
 }

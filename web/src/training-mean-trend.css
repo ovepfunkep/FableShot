@@ -15,7 +15,7 @@
 .training-mean-running { fill: none; stroke: light-dark(#2362ad, #79b6ff); stroke-width: 1.5; stroke-linecap: round; opacity: .85; vector-effect: non-scaling-stroke; }
 .training-mean-running-label { color: light-dark(#2362ad, #a0cbff); }
 .training-mean-chart ellipse { fill: var(--accent); }
-.training-mean-reading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.training-mean-reading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .training-mean-reading strong { font-size: 19px; color: var(--accent); }
 .training-mean-reading .important-note-reading { flex: 0 0 100%; }
 .training-mean-reading .important-note-reading strong { font-size: .9rem; }

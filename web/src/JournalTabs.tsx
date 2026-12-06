@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { scoreOutline } from './score-appearance.ts';
 import { roundShots } from './practice.ts';
 import type { DiaryEntry } from './persistence.ts';
+import { loadDiary } from './persistence.ts';
+import type { DiaryNote } from './diary-notes.ts';
 import { exerciseRank, exerciseRankDisplay } from './exercise-rank.ts';
 import { ProgressFiltersSheet, ProgressTimeline } from './ProgressTimeline.tsx';
-import { GeometryTrend } from './GeometryTrend.tsx';
+import { NoteImpactCard } from './NoteImpactCard.tsx';
 import { ProgressExport } from './ProgressExport.tsx';
-import { buildProgressTimeline, buildTrainingHistoryTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressBestExerciseRanks, summarizeProgress, timelineDate } from './progress-timeline.ts';
+import { buildProgressTimeline, buildTrainingHistoryTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, localToday, progressBestExerciseRanks, progressPeriodRange, shiftProgressPeriod, summarizeProgress, timelineDate } from './progress-timeline.ts';
 import type { ProgressFilters } from './progress-timeline.ts';
 import { BOW_CATEGORIES } from './equipment.ts';
 import { BottomSheet } from './ConditionsScreen.tsx';
@@ -25,6 +27,7 @@ import { ChoicePicker } from './ChoicePicker.tsx';
 import type { Tournament } from './tournaments.ts';
 import { TrainingHitMap } from './TrainingHitMap.tsx';
 import { ShotDistribution } from './ShotDistribution.tsx';
+import { distributionLineCuts } from './shot-distribution-layout.ts';
 import { NumberedArrowAnalysis } from './NumberedArrowAnalysis.tsx';
 import { personalRecordTitle, personalRecordValue } from './personal-record-events.ts';
 
@@ -152,7 +155,8 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
     <div className="history-tools">
       <input type="search" aria-label="Найти тренировку" placeholder="Поиск" value={filters.query}
         onChange={event => onFilters({ ...filters, query: event.target.value })} />
-      <button type="button" className="icon-button" aria-label="Фильтры истории" data-testid="history-filters"
+      <button type="button" className="icon-button" aria-label="Фильтры истории" data-testid="history-filters" aria-haspopup="dialog"
+        aria-description={chips.length || filters.deleted ? 'Есть активные фильтры' : undefined}
         data-has-filters={!!(chips.length || filters.deleted) || undefined}
         onClick={() => setFilterOpen(true)}>
         <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M3 6h18M6 12h12m-8 6h4" /></svg>
@@ -217,34 +221,54 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
 export type ProgressViewState = { filters: ProgressFilters; comparisonKey: string | null; selectedId: string | null; scopeId?: string | null };
 export const defaultProgressView: ProgressViewState = { filters: DEFAULT_PROGRESS_FILTERS, comparisonKey: null, selectedId: null };
 
-export function JournalProgress({ entries, tournaments = [], onOpen, onPractice, view, onView }: {
-  entries: readonly JournalEntry[]; tournaments?: readonly Tournament[]; onOpen: (id: string) => void; onPractice: () => void;
+export function JournalProgress({ entries, tournaments = [], standaloneNotes, onOpen, onPractice, view, onView }: {
+  entries: readonly JournalEntry[]; tournaments?: readonly Tournament[]; standaloneNotes?: readonly DiaryNote[];
+  onOpen: (id: string) => void; onPractice: () => void;
   view: ProgressViewState; onView: (view: ProgressViewState) => void;
 }) {
   const { preferences } = useTrainingPreferences();
   const { filters, comparisonKey, selectedId } = view;
-  const setFilters = (filters: ProgressFilters) => onView({ ...view, filters, selectedId: null, scopeId: null });
+  const setFilters = (filters: ProgressFilters) => onView({ ...view, filters, selectedId: null,
+    scopeId: filters === DEFAULT_PROGRESS_FILTERS ? null : view.scopeId });
+  const selection = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const header = selection.current;
+    const scroll = header?.closest<HTMLElement>('.journal-content');
+    if (!header || !scroll) return;
+    const update = () => scroll.style.setProperty('--progress-header-height', `${header.offsetHeight}px`);
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    update();
+    return () => { observer.disconnect(); scroll.style.removeProperty('--progress-header-height'); };
+  }, []);
   const [filterOpen, setFilterOpen] = useState<false | 'filters' | 'custom'>(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const today = localToday();
+  const range = progressPeriodRange(filters, today);
+  const previous = shiftProgressPeriod(filters, -1, today);
+  const next = shiftProgressPeriod(filters, 1, today);
+  const notes = useMemo(() => standaloneNotes ?? loadDiary().notes ?? [], [entries, standaloneNotes]);
   const showAverage = statisticVisible(preferences, 'average');
   const showVolume = statisticVisible(preferences, 'volume');
   const tournamentIds = useMemo(() => new Set(tournamentLinks(tournaments).keys()), [tournaments]);
-  const filtered = useMemo(() => filterProgressEntries(entries, filters, undefined, tournamentIds)
-    .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length))), [entries, filters, tournamentIds]);
-  const scopeId = filtered.some(entry => entry.id === view.scopeId) ? view.scopeId! : null;
+  const filtered = useMemo(() => filterProgressEntries(entries, filters, today, tournamentIds)
+    .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length))), [entries, filters, today, tournamentIds]);
+  const scopeEntry = entries.find(entry => entry.id === view.scopeId && !entry.deletedAt);
+  const scopeId = scopeEntry?.id ?? null;
   const scoped = useMemo(() => scopeId ? filtered.filter(entry => entry.id === scopeId) : filtered, [filtered, scopeId]);
   const totals = useMemo(() => summarizeProgress(scoped, preferences), [scoped, preferences]);
   const sessions = totals.sessions;
   const groups = useMemo(() => buildProgressTimeline(scoped, preferences).filter(group => group.comparable), [scoped, preferences]);
   const history = useMemo(() => buildTrainingHistoryTimeline(scoped, preferences), [scoped, preferences]);
-  const comparison = groups.length === 1 ? groups[0] : undefined;
   const ranks = useMemo(() => progressBestExerciseRanks(entries, scoped, preferences.rankCategory ?? null), [entries, scoped, preferences.rankCategory]);
   const wholeSessions = entries.filter(original => scoped.some(entry => entry.id === original.id &&
     original.practice.rounds.flatMap(roundShots).length === entry.practice.rounds.flatMap(roundShots).length));
   const sessionTitle = (entry: JournalEntry) => `${timelineDate(entry)?.split('-').reverse().join('.') ?? 'Без даты'} · ${entry.title || 'Тренировка'}`;
   const visible = (feature: Parameters<typeof statisticVisible>[1]) => statisticVisible(preferences, feature);
   const hasResults = entries.some(entry => !entry.deletedAt && entry.practice.savedAt !== null && entry.practice.rounds.some(round => round.series.some(series => series.shots.length)));
-  const activeFilters = filters.period !== 0 || filters.sessionIds !== null || filters.conditionKey !== null || filters.equipmentId !== null || !!(filters.distance || filters.bow || filters.participation || filters.tournament);
+  const activeCriteria = !!(scopeId || filters.sessionIds !== null || filters.conditionKey !== null || filters.equipmentId !== null ||
+    filters.distance || filters.bow || filters.participation || filters.tournament);
+  const activeFilters = filters.period !== 0 || activeCriteria;
   const filterChips: { label: string; clear: Partial<ProgressFilters> }[] = [
     ...(filters.distance ? [{ label: filters.distance + ' м', clear: { distance: '' } }] : []),
     ...(filters.bow ? [{ label: BOW_CATEGORIES.find(item => item.value === filters.bow)?.label ?? 'Не указан', clear: { bow: '' } }] : []),
@@ -254,54 +278,68 @@ export function JournalProgress({ entries, tournaments = [], onOpen, onPractice,
     ...(filters.equipmentId ? [{ label: 'Комплект', clear: { equipmentId: null } }] : []),
     ...(filters.sessionIds !== null ? [{ label: 'Ручной выбор', clear: { sessionIds: null } }] : []),
   ];
-  const period = filters.period === 0 ? 'Всё время' : filters.period === -1 ? `${filters.from} — ${filters.to}` : `${filters.period} дней`;
+  const displayDate = (date: string) => date.split('-').reverse().join('.');
+  const period = filters.period === 0 ? 'Всё время' : range.valid && range.from && range.to
+    ? `${displayDate(range.from)} — ${displayDate(range.to)}` : 'Некорректный диапазон';
 
   return <section className="journal-tab-content" aria-label="Прогресс тренировок" data-testid="progress-screen">
-    {hasResults && <div className="progress-selection">
+    <div className="progress-selection" ref={selection} data-testid="progress-selection">
       <div className="progress-actions">
+      {filters.period !== 0 && <button type="button" className="icon-button" aria-label="Предыдущий период" disabled={!previous}
+        onClick={() => previous && setFilters(previous)}><Icon name="back" /></button>}
       <ChoicePicker label="Период прогресса" testId="progress-period" variant="ghost" value={String(filters.period)}
         options={[{ value: '0', label: 'Всё время' }, { value: '365', label: 'Год' }, { value: '90', label: '90 дней' }, { value: '30', label: 'Месяц' }, { value: '7', label: 'Неделя' }, { value: '-1', label: 'Свои даты' }]}
-        onChange={value => { if (value === '-1') setFilterOpen('custom'); else setFilters({ ...filters, period: Number(value) as ProgressFilters['period'] }); }} />
+        onChange={value => { if (value === '-1') setFilterOpen('custom'); else setFilters({ ...filters, period: Number(value) as ProgressFilters['period'], periodOffset: 0 }); }} />
+      {filters.period !== 0 && <button type="button" className="icon-button" aria-label="Следующий период" disabled={!next}
+        onClick={() => next && setFilters(next)}><Icon name="right" /></button>}
       <button type="button" className="icon-button progress-filter-icon" data-testid="analytics-filters" aria-label="Критерии прогресса"
+        aria-haspopup="dialog" aria-description={activeFilters ? 'Есть активные фильтры' : undefined}
         data-active={activeFilters} onClick={() => setFilterOpen('filters')}><Icon name="filter" /></button>
-      {sessions.length > 0 && <button type="button" className="icon-button" aria-label="Экспорт отчёта по выборке"
-        onClick={() => setExportOpen(true)}><Icon name="download" /></button>}
+      <button type="button" className="icon-button" aria-label="Экспорт отчёта по выборке" disabled={!sessions.length}
+        onClick={() => setExportOpen(true)}><Icon name="download" /></button>
       </div>
+      {filters.period !== 0 && <div className="progress-period-strip">
+        <span data-testid="progress-period-range" aria-live="polite">{period}</span>
+        {filters.period > 0 && !!filters.periodOffset && <button type="button" className="text-action"
+          onClick={() => setFilters({ ...filters, periodOffset: 0 })}>К текущему периоду</button>}
+      </div>}
       <ChoicePicker label="Выборка тренировок" testId="progress-scope" value={scopeId ?? ''}
-        options={[{ value: '', label: 'Все выбранные тренировки' }, ...filtered.map(entry => ({ value: entry.id, label: sessionTitle(entry) }))]}
+        options={[{ value: '', label: 'Все выбранные тренировки' },
+          ...(scopeEntry && !filtered.some(entry => entry.id === scopeEntry.id)
+            ? [{ value: scopeEntry.id, label: `${sessionTitle(scopeEntry)} · вне выборки` }] : []),
+          ...filtered.map(entry => ({ value: entry.id, label: sessionTitle(entry) }))]}
         onChange={value => onView({ ...view, scopeId: value || null, selectedId: null })} />
       {filterChips.length > 0 && <div className="history-active-filters" aria-label="Активные критерии прогресса">
         {filterChips.map(chip => <button key={chip.label} className="history-filter-chip" type="button" aria-label={`Снять фильтр: ${chip.label}`}
           onClick={() => setFilters({ ...filters, ...chip.clear })}>{chip.label}<span aria-hidden="true">×</span></button>)}
         <button type="button" className="text-action history-filter-reset" onClick={() => setFilters(DEFAULT_PROGRESS_FILTERS)}>Сбросить</button>
       </div>}
-    </div>}
+    </div>
     {sessions.length === 0 ? <EmptyState icon="progress" title={activeFilters && hasResults ? 'По этим критериям результатов нет' : 'Пока нет результатов'}>
       {activeFilters && hasResults ? <button className="text-action" type="button" onClick={() => setFilters(DEFAULT_PROGRESS_FILTERS)}>Сбросить фильтры</button>
         : <button className="text-action" type="button" onClick={onPractice}>Перейти к тренировке</button>}
-    </EmptyState> : <>
-      {(showAverage || showVolume || visible('result')) && <section className="report-metrics-card report-metrics-result progress-period-result" aria-labelledby="progress-period-title">
-        <div className="report-result-label"><h3 id="progress-period-title">Итог периода</h3><span>{period}</span></div>
-        {visible('result') && <div className="report-metrics-score"><strong>{number.format(totals.points)}</strong><span>/ {number.format(totals.arrows * 10)}</span></div>}
-        {showAverage && <div className="report-result-score-row">
-          <div className="report-metrics-score"><strong>{formatAverage(totals.average, preferences.averageHundredths)}</strong><span>/ 10</span></div>
-          <span className="report-metrics-muted">Средний балл</span>
-        </div>}
-        {showVolume && <dl className="report-metric-grid report-result-metrics">
-          <div><dt>Тренировки</dt><dd>{number.format(sessions.length)}</dd></div>
-          <div><dt>Стрелы</dt><dd>{number.format(totals.arrows)}</dd></div>
+    </EmptyState> : (showAverage || showVolume || visible('result')) && <section className="report-metrics-card report-metrics-result progress-period-result" aria-labelledby="progress-period-title">
+        <div className="report-result-main">
+          <div className="report-result-label"><h3 id="progress-period-title">Итог периода</h3></div>
+          {visible('result') && <div className="report-metrics-score"><strong>{number.format(totals.points)}</strong><span>/ {number.format(totals.arrows * 10)}</span></div>}
+        </div>
+        {visible('result') && totals.arrows > 0 && <progress aria-label="Доля от максимума" value={totals.points} max={totals.arrows * 10} />}
+        {(showAverage || showVolume) && <dl className={visible('result') ? "report-metric-grid report-result-metrics" : "report-metric-grid"}>
+          {showAverage && <div><dt>Средний</dt><dd>{formatAverage(totals.average, preferences.averageHundredths)}</dd></div>}
+          {showVolume && <><div><dt>Тренировки</dt><dd>{number.format(sessions.length)}</dd></div>
+          <div><dt>Стрелы</dt><dd>{number.format(totals.arrows)}</dd></div></>}
         </dl>}
       </section>}
-      <ProgressTimeline groups={groups} history={history} tournamentIds={tournamentIds} comparisonKey={filters.conditionKey ?? comparisonKey}
+    <ProgressTimeline groups={groups} history={history} tournamentIds={tournamentIds} comparisonKey={filters.conditionKey ?? comparisonKey}
         onCompare={key => onView({ ...view, comparisonKey: key, selectedId: null })}
-        onOpen={onOpen} selectedId={selectedId} onSelect={selectedId => onView({ ...view, selectedId })} />
-      <ProgressDetails totals={totals} wholeSessions={wholeSessions} ranks={ranks} onOpen={onOpen} />
-      {comparison && <GeometryTrend group={comparison} tournamentIds={tournamentIds} />}
-    </>}
-    {filterOpen && <ProgressFiltersSheet entries={entries} tournamentIds={tournamentIds} value={filterOpen === 'custom' ? { ...filters, period: -1 } : filters} onClose={() => setFilterOpen(false)}
+        onOpen={onOpen} selectedId={selectedId} onSelect={selectedId => onView({ ...view, selectedId })}
+        afterPlot={<NoteImpactCard key="note-impact" entries={scoped} originals={entries} standalone={activeCriteria ? [] : notes} range={range} today={today} />} />
+    {sessions.length > 0 && <ProgressDetails totals={totals} wholeSessions={wholeSessions} ranks={ranks} onOpen={onOpen} />}
+    {filterOpen && <ProgressFiltersSheet entries={entries} tournamentIds={tournamentIds} today={today}
+      value={filterOpen === 'custom' && filters.period !== -1 ? { ...filters, period: -1, from: range.from ?? '', to: range.to ?? '', periodOffset: 0 } : filters} onClose={() => setFilterOpen(false)}
       onApply={next => { setFilters(next); setFilterOpen(false); }} />}
-    {exportOpen && <ProgressExport entries={scoped}
-      period={scopeId ? sessionTitle(scoped[0]) : period} onClose={() => setExportOpen(false)} />}
+    {exportOpen && scoped.length > 0 && <ProgressExport entries={scoped}
+      period={scopeId ? `${period} · ${sessionTitle(scoped[0])}` : period} onClose={() => setExportOpen(false)} />}
   </section>;
 }
 
@@ -311,40 +349,26 @@ function ProgressDetails({ totals, wholeSessions, ranks, onOpen }: { totals: Ret
   const geometry = totals.geometry.length === 1 ? totals.geometry[0] : undefined;
   const firstConditions = totals.series[0]?.conditions;
   const mixedProfiles = totals.series.some(series => series.conditions.targetProfileId !== firstConditions?.targetProfileId);
-  const mm = (value: number | null) => value === null ? '—' : `${formatAverage(value, false)} мм`;
   const pct = (value: number | null) => value === null ? '—' : `${formatAverage(value, false)}%`;
   const share = (n: number) => pct(totals.arrows ? n / totals.arrows * 100 : null);
   const distributionView = preferences.statisticsView?.distributionView === 'pie' ? 'pie' : 'mosaic';
   const records = wholeSessions.flatMap(entry => (entry.personalRecords ?? []).map(record => ({ entry, record })))
     .sort((a, b) => b.record.recordedAtMs - a.record.recordedAtMs);
   return <>
-    {(visible('grouping') || visible('offset') || visible('general_score') || visible('stability') || visible('progress_score')) && <>
-      {geometry ? <>
-        {(visible('grouping') || visible('offset') || visible('general_score') || visible('stability') || visible('progress_score')) && <section className="report-metrics-card progress-aggregate-card">
-          <h3>Кучность и эффективность</h3><p className="report-metrics-muted">{geometry.label}</p>
-          <dl className="report-metric-grid progress-detail-grid">
-            {visible('grouping') && <><div><dt>RMS внутри занятий</dt><dd>{mm(geometry.withinRms)}</dd></div><div><dt>Общий RMS измеренных занятий</dt><dd>{mm(geometry.pooledRms)}</dd></div>
-              <div><dt>Дрейф центров</dt><dd>{mm(geometry.centerDrift)}</dd></div></>}
-            {visible('offset') && <div><dt>Среднее смещение</dt><dd>{mm(geometry.meanShift)}</dd></div>}
-            {visible('stability') && <div><dt>Стабильность</dt><dd>{pct(geometry.stability)}</dd></div>}
-            {visible('general_score') && <div><dt>Средний CG3</dt><dd>{pct(geometry.cg3)}</dd></div>}
-            {visible('progress_score') && <div><dt>Средний PG1</dt><dd>{pct(geometry.pg1)}</dd></div>}
-          </dl>
-          {visible('grouping') && visible('volume') && <small className="report-metrics-muted">RMS: {geometry.known} из {geometry.arrows} стрел · {geometry.measuredSessions} из {geometry.sessions} занятий. RMS внутри занятий не включает дрейф центров.</small>}
-          {visible('offset') && visible('volume') && <small className="report-metrics-muted">Смещение: {geometry.offsetKnown} из {geometry.arrows} стрел · {geometry.offsetSessions} из {geometry.sessions} занятий.</small>}
-        </section>}
-      </> : <section className="report-metrics-card progress-aggregate-card"><h3>Кучность и эффективность</h3><p className="report-metrics-muted">Выбери сопоставимые условия в критериях прогресса, чтобы сравнить кучность и эффективность.</p></section>}
-    </>}
     {visible('hit_map') && firstConditions && <TrainingHitMap aggregate relativeMap={!geometry} conditions={mixedProfiles
       ? { ...firstConditions, targetProfileId: 'practice-full-10-v1' } : firstConditions}
-      key={mixedProfiles ? 'mixed-targets' : firstConditions.targetProfileId} series={[{ id: 1, round: 1, number: 1, shots: totals.shots }]} />}
+      key={mixedProfiles ? 'mixed-targets' : firstConditions.targetProfileId}
+      series={totals.series.map((series, index) => ({ ...series, id: index + 1, round: 1, number: index + 1 }))} />}
     {(visible('distribution') || visible('zone_trend')) && <section className="report-metrics-card progress-aggregate-card">
       <h3>Распределение попаданий</h3>
-      {visible('distribution') && <><div className="shot-distribution-views" role="group" aria-label="Вид распределения">
+      {visible('distribution') && <div className="shot-distribution-views design-segments" role="group" aria-label="Вид распределения">
         {(['mosaic','pie'] as const).map(value => <button key={value} type="button" aria-pressed={distributionView === value}
           onClick={() => void update({ ...preferences, statisticsView: { ...preferences.statisticsView, distributionView: value } })}>{value === 'mosaic' ? 'Мозаика' : 'Круговая'}</button>)}
-      </div><ShotDistribution counts={totals.counts} total={totals.arrows} view={distributionView} /></>}
-      {visible('zone_trend') && <dl className="report-metric-grid progress-detail-grid"><div><dt>10 и X</dt><dd>{share(totals.counts[10])}</dd></div><div><dt>10 + 9</dt><dd>{share(totals.counts[10] + totals.counts[9])}</dd></div><div><dt>Промахи</dt><dd>{share(totals.counts[0])}</dd></div></dl>}
+      </div>}
+      <ShotDistribution counts={totals.counts} total={totals.arrows} view={distributionView}
+        showShares={visible('zone_trend')} showChart={visible('distribution')}
+        lineCuts={visible('distribution') && distributionView === 'mosaic' ? distributionLineCuts(totals.series) : undefined} />
+      {visible('zone_trend') && <dl className="report-metric-grid progress-detail-grid"><div><dt>Промахи</dt><dd>{share(totals.counts[0])}</dd></div></dl>}
     </section>}
     {visible('norms') && <section className="report-metrics-card progress-aggregate-card"><h3>Лучшие выполненные нормативы</h3>
       {ranks.length ? ranks.map(({ entry, rank }) => <button type="button" key={rank.evaluation.exercise.id} className="progress-summary-row" onClick={() => onOpen(entry.id)}>

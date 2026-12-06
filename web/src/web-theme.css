@@ -1,4 +1,4 @@
-/* FableTheme.kt uses separate colors for highlighted text and filled actions. */
+/* FableShot DESIGN-SYSTEM-1.0 */
 html[data-theme-appearance] {
   /* Competition gold is independent of the selected theme's action accent. */
   --tournament-gold: light-dark(#805300, #ffe09a);
@@ -8,12 +8,27 @@ html[data-theme-appearance] {
   --analytics-yellow: light-dark(#986500, #f8d45d);
   --analytics-dot: light-dark(#f5bc29, #f8d45d);
   --analytics-wash: light-dark(#fff6d8, #3c321b);
+  --chart-series: light-dark(#496411, #c6f43d);
   --score-ten: #ffe15d;
   --score-ten-glow: #ffc6438c;
   color: var(--ink);
   background: var(--app-bg);
   font-variant-numeric: tabular-nums;
   --text: var(--ink);
+  --card-radius: 20px;
+  --sheet-radius: 24px;
+  --control-radius: 14px;
+  --tap-size: 44px;
+  --glyph-size: 26px;
+  --control-height: 48px;
+  --footer-height: 56px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --action: #c6f43d;
+  --on-action: #000;
   --surface-variant: var(--raised);
   --accent-line: color-mix(in srgb, var(--accent) 58%, transparent);
   --accent-wash: color-mix(in srgb, var(--accent) 8%, transparent);
@@ -51,19 +66,25 @@ html[data-theme-appearance="dark"] {
 }
 html[data-theme-appearance="dark"] {
   color-scheme: dark;
-  --ink: #f2f6ed;
-  --muted: #b1bcaf;
-  --edge: #3d4b40;
+  --app-bg: #101610;
+  --surface: #1a231c;
+  --raised: #202c22;
+  --ink: #f2f6ee;
+  --muted: #b8c4b9;
+  --edge: #344238;
   --info: #8dd7ea;
   --gold: #ffd882;
   --danger: #ffd8d1;
   --warning: #ffd8b5;
-  --on-accent: #17220d;
-  --on-action: #14200d;
+  --accent: var(--accent-dark, #c6f43d);
+  --on-accent: var(--on-accent-dark, #000);
 }
 html[data-theme-appearance="light"] {
   color-scheme: light;
   --tournament-gradient: linear-gradient(125deg, #fff8df 0%, #f9e5ad 52%, #fffbeb 100%);
+  --app-bg: #f4f6f1;
+  --surface: #fff;
+  --raised: #e9eee3;
   --ink: #17221b;
   --muted: #59675c;
   --edge: #d7dfd4;
@@ -71,32 +92,9 @@ html[data-theme-appearance="light"] {
   --gold: #966500;
   --danger: #9b2e2b;
   --warning: #884013;
-  --on-accent: #fff;
-  --on-action: #fff;
+  --accent: var(--accent-light, #496411);
+  --on-accent: var(--on-accent-light, #fff);
 }
-html[data-theme-style="sport"] { --card-radius: 24px; --action: #c6f43d; --on-action: #14200d; }
-html[data-theme-style="pop"] { --card-radius: 28px; }
-html[data-theme-style="minimal"] { --card-radius: 18px; }
-
-html[data-theme-style="sport"][data-theme-appearance="dark"] {
-  --app-bg: #101610; --surface: #1a231c; --raised: #263129; --accent: #c6f43d;
-}
-html[data-theme-style="sport"][data-theme-appearance="light"] {
-  --app-bg: #f4f6f1; --surface: #fff; --raised: #e9eee3; --accent: #496411;
-}
-html[data-theme-style="pop"][data-theme-appearance="dark"] {
-  --app-bg: #181023; --surface: #291d39; --raised: #3a294c; --accent: #ceb2ff; --action: #caabff;
-}
-html[data-theme-style="pop"][data-theme-appearance="light"] {
-  --app-bg: #faf6ff; --surface: #fff; --raised: #f0e7fc; --accent: #6033ac; --action: #6033ac;
-}
-html[data-theme-style="minimal"][data-theme-appearance="dark"] {
-  --app-bg: #0d131e; --surface: #182131; --raised: #233046; --accent: #9cbdff; --action: #91b5ff;
-}
-html[data-theme-style="minimal"][data-theme-appearance="light"] {
-  --app-bg: #f7f9fc; --surface: #fff; --raised: #ecf1f8; --accent: #195be7; --action: #195be7;
-}
-
 /* Screens that still declare their old Sport palette explicitly. */
 html[data-theme-appearance] .primary,
 html[data-theme-appearance] .mytargets-import .mytargets-apply { background: var(--action); color: var(--on-action); }
@@ -112,25 +110,16 @@ html[data-theme-appearance] .journal-home-edit { color: var(--ink); }
 html[data-theme-appearance] .journal-home-edit:active { background: var(--accent-wash); }
 html[data-theme-appearance] :is(.tile-heading strong, .journal-home-totals strong, .journal-tab-card-result > span:first-child strong,
   .practice-timer-badge .timer-clock, .report-metrics-score strong, .report-metrics-muted strong) { color: var(--ink); }
-html[data-theme-appearance] :is(.journal-timeline, .journal-timeline-point)::before { border-color: var(--accent-line); }
-html[data-theme-appearance] .journal-timeline::after { color: var(--accent-line); border-color: var(--accent-line); }
-html[data-theme-appearance] .journal-timeline-point::before { background: var(--accent-line); }
-html[data-theme-appearance] :is(.journal-timeline-entry:last-child button, .stage-tile, .target-profile-option[aria-pressed="true"]) { border-color: var(--accent-line); }
 
-html[data-theme-appearance] :is(.training-controls, .lens, .preference-switch, .condition-number-choices button[aria-pressed="true"], .condition-tabs button[aria-pressed="true"]) { background: var(--raised); }
+html[data-theme-appearance] :is(.training-controls, .lens) { background: var(--raised); }
 html[data-theme-appearance] .zoom { background: color-mix(in srgb, var(--surface) 93%, transparent); }
 html[data-theme-appearance] :is(.lens, .arrow-slot) { border-color: var(--edge); }
 html[data-theme-appearance] .arrow-entered { border-color: var(--muted); }
 html[data-theme-appearance] .arrow-entering { border-color: var(--accent); animation-name: theme-arrow-entering; }
 @keyframes theme-arrow-entering { from { border-color: var(--muted); } }
-html[data-theme-appearance] :is(.condition-number-choices button[aria-pressed="true"], .condition-tabs button[aria-pressed="true"]) { color: var(--ink); }
 html[data-theme-appearance] :is(.condition-input > span, .technique-window, .technique-field > span, .technique-footer) { background: var(--app-bg); }
 html[data-theme-appearance] :is(.condition-sheet .condition-input > span, .technique-sheet .technique-field > span) { background: var(--surface); }
 html[data-theme-appearance] .sheet-handle { background: var(--muted); }
-html[data-theme-appearance] .preference-switch { border-color: var(--muted); }
-html[data-theme-appearance] .preference-switch span { background: var(--muted); }
-html[data-theme-appearance] .preference-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
-html[data-theme-appearance] .preference-switch[aria-checked="true"] span { background: var(--on-accent); }
 html[data-theme-appearance] :is(.rank-next strong, .rank-scale__threshold--next) { color: var(--info); }
 html[data-theme-appearance] :is(.archive-reset, .assigned-ranks-form [role="alert"], .conditions-error, .diary-notes-grid [role="alert"],
   .diary-notes-grid .diary-notes-danger, .equipment-catalog-error, .equipment-catalog-form [role="alert"], .equipment-error,
@@ -143,45 +132,461 @@ html[data-theme-appearance] .journal-tab-history-card.is-deleted { background: v
 
 html[data-theme-appearance] :is(.archive-panel, .equipment-catalog-card, .journal-home-hero, .journal-home-card, .journal-tab-panel,
   .numbered-arrow-analysis, .report-metrics-card, .statistics-settings-section, .technique-card, .training-hit-map, .training-mean) { border-radius: var(--card-radius); }
-html[data-theme-appearance] :is(.condition-sheet, .equipment-sheet, .practice-timer-sheet, .rank-dialog, .stage-picker, .technique-sheet) {
-  border-radius: calc(var(--card-radius) + 4px) calc(var(--card-radius) + 4px) 0 0;
+html[data-theme-appearance] :is(.condition-sheet:not(.room-fullscreen), .equipment-sheet, .practice-timer-sheet, .rank-dialog, .stage-picker, .technique-sheet) {
+  border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
 }
 
-.web-theme-settings { display: grid; gap: 18px; }
-.web-theme-settings fieldset { margin: 0; min-width: 0; padding: 0; border: 0; }
-.web-theme-settings legend { margin-bottom: 8px; padding: 0; font-size: 15px; font-weight: 700; }
-.web-theme-styles { display: grid; gap: 8px; }
-.web-theme-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.web-theme-style, .web-theme-mode { position: relative; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 14px; background: var(--surface); font-size: 13px; font-weight: 700; cursor: pointer; }
-.web-theme-style { min-height: 66px; padding-inline: 14px; border-radius: var(--card-radius); font-size: 1rem; }
-.web-theme-style-name { flex: 1; }
-.web-theme-selected { flex: none; color: var(--accent); visibility: hidden; }
-.web-theme-style:has(:checked) .web-theme-selected { visibility: visible; }
-.web-theme-mode { justify-content: center; text-align: center; }
-.web-theme-style:has(:checked), .web-theme-mode:has(:checked) { box-shadow: inset 0 0 0 1px var(--accent); border-color: var(--accent); }
-.web-theme-style:has(:focus-visible), .web-theme-mode:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.web-theme-settings fieldset:disabled label { opacity: .55; cursor: default; }
-.web-theme-settings input { width: 100%; height: 100%; margin: 0; position: absolute; inset: 0; opacity: 0; cursor: inherit; }
-.web-theme-swatch { display: grid; place-items: center; width: 56px; height: 40px; border-radius: 10px; flex: none; color: #172419; }
-.web-theme-swatch[data-swatch="sport"] { background: #c6f43d; }
-.web-theme-swatch[data-swatch="pop"] { background: #c2a0ff; border-radius: 14px; }
-.web-theme-swatch[data-swatch="minimal"] { background: #4d86f7; }
-/* Sport and Pop share a curved field of light on prominent surfaces. */
-html[data-theme-style="sport"] { --flare: #c6f43d; --flare-secondary: #26cb8b; --flare-ink: #14200d; }
-html[data-theme-style="pop"] { --flare: #ceb1ff; --flare-secondary: #ff91d3; --flare-ink: #271337; }
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) {
-  --geometry-line: color-mix(in srgb, var(--accent) 15%, transparent);
-  --geometry-wash: color-mix(in srgb, var(--accent) 6%, transparent);
-  --highlight-field: radial-gradient(ellipse at 105% -35%, color-mix(in srgb, var(--flare) 26%, transparent), transparent 68%),
-    radial-gradient(ellipse at 16% 118%, color-mix(in srgb, var(--flare-secondary) 18%, transparent), transparent 72%);
+/* Shared control styles, including existing screen classes with the same role. */
+html[data-theme-appearance] #root :is(.icon-button:not(.notebook-add):not(.equipment-catalog-add),
+  .help-icon, .preference-help, .diary-note-importance-help, .progress-timeline-help,
+  .training-mean-help, .journal-home-edit, .journal-home-mini, .equipment-icon, .target-guide-button) {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--tap-size);
+  height: var(--tap-size);
+  min-width: var(--tap-size);
+  min-height: var(--tap-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  box-shadow: none;
 }
-html:is([data-theme-style="sport"], [data-theme-style="pop"])[data-theme-appearance] :is(.primary, .mytargets-import .mytargets-apply) {
-  background: radial-gradient(ellipse at 101% -48%, var(--flare-secondary), transparent 76%), var(--flare);
-  color: var(--flare-ink);
+html[data-theme-appearance] #root .target-guide-button[data-highlight] { display: inline-flex; width: auto; gap: var(--space-1); }
+html[data-theme-appearance] #root :is(.icon-button, .progress-timeline-help, .target-guide-button,
+  .journal-home-edit, .journal-home-mini, .room-viewer-back, .equipment-icon) > svg {
+  width: var(--glyph-size);
+  height: var(--glyph-size);
+  transition: transform 120ms ease-out;
+}
+html[data-theme-appearance] #root :is(.icon-button, .progress-timeline-help, .target-guide-button,
+  .journal-home-edit, .journal-home-mini, .room-viewer-back, .equipment-icon):active:not(:disabled) > svg { transform: scale(var(--icon-press-scale, .92)); }
+html[data-theme-appearance] #root :is(.icon-button, .progress-timeline-help)[aria-pressed="true"],
+html[data-theme-appearance] #root :is(.progress-filter-icon[data-active="true"], .room-filter-button[data-active="true"], .history-tools [data-has-filters]) {
+  color: var(--accent);
+  position: relative;
+}
+html[data-theme-appearance] #root :is(.progress-filter-icon[data-active="true"], .room-filter-button[data-active="true"], .history-tools [data-has-filters])::after {
+  content: '';
+  position: absolute;
+  inset: 7px 6px auto auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+html[data-theme-appearance] #root :is(.help-icon, .preference-help, .diary-note-importance-help, .training-mean-help,
+  .progress-timeline-help:not(:has(svg))) {
+  font-weight: 750;
+  line-height: 1;
+  color: var(--muted);
+}
+html[data-theme-appearance] #root :is(.help-icon, .preference-help, .diary-note-importance-help, .training-mean-help,
+  .progress-timeline-help:not(:has(svg))) > .design-help-glyph {
+  display: grid;
+  place-items: center;
+  width: var(--glyph-size);
+  height: var(--glyph-size);
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  transition: transform 120ms ease-out;
+}
+html[data-theme-appearance] #root button:active:not(:disabled) > .design-help-glyph { transform: scale(var(--icon-press-scale, .92)); }
+
+html[data-theme-appearance] #root :is(.primary, .web-onboard-outline, .confirm-actions button, .room-pill,
+  .training-actions .miss, .mytargets-import .mytargets-apply) {
+  min-height: var(--control-height);
+  border-radius: var(--control-radius);
+}
+html[data-theme-appearance] #root :is(.primary, .notebook-header .notebook-add, .equipment-catalog-add,
+  .mytargets-import .mytargets-apply) {
   border-color: transparent;
+  background: var(--action);
+  color: var(--on-action);
 }
-html:is([data-theme-style="sport"], [data-theme-style="pop"])[data-theme-appearance] .report-metrics-result {
-  background: var(--highlight-field), var(--raised);
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--edge));
+html[data-theme-appearance] #root :is(.notebook-header .notebook-add, .equipment-catalog-add) {
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+  border-radius: var(--control-radius);
+  font-size: var(--glyph-size);
 }
-.web-theme-style-name small { display: block; color: var(--muted); font-size: .75rem; font-weight: 400; line-height: 1.25; }
+html[data-theme-appearance] #root :is(.training-actions, .conditions-footer, .technique-footer,
+  .web-onboard-actions, .round-options, .progress-filter-actions) > .primary,
+html[data-theme-appearance] #root .journal-home-primary { min-height: var(--footer-height); }
+html[data-theme-appearance] #root :is(.confirm-actions button:not(.primary), .room-pill) {
+  background: var(--raised);
+  border-color: var(--edge);
+}
+html[data-theme-appearance] #root :is(.web-onboard-outline, .training-actions .miss) {
+  background: transparent;
+  border-color: var(--edge);
+}
+html[data-theme-appearance] #root :is(.text-action, .technique-text-button, .web-onboard-link) {
+  color: var(--accent);
+  text-decoration: none;
+}
+html[data-theme-appearance] #root :is(.diary-notes-grid .diary-notes-danger, .archive-reset, .technique-danger) {
+  color: var(--danger);
+}
+
+html[data-theme-appearance] #root :is(.settings-glyph, .settings-entry[data-tone="danger"] .settings-glyph) {
+  width: var(--glyph-size);
+  height: var(--glyph-size);
+  background: transparent;
+}
+html[data-theme-appearance] #root :is(.settings-glyph svg, .settings-entry > svg) {
+  width: var(--glyph-size);
+  height: var(--glyph-size);
+}
+html[data-theme-appearance] #root :is(.journal-tab-history-card, .notebook-note, .tournament-card, .tournament-start,
+  .equipment-card, .room-standing-cards li) { border-radius: var(--card-radius); }
+
+html[data-theme-appearance] #root :is(.choice-picker-trigger, .condition-input > span, .technique-field > span,
+  .notebook-search input, .equipment-catalog-search input, .equipment-catalog-form input, .equipment-catalog-form select,
+  .history-filter-fields select, .history-filter-fields input[type="date"], .history-tools input,
+  .progress-filter-dates input, .room-leaderboard-filters select, .tournament-form input:not([type="checkbox"]),
+  .tournament-form select, .diary-notes-grid input:not([type="checkbox"]), .equipment-field input, .technique-selector) {
+  min-height: var(--control-height);
+  border-radius: var(--control-radius);
+}
+html[data-theme-appearance] #root :is(.choice-picker-trigger, .notebook-search input, .equipment-catalog-search input,
+  .equipment-catalog-form input, .equipment-catalog-form select, .history-filter-fields input, .history-tools input,
+  .room-leaderboard-filters select, .tournament-form input, .tournament-form select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .technique-chip, .technique-version-chip,
+  .notebook-filters button, .history-period-options button, .condition-number-choices button, .progress-filter-periods button,
+  .equipment-catalog-tabs button, .equipment-catalog-archive-filter) {
+  min-height: 40px;
+  border-radius: 999px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+}
+html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .technique-chip, .notebook-filters button,
+  .history-period-options button, .condition-number-choices button, .progress-filter-periods button,
+  .equipment-catalog-tabs button, .equipment-catalog-archive-filter)[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-wash);
+  border-color: var(--accent);
+}
+html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .technique-chip,
+  .history-period-options button, .condition-number-choices button, .progress-filter-periods button,
+  .equipment-catalog-tabs button, .equipment-catalog-archive-filter)[aria-pressed]::before {
+  content: '';
+  display: inline-block;
+  box-sizing: border-box;
+  width: 9px;
+  height: 5px;
+  margin-inline-end: 5px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-2px) rotate(-45deg);
+  visibility: hidden;
+}
+html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .technique-chip,
+  .history-period-options button, .condition-number-choices button, .progress-filter-periods button,
+  .equipment-catalog-tabs button, .equipment-catalog-archive-filter)[aria-pressed="true"]::before {
+  visibility: visible;
+}
+
+/* The same track works on a switch button and on a switch's decorative child. */
+html[data-theme-appearance] #root .preference-switch {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  padding: 3px;
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  background: var(--raised);
+  transition: background-color 220ms ease, border-color 220ms ease;
+}
+html[data-theme-appearance] #root .preference-switch > span {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--muted);
+  transform: translateX(0);
+  transition: transform 220ms ease, background-color 220ms ease;
+}
+html[data-theme-appearance] #root :is(.preference-switch[aria-checked="true"], [role="switch"][aria-checked="true"] .preference-switch) {
+  background: var(--action);
+  border-color: var(--action);
+}
+html[data-theme-appearance] #root :is(.preference-switch[aria-checked="true"], [role="switch"][aria-checked="true"] .preference-switch) > span {
+  background: var(--on-action);
+  transform: translateX(calc(var(--switch-direction, 1) * 20px));
+}
+html[data-theme-appearance] #root .preference-switch:dir(rtl) > span { --switch-direction: -1; }
+html[data-theme-appearance] #root .preference-row--with-help { grid-template-columns: minmax(0, 1fr) var(--tap-size) 52px; }
+
+/* The indicator is decorative. Native radios and existing toggle buttons own selection. */
+html[data-theme-appearance] #root .design-segments {
+  --segment-count: 2;
+  --segment-index: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--segment-count), minmax(0, 1fr));
+  position: relative;
+  isolation: isolate;
+  gap: 0;
+  padding: 3px;
+  border: 1px solid var(--edge);
+  border-radius: var(--control-radius);
+  background: var(--raised);
+}
+html[data-theme-appearance] #root .design-segments.design-segments-three { --segment-count: 3; }
+.design-segments::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / var(--segment-count));
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  translate: calc(var(--segment-index) * 100%);
+  transition: translate 220ms ease;
+}
+html[data-theme-appearance] #root .design-segments:has(> :nth-child(2):is([aria-pressed="true"], :has(:checked))) { --segment-index: 1; }
+html[data-theme-appearance] #root .design-segments:has(> :nth-child(3):is([aria-pressed="true"], :has(:checked))) { --segment-index: 2; }
+html[data-theme-appearance] #root .design-segments > :is(button, label) {
+  position: relative;
+  min-width: 0;
+  min-height: var(--tap-size);
+  padding: 4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font-size: .8125rem;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-theme-appearance] #root .design-segments > :is([aria-pressed="true"], :has(:checked)) { color: var(--accent); font-weight: 800; }
+html[data-theme-appearance] #root .design-segments > button:focus-visible { z-index: 1; }
+
+.web-theme-settings { display: grid; gap: var(--space-4); min-width: 0; }
+.web-theme-settings fieldset { margin: 0; min-width: 0; padding: 0; border: 0; }
+.web-theme-settings legend { margin-bottom: var(--space-2); padding: 0; font-size: .9375rem; font-weight: 750; }
+.web-theme-accent-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-2); }
+.web-theme-accent-heading output { font-weight: 750; }
+.web-theme-swatches {
+  display: grid;
+  justify-content: start;
+  grid-template-columns: repeat(4, minmax(var(--tap-size), 1fr));
+  max-width: calc(4 * (var(--tap-size) + var(--space-2)));
+}
+@media (min-width: 420px) {
+  .web-theme-swatches { grid-template-columns: repeat(8, minmax(var(--tap-size), 1fr)); max-width: calc(8 * (var(--tap-size) + var(--space-2))); }
+}
+.web-theme-swatch-option { position: relative; display: grid; place-items: center; min-height: var(--tap-size); cursor: pointer; }
+.web-theme-swatch {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.web-theme-swatch svg { width: 21px; height: 21px; visibility: hidden; }
+.web-theme-swatch-option:has(:checked) .web-theme-swatch { outline: 2px solid var(--ink); outline-offset: 2px; }
+.web-theme-swatch-option:has(:checked) svg { visibility: visible; }
+.web-theme-settings input[type="radio"] { appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: inherit; }
+.web-theme-settings label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.web-theme-settings fieldset:disabled label { opacity: .55; cursor: default; }
+.web-theme-custom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2); margin-block: var(--space-2); }
+.web-theme-custom label { display: grid; gap: var(--space-1); min-width: 0; font-size: .8125rem; color: var(--muted); }
+.web-theme-custom input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 6px var(--space-3);
+  border: 1px solid var(--edge);
+  border-radius: var(--control-radius);
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  font-size: 1rem;
+}
+.web-theme-custom input[type="color"] { height: var(--control-height); padding: 6px; }
+.web-theme-custom input[aria-invalid="true"] { border-color: var(--danger); }
+.web-theme-hex-error { margin: 0 0 var(--space-2); font-size: .8125rem; color: var(--danger); }
+.web-theme-preview {
+  display: grid;
+  gap: var(--space-2);
+  --accent: var(--accent-dark);
+  --on-accent: var(--on-accent-dark);
+  --accent-line: color-mix(in srgb, var(--accent) 58%, transparent);
+  --accent-wash: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+html[data-theme-appearance="light"] .web-theme-preview {
+  --accent: var(--accent-light);
+  --on-accent: var(--on-accent-light);
+}
+.web-theme-preview .report-metrics-result { border-color: var(--accent-line); }
+@media (forced-colors: active) {
+  .design-segments::before { border-color: Highlight; }
+  .web-theme-swatch { forced-color-adjust: none; }
+  .web-theme-swatch-option:has(:checked) .web-theme-swatch { outline-color: Highlight; }
+}
+html[data-motion="off"] { --control-motion: 0ms; --icon-press-scale: 1; }
+@media (prefers-reduced-motion: reduce) { html { --control-motion: 0ms; --icon-press-scale: 1; } }
+html[data-theme-appearance] #root .preference-switch,
+html[data-theme-appearance] #root .preference-switch > span,
+html[data-theme-appearance] #root .design-segments::before { transition-duration: var(--control-motion, 220ms); }
+html[data-theme-appearance] #root :is(.icon-button, .progress-timeline-help, .target-guide-button,
+  .journal-home-edit, .journal-home-mini, .room-viewer-back, .equipment-icon) > svg,
+html[data-theme-appearance] #root button > .design-help-glyph { transition-duration: var(--control-motion, 120ms); }
+
+/* Both directions reveal the new appearance above the existing snapshot. */
+html[data-theme-reveal]::view-transition { pointer-events: none; }
+html[data-theme-reveal]::view-transition-group(root) { animation: none; }
+html[data-theme-reveal]::view-transition-image-pair(root) { isolation: isolate; }
+html[data-theme-reveal]::view-transition-old(root) { animation: none; mix-blend-mode: normal; z-index: 0; }
+html[data-theme-reveal]::view-transition-new(root) {
+  animation: theme-reveal 460ms cubic-bezier(.22, .61, .36, 1) both;
+  mix-blend-mode: normal;
+  z-index: 1;
+}
+@keyframes theme-reveal {
+  from { clip-path: circle(0 at var(--theme-reveal-x) var(--theme-reveal-y)); }
+  to { clip-path: circle(var(--theme-reveal-radius) at var(--theme-reveal-x) var(--theme-reveal-y)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-reveal]::view-transition-new(root) { animation: none; }
+}
+html[data-motion="off"][data-theme-reveal]::view-transition-new(root) { animation: none; }
+
+.web-theme-settings .web-theme-controls {
+  min-inline-size: 0;
+  border: 1px solid var(--edge);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  container-type: inline-size;
+}
+.web-theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--tap-size);
+  padding: var(--space-2) var(--space-3);
+}
+.web-theme-row small {
+  display: block;
+  color: var(--muted);
+  font-size: .8125rem;
+}
+.web-theme-toggle {
+  position: relative;
+  flex: 0 0 80px;
+  min-height: var(--tap-size);
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: linear-gradient(120deg, var(--accent-wash), var(--raised));
+  color: var(--accent);
+}
+.web-theme-toggle-thumb {
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--accent-line);
+  background: var(--surface);
+  transition: translate var(--control-motion, 220ms) ease;
+}
+.web-theme-toggle[aria-checked="true"] .web-theme-toggle-thumb { translate: 36px; }
+.web-theme-toggle-thumb svg {
+  grid-area: 1 / 1;
+  width: 21px;
+  height: 21px;
+  transition: opacity var(--control-motion, 220ms) ease, transform var(--control-motion, 220ms) ease;
+}
+.web-theme-toggle .web-theme-moon,
+.web-theme-toggle[aria-checked="true"] .web-theme-sun { opacity: 0; transform: scale(.65) rotate(-35deg); }
+.web-theme-toggle[aria-checked="true"] .web-theme-moon { opacity: 1; transform: none; }
+.web-theme-editor {
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+  font: inherit;
+}
+.web-theme-current-accent { display: flex; align-items: center; gap: var(--space-2); }
+.web-theme-current-accent .web-theme-swatch { flex: 0 0 18px; width: 18px; height: 18px; }
+.web-theme-current-accent svg { flex: 0 0 20px; width: 20px; height: 20px; color: var(--muted); }
+.web-theme-editor[aria-expanded="true"] svg { rotate: 180deg; }
+.web-theme-accent-panel { padding: 0 var(--space-3) var(--space-2); }
+.web-theme-accent-panel .web-theme-swatches {
+  max-width: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: var(--space-1);
+}
+@container (min-width: 380px) {
+  .web-theme-accent-panel .web-theme-swatches { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
+.web-theme-accent-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--tap-size) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.web-theme-accent-tools .web-theme-rainbow { grid-column: 2; grid-row: 1; justify-self: center; }
+.web-theme-accent-tools .web-theme-hex-toggle { grid-column: 3; grid-row: 1; justify-self: end; }
+.web-theme-accent-tools .web-theme-hex-field { grid-column: 1 / -1; justify-self: end; }
+.web-theme-rainbow {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--tap-size);
+  height: var(--tap-size);
+  cursor: pointer;
+}
+.web-theme-rainbow::before {
+  content: '';
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  background: conic-gradient(#ff91c4, #ffca62, #c6f43d, #43d9db, #bc9bff, #ff91c4);
+}
+.web-theme-rainbow input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  padding: 0;
+  cursor: inherit;
+}
+.web-theme-hex-toggle, .web-theme-hex-field {
+  min-height: var(--tap-size);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--edge);
+  border-radius: var(--control-radius);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+}
+.web-theme-hex-field { width: 9ch; font-size: 1rem; text-transform: uppercase; }
+.web-theme-hex-field[aria-invalid="true"] { border-color: var(--danger); }
+.web-theme-accent-panel .web-theme-hex-error { margin: var(--space-1) 0 0; }
+.web-theme-controls :is(button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  .web-theme-rainbow::before { forced-color-adjust: none; }
+}

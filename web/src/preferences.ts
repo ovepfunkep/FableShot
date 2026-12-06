@@ -3,12 +3,12 @@ import { isDisabledStatistics, isReportOrder } from './statistics-visibility.ts'
 import type { ReportBlock, StatisticFeature } from './statistics-visibility.ts';
 import { isRankAssignments } from './assigned-ranks.ts';
 import type { RankAssignment } from './assigned-ranks.ts';
-import { isThemeMode, isThemeStyle } from './web-theme.ts';
+import { isThemeAccent, isThemeMode, isThemeStyle } from './web-theme.ts';
 import type { ThemeMode, ThemeStyle } from './web-theme.ts';
 import type { TargetSpot } from './target.ts';
 import type { ReportComposition } from './report-composition.ts';
 
-export const RECENT_PRACTICE_LIMIT = { min: 5, max: 20 };
+const RECENT_PRACTICE_LIMIT = { min: 5, max: 20 };
 export const AIM_SPEED_SETTING = { min: 20, max: 150, default: 40 };
 export const LENS_ZOOM_SETTING = { min: 150, max: 600, default: 375 };
 export type ShotMotionStyle = 'cards' | 'pulse';
@@ -27,6 +27,7 @@ export type TrainingPreferences = {
   realArrowDiameter?: boolean;
   aimSpeedPercent?: number;
   lensZoomPercent?: number;
+  slowAimOnRing?: boolean;
   shotMotionStyle?: ShotMotionStyle;
   scoreFlight?: boolean;
   celebrationEffects?: boolean;
@@ -40,6 +41,7 @@ export type TrainingPreferences = {
   colorTrainingBorders?: boolean;
   statisticsView?: { distributionView?: 'mosaic' | 'pie'; hitMapMode?: 'points' | 'density';
     seriesMetric?: string; progressMetric?: string; progressView?: 'history' | 'compare' };
+  /** Retained for compatibility with existing preferences and archives. */
   recentPracticeLimit?: number;
   homeActivityPeriod?: 0 | 7 | 30 | 365;
   reportOrder?: ReportBlock[];
@@ -50,6 +52,8 @@ export type TrainingPreferences = {
   webReleaseSeen?: number;
   onboardingSeen?: boolean;
   themeStyle?: ThemeStyle;
+  themeAccent?: string;
+  fatigueWarnings?: boolean;
   themeMode?: ThemeMode;
   showAchievementNotices?: boolean;
   showAchievementsDuringInput?: boolean;
@@ -77,6 +81,7 @@ export function valid(value: unknown): value is TrainingPreferences {
       record.aimSpeedPercent >= AIM_SPEED_SETTING.min && record.aimSpeedPercent <= AIM_SPEED_SETTING.max) &&
     (record.lensZoomPercent === undefined || typeof record.lensZoomPercent === 'number' && Number.isInteger(record.lensZoomPercent) &&
       record.lensZoomPercent >= LENS_ZOOM_SETTING.min && record.lensZoomPercent <= LENS_ZOOM_SETTING.max) &&
+    (record.slowAimOnRing === undefined || typeof record.slowAimOnRing === 'boolean') &&
     (record.shotMotionStyle === undefined || record.shotMotionStyle === 'cards' || record.shotMotionStyle === 'pulse') &&
     (record.celebrationEffects === undefined || typeof record.celebrationEffects === 'boolean') &&
     (record.scoreFlight === undefined || typeof record.scoreFlight === 'boolean') &&
@@ -98,6 +103,8 @@ export function valid(value: unknown): value is TrainingPreferences {
     (record.showAchievementsDuringInput === undefined || typeof record.showAchievementsDuringInput === 'boolean') &&
     (record.trainingOnLockScreen === undefined || typeof record.trainingOnLockScreen === 'boolean') &&
     (record.themeStyle === undefined || isThemeStyle(record.themeStyle)) &&
+    (record.themeAccent === undefined || isThemeAccent(record.themeAccent)) &&
+    (record.fatigueWarnings === undefined || typeof record.fatigueWarnings === 'boolean') &&
     (record.themeMode === undefined || isThemeMode(record.themeMode)) &&
     (record.webReleaseSeen === undefined || typeof record.webReleaseSeen === 'number' && Number.isSafeInteger(record.webReleaseSeen) && record.webReleaseSeen > 0) &&
     (record.shootingBaseMinutes === undefined || typeof record.shootingBaseMinutes === 'number' && Number.isInteger(record.shootingBaseMinutes) &&

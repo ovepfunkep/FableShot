@@ -85,7 +85,7 @@
 .journal-home-conditions svg { width: 18px; height: 18px; }
 .journal-home-conditions dd { margin: 0; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
 .journal-home-conditions .home-kit-info { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.home-arrow-diameter { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; border: 0; background: none; color: inherit; font: inherit; padding: 0; min-height: 32px; text-decoration: underline dotted; text-underline-offset: 4px; }
+.home-arrow-diameter { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; border: 0; background: none; color: var(--muted); font: inherit; padding: 0; min-height: 32px; text-decoration: underline dotted; text-underline-offset: 4px; }
 .journal-home-history, .journal-home-arrows { color: inherit; font: inherit; text-align: left; }
 
 .journal-home-primary { display: flex; align-items: center; justify-content: center; gap: 8px; }
@@ -105,6 +105,35 @@
 .journal-home-practice h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; font-size: 16px; }
 .journal-home-practice p { margin: 0; color: var(--muted); font-size: 12px; }
 
+/* One contextual observation replaces the redundant lifetime counters. */
+.journal-home-insight {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start;
+  width: 100%; padding: 16px; text-align: start; color: var(--ink);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--accent) 6%, var(--surface)), var(--surface) 72%);
+}
+.journal-home-insight[data-kind="empty"] { grid-template-columns: auto minmax(0, 1fr); }
+.journal-home-insight:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.home-insight-symbol { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 11%, var(--raised)); }
+.home-insight-copy { display: grid; min-width: 0; gap: 5px; }
+.home-insight-copy > small { color: var(--accent); font-size: .75rem; font-weight: 600; }
+.home-insight-copy > strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; font-size: 1.05rem; line-height: 1.25; }
+.home-insight-copy > span:not(.home-insight-measure) { color: var(--muted); font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
+.journal-home-insight > svg { align-self: center; width: 18px; height: 18px; color: var(--muted); }
+.home-insight-measure { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 10px;
+  margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--edge); }
+.home-insight-measure > span { font-size: .75rem; color: var(--muted); }
+.home-insight-measure > b { font-size: 1.2rem; font-variant-numeric: tabular-nums; color: var(--accent); }
+.home-insight-measure > b[data-tone="negative"] { color: var(--muted); }
+.home-insight-detail { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.home-insight-detail > small { color: var(--muted); }
+.home-insight-detail > p { white-space: pre-wrap; margin: 0; }
+@media (max-width: 359px) {
+  .journal-home-insight { gap: 9px; padding: 13px; }
+  .home-insight-symbol { width: 36px; height: 36px; border-radius: 12px; }
+}
+
 .journal-timeline {
   --timeline-card-width: min(100px, calc(var(--card-share) - var(--card-gap)));
   --timeline-axis: 27px;
@@ -116,13 +145,13 @@
 }
 
 .journal-timeline-single { height: 88px; }
-.journal-timeline::before, .journal-timeline::after { content: ''; position: absolute; border-color: #c6f43d8c; }
-.journal-timeline::before { inset: var(--timeline-axis) -12px auto 0; border-top: 1px solid #c6f43d8c; }
-.journal-timeline::after { top: calc(var(--timeline-axis) - 3px); right: -12px; width: 6px; height: 6px; border-top: 1px solid; border-right: 1px solid; transform: rotate(45deg); color: #c6f43d8c; }
+.journal-timeline::before, .journal-timeline::after { content: ''; position: absolute; border-color: var(--accent-line); }
+.journal-timeline::before { inset: var(--timeline-axis) -12px auto 0; border-top: 1px solid var(--accent-line); }
+.journal-timeline::after { top: calc(var(--timeline-axis) - 3px); right: -12px; width: 6px; height: 6px; border-top: 1px solid; border-right: 1px solid; transform: rotate(45deg); color: var(--accent-line); }
 .journal-timeline-point { position: absolute; top: 0; width: var(--timeline-card-width); transform: translateX(-50%); text-align: center; --timeline-card-top: 39px; }
 .journal-timeline-entry:nth-child(even) .journal-timeline-point { --timeline-card-top: 93px; }
 .journal-timeline-point::before, .journal-timeline-point::after { content: ''; position: absolute; top: var(--timeline-axis); left: 50%; }
-.journal-timeline-point::before { width: 1px; height: calc(var(--timeline-card-top) - var(--timeline-axis)); background: #c6f43d8c; }
+.journal-timeline-point::before { width: 1px; height: calc(var(--timeline-card-top) - var(--timeline-axis)); background: var(--accent-line); }
 .journal-timeline-point::after { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); transform: translate(-50%, -50%); }
 .journal-timeline-entry:last-child .journal-timeline-point::after { width: 8px; height: 8px; }
 .journal-timeline-point time { display: block; height: 20px; font-size: 12px; font-weight: 700; white-space: nowrap; }
@@ -154,8 +183,34 @@
 .journal-tournament-corner svg { width: 12px; height: 12px; }
 .journal-timeline-secondary { display: flex; justify-content: center; align-items: center; gap: 3px; flex-wrap: wrap; line-height: 1.1; }
 .journal-timeline-secondary em { color: var(--accent); font-size: 9px; font-style: normal; }
-.journal-timeline-entry:last-child button { border-color: #c6f43d8c; }
-.journal-timeline-month { position: absolute; inset: 0 1px auto; padding-inline-start: 3px; overflow: hidden; color: var(--ink); opacity: .19; font-size: 13px; font-weight: 800; text-align: start; text-transform: uppercase; pointer-events: none; }
+.journal-timeline-entry:last-child button { border-color: var(--accent-line); }
+.journal-timeline-month {
+  position: absolute;
+  inset: 0 0 auto;
+  container-type: inline-size;
+  pointer-events: none;
+}
+.journal-timeline-month > span {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  opacity: .22;
+  font-size: clamp(14px, 19cqw, 22px);
+  font-weight: 800;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.journal-timeline-month[data-boundary]::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--timeline-axis) - 5px) auto auto 0;
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--accent);
+  transform: translateX(-50%);
+}
 .journal-timeline-point time { position: relative; z-index: 1; }
 .journal-upcoming { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; text-align: start; }
 .journal-upcoming > svg, .journal-upcoming > b { color: var(--accent); }
@@ -229,72 +284,4 @@
   display: grid; place-items: center; flex: 0 0 44px; height: 44px;
   border: 1px solid var(--edge); border-radius: 14px;
   background: var(--surface); color: var(--accent);
-}
-
-/* The page atmosphere is quieter than the curves on its cards. */
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell {
-  --journal-background-curve: color-mix(in srgb, var(--accent) 5%, transparent);
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="home"] {
-  background-image:
-    radial-gradient(ellipse 115% 52% at 104% 13%, transparent calc(53% - 1px), var(--journal-background-curve) 53%, transparent calc(53% + 1px)),
-    radial-gradient(ellipse 95% 47% at -12% 73%, transparent calc(66% - 1px), var(--journal-background-curve) 66%, transparent calc(66% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell .journal-home-hero {
-  background-image:
-    radial-gradient(ellipse 55% 115% at 100% 57%, transparent calc(34% - 1px), var(--geometry-line) 34%, transparent calc(34% + 1px) calc(53% - 1px), var(--geometry-line) 53%, transparent calc(53% + 1px) calc(73% - 1px), var(--geometry-wash) 73%, transparent calc(73% + 1px)),
-    var(--highlight-field);
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-home-totals .journal-home-arrows {
-  background-image: radial-gradient(ellipse 62% 110% at 111% 105%, transparent calc(62% - 1px), var(--geometry-line) 62%, transparent calc(62% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-home-totals .journal-home-history {
-  background: radial-gradient(ellipse 42% 106% at 105% 0%, transparent calc(48% - 1px), var(--geometry-wash) 48%, transparent calc(48% + 1px) calc(73% - 1px), var(--geometry-line) 73%, transparent calc(73% + 1px)) var(--surface);
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell .journal-home-practice {
-  background-image:
-    radial-gradient(ellipse 55% 62% at -5% 106%, transparent calc(57% - 1px), var(--geometry-wash) 57%, transparent calc(57% + 1px)),
-    radial-gradient(ellipse 65% 60% at 103% -20%, transparent calc(63% - 1px), var(--geometry-line) 63%, transparent calc(63% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell .android-update-banner {
-  background-image: radial-gradient(ellipse 35% 160% at 100% 115%, transparent calc(65% - 1px), var(--geometry-wash) 65%, transparent calc(65% + 1px));
-}
-
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="history"] {
-  background-image:
-    radial-gradient(ellipse 92% 57% at -27% 33%, transparent calc(58% - 1px), var(--journal-background-curve) 58%, transparent calc(58% + 1px)),
-    radial-gradient(ellipse 85% 59% at 110% 88%, transparent calc(53% - 1px), var(--journal-background-curve) 53%, transparent calc(53% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="history"] :is(.journal-tab-history-card, .journal-tab-empty) {
-  background-image:
-    radial-gradient(ellipse 42% 150% at 107% 131%, transparent calc(59% - 1px), var(--geometry-line) 59%, transparent calc(59% + 1px)),
-    radial-gradient(ellipse 55% 120% at 119% 20%, transparent calc(65% - 1px), var(--geometry-wash) 65%, transparent calc(65% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="history"] li:nth-child(even) .journal-tab-history-card {
-  background-image: radial-gradient(ellipse 48% 100% at 111% 1%, transparent calc(55% - 1px), var(--geometry-wash) 55%, transparent calc(55% + 1px) calc(77% - 1px), var(--geometry-line) 77%, transparent calc(77% + 1px));
-}
-
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="progress"] {
-  background-image:
-    radial-gradient(ellipse 114% 62% at 96% -7%, transparent calc(57% - 1px), var(--journal-background-curve) 57%, transparent calc(57% + 1px)),
-    radial-gradient(ellipse 124% 40% at 48% 106%, transparent calc(58% - 1px), var(--journal-background-curve) 58%, transparent calc(58% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="progress"] :is(.journal-tab-metrics, .journal-tab-empty) {
-  background-image: radial-gradient(ellipse 58% 140% at 94% 142%, transparent calc(64% - 1px), var(--geometry-line) 64%, transparent calc(64% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="progress"] .progress-timeline:not(.geometry-trend) {
-  background-image: radial-gradient(ellipse 80% 43% at 114% 110%, transparent calc(64% - 1px), var(--geometry-wash) 64%, transparent calc(64% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="progress"] .geometry-trend {
-  background-image: radial-gradient(ellipse 46% 57% at 101% 105%, transparent calc(43% - 1px), var(--geometry-wash) 43%, transparent calc(43% + 1px) calc(66% - 1px), var(--geometry-line) 66%, transparent calc(66% + 1px));
-}
-
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="equipment"] {
-  background-image: radial-gradient(ellipse 104% 76% at 118% 48%, transparent calc(47% - 1px), var(--journal-background-curve) 47%, transparent calc(47% + 1px) calc(72% - 1px), var(--journal-background-curve) 72%, transparent calc(72% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="equipment"] :is(.equipment-catalog-card, .equipment-catalog-empty) {
-  background-image: radial-gradient(ellipse 45% 150% at 120% 70%, transparent calc(56% - 1px), var(--geometry-line) 56%, transparent calc(56% + 1px) calc(74% - 1px), var(--geometry-wash) 74%, transparent calc(74% + 1px));
-}
-html:is([data-theme-style="sport"], [data-theme-style="pop"]) .journal-shell[data-tab="equipment"] .equipment-catalog-card:nth-child(even) {
-  background-image: radial-gradient(ellipse 49% 130% at 106% -14%, transparent calc(62% - 1px), var(--geometry-line) 62%, transparent calc(62% + 1px) calc(80% - 1px), var(--geometry-wash) 80%, transparent calc(80% + 1px));
 }

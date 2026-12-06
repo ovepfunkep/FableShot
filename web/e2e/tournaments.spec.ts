@@ -16,6 +16,8 @@ test('a future tournament on Home opens only its passport and Back returns to Ho
     ] }));
   });
   await page.goto('./');
+  await expect(page.getByTestId('home-insight')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Ближайший кубок/ })).toBeVisible();
   await page.getByRole('button', { name: /Ближайший кубок/ }).click();
   const passport = page.getByTestId('tournaments-screen');
   await expect(passport.getByRole('heading', { name: 'Паспорт турнира' })).toBeVisible();

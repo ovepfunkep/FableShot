@@ -1,0 +1,40 @@
+.note-impact { overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr); }
+.note-impact .choice-picker-trigger { min-width: 0; width: 100%; }
+.note-impact .choice-picker-trigger > span:first-child,
+.note-impact-event summary > span {
+  display: -webkit-inline-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.note-impact-event { min-width: 0; }
+.note-impact-event summary { cursor: pointer; min-height: 36px; }
+.note-impact-event summary > span { max-width: calc(100% - 1.3em); vertical-align: middle; }
+.note-impact-event p { white-space: pre-wrap; padding-block-start: 4px; }
+.note-impact-controls { display: grid; gap: 6px; }
+.note-impact-controls label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.note-impact-controls input { flex: none; }
+.note-impact-sizes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.note-impact-sizes dd { margin: 0; color: var(--muted); font-size: .8125rem; }
+.note-impact-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.note-impact-table th, .note-impact-table td { padding: 6px 3px; border-block-end: 1px solid var(--edge); text-align: end; }
+.note-impact-table th:first-child { width: 30%; text-align: start; }
+.note-impact-table td[data-tone="positive"] { color: light-dark(#176137, #86dfa4); }
+.note-impact-table td[data-tone="negative"] { color: light-dark(#a02e37, #ffa1a7); }
+.note-impact-direction { display: block; font-size: .85em; }
+.note-impact-coverage, .note-impact-chart figcaption { font-size: .75rem; }
+.note-impact-chart { margin: 0; }
+.note-impact-plot { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 5px; }
+.note-impact-axis { position: relative; display: grid; min-width: 0; text-align: end; color: var(--muted); font-size: .7rem; }
+.note-impact-axis > span { grid-area: 1 / 1; position: relative; align-self: start; transform: translateY(-50%); }
+.note-impact-chart svg { width: 100%; height: 104px; display: block; background: var(--raised); border-radius: 10px; }
+.note-impact-guide { stroke: var(--edge); vector-effect: non-scaling-stroke; }
+.note-impact-chart circle { fill: var(--accent); }
+.note-impact-boundary, .note-impact-mean { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.note-impact-boundary { stroke: var(--muted); }
+.note-impact-mean { stroke: var(--chart-series); stroke-dasharray: 4 3; }
+.note-impact-chart details { margin-top: 6px; font-size: .8125rem; }
+.note-impact :is(button, input, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

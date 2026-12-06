@@ -16,8 +16,7 @@
   background: repeating-linear-gradient(115deg, transparent 0 24px, #ffe2845c 25px 27px, transparent 28px 43px);
   animation: finish-sweep 950ms ease-out both;
 }
-.training-finish-highlight[data-moment="progress"][data-celebrate="true"]::before,
-html[data-theme-style="pop"] .training-finish-highlight[data-celebrate="true"]::before {
+.training-finish-highlight[data-moment="progress"][data-celebrate="true"]::before {
   background: radial-gradient(circle at 12% 22%, #ffc447 0 2px, transparent 3px),
     radial-gradient(circle at 24% 78%, #ef799b 0 2px, transparent 3px),
     radial-gradient(circle at 40% 54%, #9be362 0 3px, transparent 4px),
@@ -26,7 +25,6 @@ html[data-theme-style="pop"] .training-finish-highlight[data-celebrate="true"]::
     radial-gradient(circle at 92% 35%, #ffc447 0 3px, transparent 4px);
   background-size: 170px 100%;
 }
-html[data-theme-style="minimal"] .training-finish-highlight::before { display: none; }
 [data-finish-moment="rank"]:has([data-celebrate="true"]) .report-result-rank { animation: finish-emphasis 1000ms ease-out both; }
 @keyframes finish-emphasis {
   0% { box-shadow: inset 0 0 0 1px #ffc64f; }
@@ -39,7 +37,6 @@ html[data-theme-style="minimal"] .training-finish-highlight::before { display: n
   to { opacity: 0; transform: translate(12%, -18%) scale(1.12); }
 }
 
-.rank-dialog[open] > .rank-dialog__body,
 .practice-timer-sheet[open] > .practice-timer-content,
 .equipment-sheet[open] > :is(.equipment-sheet-header, .equipment-sheet-content),
 .technique-sheet[open] { animation: panel-arrival 150ms ease-out both; }
@@ -96,7 +93,7 @@ html[data-motion="off"] :is(.training-finish-highlight, .motion-status, .trainin
   .technique-sheet, .hit-map-layer, .removed-shot-ghost, [data-shot-shifted] .shot-face) { animation: none; }
 html[data-motion="off"] .training-finish-highlight::before,
 html[data-motion="off"] .motion-status::before { display: none; }
-html[data-motion="off"] :is(.rank-dialog > .rank-dialog__body, .practice-timer-sheet > .practice-timer-content),
+html[data-motion="off"] .practice-timer-sheet > .practice-timer-content,
 html[data-motion="off"] .equipment-sheet > :is(.equipment-sheet-header, .equipment-sheet-content),
 html[data-motion="off"] [data-finish-moment="rank"] .report-result-rank { animation: none; }
 html[data-motion="off"] :is(.journal-home-primary, .journal-navigation-marker, .preference-switch span, .practice-timer-face, .practice-timer-badge, .rank-summary-level,
@@ -105,7 +102,6 @@ html[data-motion="off"] :is(.journal-home-primary, .journal-navigation-marker, .
   .equipment-catalog-star svg, .equipment-chip, .journal-tab-history-card) { transition: none; }
 html[data-motion="off"] .journal-timeline-frame::before, html[data-motion="off"] .journal-timeline-frame::after { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .rank-dialog[open] > .rank-dialog__body,
   .equipment-sheet[open] > :is(.equipment-sheet-header, .equipment-sheet-content),
   .practice-timer-sheet[open] > .practice-timer-content, .technique-sheet[open],
   .training-finish-highlight[data-celebrate="true"], [data-finish-moment="rank"]:has([data-celebrate="true"]) .report-result-rank,

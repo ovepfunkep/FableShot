@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FableShot · варианты комнаты</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:24px 12px;background:#101512;color:#edf4ec;font:16px/1.45 "Segoe UI",sans-serif}main{max-width:440px;margin:auto}button,select{font:inherit;color:inherit;background:#253029;border:1px solid #485449;border-radius:12px;padding:8px 12px;min-height:44px;cursor:pointer}button:disabled{opacity:.42}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #bbed48;outline-offset:2px}
+.demo{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:#c0ccbf;margin-bottom:16px}.demo select{max-width:72%}.screen{background:#19221b;border:1px solid #37463a;border-radius:22px;overflow:hidden}.inner{padding:18px}h1{font-size:26px;letter-spacing:-.7px;margin:0}h2{font-size:18px;margin:0}small,.muted{color:#afbdad}.status{display:flex;align-items:center;gap:7px;font-size:13px;margin:5px 0 18px}.dot{width:7px;height:7px;background:#a5e674;border-radius:50%}.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:14px 0}.tabs{display:flex;gap:4px;padding:3px;background:#101812;border-radius:14px}.tabs button{flex:1;background:transparent;border:0}.tabs [aria-pressed=true]{background:#364535;color:#ddff99;font-weight:650}.step{display:flex;align-items:center;gap:12px}.step button{min-width:44px}.row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid #334136;border-radius:0;padding:14px 2px}.name{flex:1;min-width:0}.name small{display:block;font-size:12px}.value{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.self .name{color:#d1f58a}.place{width:21px;color:#d9bd7a}.shot{display:inline-grid;place-items:center;min-width:26px;height:26px;border-radius:8px;background:#efcb52;color:#262617;margin:4px 3px 0 0;font-weight:700}.red{background:#f18376}.detail{background:#101812;padding:12px;border-radius:10px}.hero{padding:16px;background:#263823;border-radius:14px;margin:12px 0}.hero strong{display:block;font-size:32px}.cta{width:100%;background:#c9f461;color:#13200c;border:0;font-weight:700;margin:6px 0}.line{display:flex;align-items:center;gap:8px;min-height:44px}summary{cursor:pointer;padding:9px 0;color:#d0dfc9}select{max-width:100%}input[type=text]{font:inherit;color:inherit;background:#101812;border:1px solid #526451;border-radius:8px;padding:12px;width:100%}[hidden]{display:none}
+</style>
+<main><label class="demo">Макет <select id="variant"><option value="table">Табло комнаты</option><option value="series">Моя серия</option><option value="entry">Вход в комнату</option></select></label>
+<section class="screen inner" id="board"><h1>Вечерняя тренировка</h1><p class="status"><i class="dot"></i> В комнате · 3 участника</p>
+<div class="tabs" aria-label="Период результатов"><button id="total">Общий итог</button><button id="single">Одна серия</button></div>
+<div class="bar"><div class="step"><button id="prev" aria-label="Предыдущая серия">‹</button><strong id="period"></strong><button id="next" aria-label="Следующая серия">›</button></div></div>
+<div class="hero" id="hero"></div>
+<details id="settings"><summary>Настроить зачёт</summary><label class="line"><input id="same" type="checkbox"> Одинаковые условия</label></details>
+<div id="rows" aria-live="polite"></div></section>
+<section class="screen inner" id="entry" hidden><h1>Групповая тренировка</h1><p class="muted">Подключитесь к одной сети Wi-Fi.</p><div class="tabs"><button id="join">Войти</button><button id="host">Создать</button></div><div id="form"></div></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const members = [
+  {name:'Алина',dist:18,ends:[[10,9,10],[9,9,10],[10,10,9]]},
+  {name:'Вы',dist:18,ends:[[9,8,10],[9,9,9],[10,8,9]]},
+  {name:'Максим',dist:30,ends:[[8,8,9],[9,8,9]]}
+];
+let n=3, single=false, opened='', hosting=false;
+const sum = scores => scores.reduce((s,v)=>s+v,0);
+const chips = values => values.map(v=>'<span class="shot '+(v<9?'red':'')+'">'+v+'</span>').join('');
+function render(){
+  const personal=$('variant').value==='series', entry=$('variant').value==='entry';
+  $('board').hidden=entry; $('entry').hidden=!entry;
+  $('total').setAttribute('aria-pressed',String(!single)); $('single').setAttribute('aria-pressed',String(single));
+  $('prev').disabled=n===1; $('next').disabled=n===3; $('period').textContent=(single?'Серия ':'До серии ')+n;
+  $('hero').hidden=!personal;
+  const mine=members[1].ends[n-1];
+  $('hero').innerHTML=single?'Ваша серия <strong>'+sum(mine)+' / 30</strong>'+chips(mine):'Ваш итог <strong>'+sum(members[1].ends.slice(0,n).flat())+' / '+(30*n)+'</strong>';
+  const filtered=members.filter(m=>!$('same').checked||m.dist===18);
+  const measured=filtered.map(m=>({m,values:single?(m.ends[n-1]||[]):m.ends.slice(0,n).flat()})).sort((a,b)=>sum(b.values)-sum(a.values));
+  $('rows').replaceChildren();
+  for(const [i,{m,values}] of measured.entries()){
+    const row=document.createElement('button'); row.className='row'+(m.name==='Вы'?' self':'');row.setAttribute('aria-expanded',String(opened===m.name));
+    const status=!values.length?'Серия ещё не получена':m.dist+' м · '+(single?'серия '+n:Math.min(n,m.ends.length)+' из '+n+' серий');
+    row.innerHTML=($('same').checked&&values.length?'<b class="place">'+(i+1)+'</b>':'')+'<span class="name"><b>'+m.name+'</b><small>'+status+'</small>'+(single&&!personal?chips(values):'')+'</span><span class="value">'+(values.length?sum(values):'—')+'</span>';
+    row.onclick=()=>{opened=opened===m.name?'':m.name;render()};$('rows').append(row);
+    if(opened===m.name){const d=document.createElement('div');d.className='detail';d.textContent=m.dist+' м · Баребоу · '+(values.length?values.length+' стрел · '+sum(values)+' из '+values.length*10:'Ожидаем закрытия серии');$('rows').append(d)}
+  }
+}
+function entryForm(){
+  $('join').setAttribute('aria-pressed',String(!hosting));$('host').setAttribute('aria-pressed',String(hosting));
+  $('form').innerHTML=hosting?'<p><label>Название комнаты<input type="text" value="Вечерняя тренировка"></label></p><button class="cta">Создать комнату</button>':'<p><label>Код приглашения<input type="text" placeholder="Вставить код"></label></p><button class="cta">Войти по коду</button>';
+  $('form').querySelector('button').onclick=()=>{if(!$('form').querySelector('input').value.trim()){$('form').querySelector('input').focus();return} $('variant').value='table';single=false;render()};
+}
+$('join').onclick=()=>{hosting=false;entryForm()};$('host').onclick=()=>{hosting=true;entryForm()};
+$('variant').onchange=()=>{single=$('variant').value==='series';opened='';render()};
+$('same').onchange=render;$('total').onclick=()=>{single=false;render()};$('single').onclick=()=>{single=true;render()};
+$('prev').onclick=()=>{n--;render()};$('next').onclick=()=>{n++;render()};entryForm();render();
+</script></html>

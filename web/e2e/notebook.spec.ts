@@ -5,6 +5,7 @@ import { advanceSeries, appendShot, completePractice, emptyPractice } from '../s
 
 test('tapping or sliding over chart notes shows their title below the graph', async ({ page, context, browserName }) => {
   const date = '2026-11-11', now = Date.parse(date + 'T09:00:00Z');
+  const longNote = `Расслабить плечи ${'Длинноезамечание'.repeat(35)}\nТехника после последней серии`;
   const firstSeries = appendShot(emptyPractice(), { code: '9', points: 9, point: { x: .15, y: 0 } });
   const practice = completePractice(appendShot(advanceSeries(firstSeries), { code: '8', points: 8, point: { x: .25, y: 0 } }), date + 'T10:00:00Z');
   const base = { localDate: date, tags: [], place: '', feeling: '', conditions: '', createdAtMs: now, updatedAtMs: now, important: true };
@@ -12,7 +13,7 @@ test('tapping or sliding over chart notes shows their title below the graph', as
     notes: [
       { ...base, id: 'series', seriesId: practice.rounds[0].series[0].id, body: 'Новый лук\nПодробности изменения' },
       { ...base, id: 'training', body: 'Новая стойка', createdAtMs: now + 1 },
-      { ...base, id: 'last-series', seriesId: practice.rounds[0].series[1].id, body: 'Расслабить плечи', createdAtMs: now + 2 },
+      { ...base, id: 'last-series', seriesId: practice.rounds[0].series[1].id, body: longNote, createdAtMs: now + 2 },
       { ...base, id: 'archived', body: 'Не показывать', deletedAtMs: now + 2 },
       { ...base, id: 'ordinary', body: 'Обычная заметка', important: false },
     ] };
@@ -133,8 +134,16 @@ test('tapping or sliding over chart notes shows their title below the graph', as
   await expect(seriesValue).toContainText('9,0');
   await expect(seriesNoteTitle).toHaveCount(0);
   await expect(seriesMarkers.first()).toHaveAttribute('aria-pressed', 'false');
+  await page.setViewportSize({ width: 320, height: 660 });
+  await page.addStyleTag({ content: 'html { font-size: 24px !important; }' });
   await seriesMarkers.last().click();
-  await expect(seriesNoteTitle).toHaveText('Расслабить плечи');
+  await expect(seriesNoteTitle).toContainText('Расслабить плечи');
+  await expect(seriesNoteTitle.locator('strong')).toHaveCSS('-webkit-line-clamp', '2');
+  const reading = page.locator('.training-mean-reading');
+  expect(await reading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await seriesNoteTitle.press('Enter');
+  await expect(detail).toContainText('Техника после последней серии');
+  await page.keyboard.press('Escape');
   await page.getByTestId('series-important-toggle').click();
   await expect(seriesMarkers).toHaveCount(0);
   await expect(seriesNoteTitle).toHaveCount(0);
@@ -162,6 +171,15 @@ test('notebook creates and deletes standalone notes while preserving hidden data
   await page.getByTestId('notebook-search').fill('#стойка');
   await expect(page.getByTestId('notebook-item')).toHaveCount(1);
   await expect(page.getByTestId('notebook-item')).toContainText('Плечи спокойно');
+  const search = page.getByTestId('notebook-search');
+  const filterRow = page.getByTestId('notebook-important-filter');
+  const firstItem = page.getByTestId('notebook-item').first();
+  const searchBox = (await search.boundingBox())!;
+  const filterBox = (await filterRow.boundingBox())!;
+  const itemBox = (await firstItem.boundingBox())!;
+  expect(filterBox.y - searchBox.y - searchBox.height).toBeLessThan(32);
+  expect(itemBox.y - filterBox.y - filterBox.height).toBeLessThan(32);
+  expect(itemBox.height).toBeLessThan(180);
   await page.getByTestId('notebook-source').click();
   await expect(page.getByTestId('journal-report')).toContainText('Урок тренера');
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
@@ -169,15 +187,31 @@ test('notebook creates and deletes standalone notes while preserving hidden data
   await page.getByTestId('notebook-add').click();
   await page.getByTestId('note-body').fill('Выдох перед выстрелом');
   await page.getByTestId('note-tags').fill('дыхание');
-  await page.getByTestId('note-important').click();
-  await expect(page.getByTestId('note-important')).toHaveAttribute('aria-pressed', 'true');
+  const important = page.getByRole('button', { name: 'Важная заметка', exact: true });
+  await expect(important).toHaveAttribute('aria-pressed', 'false');
+  await expect(important.locator('.important-note-glyph [fill="currentColor"]')).toHaveCount(0);
+  await important.press('Space');
+  await expect(important).toHaveAttribute('aria-pressed', 'true');
+  await expect(important.locator('.important-note-glyph [fill="currentColor"]')).toHaveCount(1);
+  const explanation = page.getByText('Связанные результаты будут отмечены лампочкой на графиках.', { exact: true });
+  const help = page.getByRole('button', { name: 'Что такое важная заметка?' });
+  await expect(explanation).toBeHidden();
+  await help.click();
+  await expect(explanation).toBeVisible();
+  await expect(important).toHaveAttribute('aria-pressed', 'true');
+  await help.click();
+  await expect(explanation).toBeHidden();
   await page.getByTestId('note-save').click();
   await expect(page.getByTestId('diary-notes-sheet')).toHaveCount(0);
   await expect(page.getByTestId('notebook-item')).toHaveCount(2);
-  await page.getByTestId('notebook-important-filter').click();
+  const filter = page.getByRole('button', { name: 'Только важные', exact: true });
+  await expect(filter).toHaveAttribute('aria-pressed', 'false');
+  await filter.press('Enter');
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('notebook-item')).toHaveCount(1);
   await expect(page.getByTestId('notebook-item')).toContainText('Выдох перед выстрелом');
-  await page.getByTestId('notebook-important-filter').click();
+  await expect(page.getByTestId('notebook-item').getByRole('button', { name: /Важная заметка.*Выдох/ })).toHaveCount(1);
+  await filter.click();
   await page.getByTestId('notebook-search').fill('выдох');
   await expect(page.getByTestId('notebook-search')).toHaveValue('выдох');
   const item = page.getByTestId('notebook-item');

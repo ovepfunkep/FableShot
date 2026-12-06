@@ -9,9 +9,11 @@ import { captureReportPosition, ReportOverview } from './ReportOverview.tsx';
 import type { ReportPosition } from './ReportOverview.tsx';
 import { BottomSheet, ConditionsScreen } from './ConditionsScreen.tsx';
 import { PracticeTimerBadge, PracticeTimerWindow } from './PracticeTimerWindow.tsx';
+import { FatigueNotice, recordFatigueClose, rememberFatigueBreak, useFatigueSession } from './FatigueNotice.tsx';
+import { fatigueWarningsEnabled } from './fatigue-analysis.ts';
 import { usePracticeTimer } from './usePracticeTimer.ts';
 import { performTrainingHaptic } from './native-training-window.ts';
-import { LensControls, RecentPracticeLimitControl, TrainingPreferenceControls, TrainingPreferencesProvider, useTrainingPreferences, useKeepScreenOn } from './TrainingPreferences.tsx';
+import { LensControls, TrainingPreferenceControls, TrainingPreferencesProvider, useTrainingPreferences, useKeepScreenOn } from './TrainingPreferences.tsx';
 import type { CleanSeriesMotion, ShotMotionEvent } from './ShotMotion.tsx';
 import { SHOT_FEEDBACK_MS } from './ShotMotion.tsx';
 import { supportsAppScale } from './native-app-scale.ts';
@@ -73,9 +75,10 @@ import { StatisticsSettings } from './StatisticsSettings.tsx';
 import { ArchiveScreen } from './ArchiveScreen.tsx';
 import { MyTargetsImport, MyTargetsImportReceipt, clearImportReceipt, readImportReceipt } from './MyTargetsImport.tsx';
 import { withStorageOwner } from './storage-owner.ts';
+import { DEMO_ORIGIN, demoMode } from './demo-mode.ts';
 import { statisticVisible } from './statistics-visibility.ts';
 import { enableOffline } from './offline.ts';
-import { initializeAppStorage, onJournalCommit } from './app-storage.ts';
+import { initializeAppStorage, initializeDemoStorage, onJournalCommit } from './app-storage.ts';
 import { driveBackupAvailable, driveBackupState, resumeDriveBackup, scheduleDriveBackup, subscribeDriveBackup } from './drive-backup.ts';
 import { isDiary, loadDiary, saveDiary, sendPendingGroupSeries, updateGroupSeriesInDiary } from './persistence.ts';
 import { newGroupSeriesJournal, pendingGroupSeries } from './group-series.ts';
@@ -133,7 +136,7 @@ function App() {
       document.removeEventListener('visibilitychange', retry);
     };
   }, []);
-  const { preferences, readable: preferencesReadable, update: updatePreferences } = useTrainingPreferences();
+  const { preferences, readable: preferencesReadable, themeMode, setThemeMode, patch: patchPreferences, update: updatePreferences } = useTrainingPreferences();
   const googleAccount = useSyncExternalStore(subscribeDriveBackup, driveBackupState).account;
   const displayName = preferences.displayName || googleAccount?.name;
   const [state, setState] = useState(initialDiary);
@@ -493,6 +496,8 @@ function App() {
   const entries = state.diary?.entries ?? [];
   const tournaments = state.diary?.tournaments ?? [];
   const entry = entries.find(item => item.id === sessionId);
+  const fatigue = useFatigueSession(entry?.id ?? null);
+  const fatigueEnabled = preferencesReadable && fatigueWarningsEnabled(preferences);
   const roomJournal = state.diary?.groupSeries?.find(item => item.trainingId === sessionId);
   const lastClosedRoomSeries = roomJournal?.ends.reduce((last, end) => end.result ? end.ordinal : last, 0) ?? 0;
   const pendingRoomCount = roomJournal ? pendingGroupSeries(roomJournal).length : 0;
@@ -659,7 +664,12 @@ function App() {
     } : entry) }))) return false;
     setSelection(null);
     setReportTrail([]);
-    selectEntry(diaryRef.current!.entries.find(entry => entry.id === item.id)!, 'training');
+    const resumed = diaryRef.current!.entries.find(entry => entry.id === item.id)!;
+    const resumedSeries = currentSeries(resumed.practice)?.series;
+    if (resumedSeries && (item.paused || item.practice.savedAt !== null)) {
+      rememberFatigueBreak(resumed.id, resumedSeries.id, resumedSeries.shots.length > 0);
+    }
+    selectEntry(resumed, 'training');
     void syncRoomNow.current?.();
     return true;
   }
@@ -899,11 +909,30 @@ function App() {
     }
   }
 
+  async function closeTrainingSeries(change: (previous: Practice) => Practice, startsNewBlock = false) {
+    let afterSave: (() => void) | undefined;
+    const saved = await update(previous => {
+      const next = change(previous);
+      if (next !== previous && entry && !entry.deletedAt && !entry.paused) {
+        const nextSeries = currentSeries(next)?.series;
+        afterSave = () => {
+          if (page === 'training' && !editing && !past && !entry.source && !entry.nativeArchiveSession) {
+            recordFatigueClose(entry.id, previous, next, series.id, fatigueEnabled);
+          }
+          if (startsNewBlock && nextSeries) rememberFatigueBreak(entry.id, nextSeries.id);
+        };
+      }
+      return next;
+    });
+    if (saved) afterSave?.();
+    return saved;
+  }
+
   async function mainAction() {
     if (editing) await saveEdit(seriesEditor);
     else if (completed) setPage('report');
     else if (past) showSeries(seriesIds[position + 1]);
-    else if (await update(advanceSeries)) {
+    else if (await closeTrainingSeries(advanceSeries)) {
       const next = diaryRef.current?.entries.find(item => item.id === sessionId);
       const id = next && currentSeries(next.practice)?.series.id;
       if (id !== undefined && id !== series.id) setSeriesTransition({ id, direction: 'next' });
@@ -983,7 +1012,7 @@ function App() {
       setReportTrail([]);
       setReportBack('journal');
       setPage('report');
-      if (roomJournal && sessionId) void (async () => {
+      if (!demoMode && roomJournal && sessionId) void (async () => {
         await syncRoomNow.current?.();
         if (!Capacitor.isPluginAvailable('LocalRoomProbe')) return;
         const status = await roomBridge.status();
@@ -1108,13 +1137,13 @@ function App() {
   const firstOnboarding = page === 'journal' && tab === 'home' && state.diary !== null && entries.length === 0 &&
     preferencesReadable && !preferences.onboardingSeen && !onboardingDismissed;
   const showingOnboarding = firstOnboarding || onboardingRequested || tutorialChapter !== null;
-  const offerDefaultPush = !showingOnboarding && state.diary !== null && (
+  const offerDefaultPush = !demoMode && !showingOnboarding && state.diary !== null && (
     page === 'journal' && tab === 'home' || page === 'conditions' && !entry && conditionsBack === 'journal');
   useEffect(() => {
     if (offerDefaultPush && releasePushSupported()) void releasePush.requestDefaultPermission()
       .catch(() => console.warn('Не удалось открыть системный запрос уведомлений.'));
   }, [offerDefaultPush]);
-  const androidUpdates = useAndroidUpdates(!showingOnboarding && page === 'journal' && tab === 'home');
+  const androidUpdates = useAndroidUpdates(!demoMode && !showingOnboarding && page === 'journal' && tab === 'home');
   async function leaveOnboarding() {
     if (preferencesReadable && !preferences.onboardingSeen) await updatePreferences({ ...preferences, onboardingSeen: true });
     setOnboardingDismissed(true);
@@ -1177,7 +1206,7 @@ function App() {
       if (ongoing) selectEntry(ongoing, 'conditions');
       else { setSessionId(null); setPage('conditions'); }
     }} onImport={async () => { await leaveOnboarding(); setPage('settings'); setMyTargetsOpen(true); }}
-      onRestore={async () => { await leaveOnboarding(); setArchiveBack('journal'); setPage('archive'); }} />
+      onRestore={demoMode ? undefined : async () => { await leaveOnboarding(); setArchiveBack('journal'); setPage('archive'); }} />
       {targetGuide && <TargetGuide kind={targetGuide} onClose={() => setTargetGuide(null)} />}</>;
   }
 
@@ -1197,10 +1226,9 @@ function App() {
         if (ongoing) setConfirmTournament(setup);
         else prepareTournament(setup);
       }}
-      practiceCount={recent.length} arrowCount={recent.reduce((total, item) => total +
-        item.practice.rounds.reduce((count, round) => count + round.series.reduce((sum, end) => sum + end.shots.length, 0), 0), 0)}
+      notes={state.diary.notes ?? []}
       conditions={homeConditions}
-      onHistory={() => setTab('history')}
+      onProgress={() => setTab('progress')}
       onEquipment={() => setTab('equipment')}
       onGroup={supportsLocalRoom() ? () => setPage('group-room') : undefined}
       needsEquipment={!ongoing && !paused && needsHomeEquipment} onStart={() => startPractice()} onOpen={openSaved}
@@ -1218,7 +1246,7 @@ function App() {
     </BottomSheet>}
     {tab === 'progress' && <JournalProgress entries={recent} tournaments={tournaments} onOpen={openSaved} onPractice={() => setTab('home')} view={progressView} onView={setProgressView} />}
     {tab === 'equipment' && <EquipmentCatalog history={recent} />}
-    {releaseNotes}
+    {!demoMode && releaseNotes}
     {notice}
   </JournalShell>;
 
@@ -1293,8 +1321,8 @@ function App() {
       </BottomSheet>}
     </div>
   </main>;
-  const themeSettings = <WebThemeSettings value={preferences} disabled={!preferencesReadable}
-    onChange={patch => updatePreferences({ ...preferences, ...patch })} />;
+  const themeSettings = <WebThemeSettings value={preferences} disabled={!preferencesReadable} mode={themeMode} onModeChange={setThemeMode}
+    onChange={patchPreferences} />;
   const achievementPreference = <div className="preference-row"><span className="preference-title">Показывать достижения</span>
     <button type="button" role="switch" className="preference-switch" aria-label="Показывать достижения" aria-checked={preferences.showAchievementNotices !== false}
       disabled={!preferencesReadable} onClick={async () => {
@@ -1311,14 +1339,13 @@ function App() {
     appearance={<>
       {themeSettings}
       <div className="settings-panel"><TrainingPreferenceControls keys={['colorTrainingBorders']} /></div>
-      <RecentPracticeLimitControl />
       {supportsAppScale() && <div className="settings-panel"><TrainingPreferenceControls keys={['useSystemScale']} /></div>}
     </>}
     motion={<div className="settings-panel">
       <TrainingPreferenceControls keys={['animations', 'scoreFlight', 'celebrationEffects', 'haptics']} />
       {achievementPreference}
     </div>}
-    training={<div className="settings-panel"><LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} />} /><TrainingPreferenceControls keys={['keepAwake', 'trainingOnLockScreen', 'hideScores', 'showAchievementsDuringInput']} /><TripleTargetControls /></div>}
+    training={<div className="settings-panel"><LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} />} /><TrainingPreferenceControls keys={['keepAwake', 'trainingOnLockScreen', 'hideScores', 'showAchievementsDuringInput', 'fatigueWarnings']} /><TripleTargetControls /></div>}
     statistics={<>
       <div className="settings-panel"><TrainingPreferenceControls keys={['averageHundredths', 'maximumSpread']} onEnableHundredths={() => recordServiceAchievement('APP11')} /></div>
       <SettingsAction icon="podium" aria-haspopup="dialog" onClick={() => setRankReference(true)}>Разрядная сетка</SettingsAction>
@@ -1326,7 +1353,7 @@ function App() {
     </>}
     data={<>
       <div className="settings-actions">
-        <SettingsAction icon="archive" data-testid="settings-archive" onClick={() => { setArchiveBack('settings'); setPage('archive'); }}>Резервная копия</SettingsAction>
+        {!demoMode && <SettingsAction icon="archive" data-testid="settings-archive" onClick={() => { setArchiveBack('settings'); setPage('archive'); }}>Резервная копия</SettingsAction>}
         <SettingsAction icon="download" data-testid="settings-mytargets" aria-haspopup="dialog" onClick={() => setMyTargetsOpen(true)}>Импорт MyTargets</SettingsAction>
       </div>
       <SettingsAction icon="undo" tone="danger" aria-haspopup="dialog" onClick={() => setAchievementResetOpen(true)}
@@ -1340,8 +1367,8 @@ function App() {
       <SettingsAction icon="help" data-testid="help-triple-target" onClick={() => setTargetGuide('triple')}>Мишень «Светофор»</SettingsAction>
       <SettingsAction icon="stats" data-testid="help-report-tutorial" onClick={() => setTutorialChapter('report')}>Как читать статистику</SettingsAction>
     </div>}
-    notifications={releasePushSupported() ? <ReleasePushSettings /> : undefined}
-    about={<AboutScreen onReleaseNotes={() => setReleaseHistoryOpen(true)} updates={androidUpdates} />}>
+    notifications={!demoMode && releasePushSupported() ? <ReleasePushSettings /> : undefined}
+    about={demoMode ? undefined : <AboutScreen onReleaseNotes={() => setReleaseHistoryOpen(true)} updates={androidUpdates} />}>
     {offlineLabel}
     {rankWindow}
     {myTargetsOpen && <MyTargetsImport onClose={() => setMyTargetsOpen(false)} />}
@@ -1389,15 +1416,25 @@ function App() {
         if (setup) {
           return startPractice(conditions, rule, numberedArrows, tournament, title);
         }
+        let fatigueBoundary: number | undefined;
         const success = await update(previous => {
           const next = applyConditions(previous, conditions, hasHits ? undefined : rule, numberedArrows);
-          const applied = currentSeries(next)?.series.conditions;
+          const nextSeries = currentSeries(next)?.series;
+          const priorSeries = currentSeries(previous)?.series;
+          const applied = nextSeries?.conditions;
+          if (nextSeries && (applied !== priorSeries?.conditions || next.numberedArrows !== previous.numberedArrows)) {
+            fatigueBoundary = nextSeries.id;
+          }
           // The earliest pilot used a synthesized start date for an open practice.
           if (!entry || entry.id === 'pilot' || !applied || applied === currentSeries(previous)?.series.conditions) return next;
           return attachProgressBaseline(next, freezeProgressBaseline(diaryRef.current?.entries ?? [], entry.id,
             entry.startedAt, applied, new Date().toISOString()));
         }, true);
-        if (success) { setSelection(null); leaveConditions(); }
+        if (success) {
+          if (entry && fatigueBoundary !== undefined) rememberFatigueBreak(entry.id, fatigueBoundary);
+          setSelection(null);
+          leaveConditions();
+        }
         return success;
       }} />
     {error}
@@ -1424,7 +1461,10 @@ function App() {
       <button type="button" className="room-pill" disabled={hostClosing} onClick={() => setHostClosePrompt(null)}>Оставить открытой</button>
       {hostCloseError && <p role="alert">{hostCloseError}</p>}
     </BottomSheet>}
-    {entry?.groupRoomHistory && roomLeaderboardOpen && <GroupLeaderboard archived entryId={roomJournal?.entryId} mySeries={lastClosedRoomSeries}
+    {entry?.groupRoomHistory && roomLeaderboardOpen && <GroupLeaderboard archived
+      entryId={roomJournal?.entryId ?? (demoMode ? entry.groupRoomHistory.participants[0]?.entryId : undefined)}
+      mySeries={demoMode ? entry.groupRoomHistory.series.filter(end =>
+        end.entryId === entry.groupRoomHistory!.participants[0]?.entryId).length : lastClosedRoomSeries}
       saved={entry.groupRoomHistory} title={entry.groupRoomName} onClose={() => setRoomLeaderboardOpen(false)}
       onRefresh={roomJournal && !entry.groupRoomHistory.finalizedAt && !entry.deletedAt && supportsLocalRoom() ? async () => {
         const membership = loadRoomMembership(roomJournal.entryId);
@@ -1432,6 +1472,7 @@ function App() {
         return refreshRoomHistory(entry.id, membership, true);
       } : undefined} />}
     <ReportOverview key={sessionId} practice={practice} entries={entries} entryId={sessionId} tournaments={tournaments} onBack={leaveReport} onSelectSeries={openSeriesEditor}
+      fatigueSeriesId={fatigue?.event?.seriesId}
       navigation={(reportIndex >= 0 && recent.length > 1) || reportPosition.current?.id === sessionId ? {
         previous: reportIndex >= 0 ? recent[reportIndex + 1]?.id : undefined, next: reportIndex >= 0 ? recent[reportIndex - 1]?.id : undefined,
         position: reportPosition.current?.id === sessionId ? reportPosition.current?.position : undefined,
@@ -1496,7 +1537,7 @@ function App() {
           if (editing) openConfirm('delete');
           else if (seriesEditor) closeSeriesEditor();
           else leaveTraining();
-        }}>
+    }}>
         <Icon name={editing ? 'delete' : completed ? 'back' : 'close'} />
       </button>
       {seriesEditor ? <div className="series-editor-heading">
@@ -1511,6 +1552,8 @@ function App() {
       {seriesEditor && <button type="button" className="icon-button" aria-label="Заметки серии"
         onClick={async () => { if (await saveEdit(true)) setNotesScope({ seriesId: series.id }); }}><Icon name="notes" /></button>}
       {!seriesEditor && <>
+      {entry && !entry.deletedAt && !entry.paused && !completed && fatigueEnabled && !fatigue?.dismissed && fatigue?.event &&
+        <FatigueNotice key={entry.id} entryId={entry.id} event={fatigue.event} animations={preferences.animations} />}
       {roomJournal && <button type="button" className="icon-button" aria-label="Таблица комнаты" onClick={async () => {
         if (await saveEdit()) setRoomLeaderboardOpen(true);
       }}><Icon name="group" /></button>}
@@ -1575,7 +1618,7 @@ function App() {
     {picker && <StagePicker kind={picker} practice={practice} roundId={round.id} seriesId={series.id}
       onChoose={showSeries} onClose={() => setPicker(null)}
       onNewRound={async () => {
-        const saved = await update(startRound);
+        const saved = await closeTrainingSeries(startRound, true);
         if (saved) { setSelection(null); afterRoundCreated(); }
         return saved;
       }}
@@ -1606,8 +1649,20 @@ function App() {
 }
 
 const root = createRoot(document.getElementById('root')!);
+if (demoMode) document.documentElement.dataset.fableshotDemo = '';
+const demoLabel = demoMode ? <aside className="demo-label" aria-label="Режим демо">
+  <span>Демо · Тестовые данные</span>
+</aside> : null;
 withStorageOwner(async () => {
-  await initializeAppStorage(isDiary);
-  root.render(<StrictMode><TrainingPreferencesProvider><TechniqueSettingsProvider><App /></TechniqueSettingsProvider></TrainingPreferencesProvider></StrictMode>);
+  if (import.meta.env.DEV && demoMode) {
+    await initializeDemoStorage(isDiary, async () => {
+      const { demoStorageSeed } = await import('./demo-data.ts');
+      return demoStorageSeed(new Intl.DateTimeFormat('sv-SE').format(new Date()));
+    });
+  } else {
+    if (window.location.origin === DEMO_ORIGIN) throw new Error('Этот адрес зарезервирован для демо. Запусти локальную демоверсию или открой личный дневник по прежнему адресу.');
+    await initializeAppStorage(isDiary);
+  }
+  root.render(<StrictMode>{demoLabel}<TrainingPreferencesProvider><TechniqueSettingsProvider><App /></TechniqueSettingsProvider></TrainingPreferencesProvider></StrictMode>);
 },
-  message => root.render(<main className="conditions-page"><div className="conditions-content"><h1>Дневник защищён</h1><p role="alert">{message}</p><button type="button" onClick={() => window.location.reload()}>Повторить</button></div></main>));
+  message => root.render(<>{demoLabel}<main className="conditions-page"><div className="conditions-content"><h1>Дневник защищён</h1><p role="alert">{message}</p><button type="button" onClick={() => window.location.reload()}>Повторить</button></div></main></>));

@@ -116,14 +116,28 @@ export function markTargetPoint(point: Point, spec: TargetSpec): Shot | null {
 }
 
 /** The shaft's nearest edge decides the score while the stored centre stays unchanged. */
-export function scorePoint(point: Point, spec: TargetSpec = DEFAULT_TARGET): Hit {
+export function scorePoint(point: Point, spec: TargetSpec = DEFAULT_TARGET, useShaft = true): Hit {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
     throw new RangeError('Target coordinates must be finite');
   }
   const profile = requireProfile(spec);
-  const nearestEdge = Math.max(0, Math.hypot(point.x, point.y) - shaftRadius(spec));
+  const nearestEdge = Math.max(0, Math.hypot(point.x, point.y) - (useShaft ? shaftRadius(spec) : 0));
   const zone = profile.zones.find(candidate => nearestEdge <= candidate.outerRadius + BOUNDARY_EPSILON);
   return zone ? { points: zone.points, code: zone.code } : { points: 0, code: 'M' };
+}
+
+export function lineCutScore({ point, code }: Pick<Shot, 'point' | 'code'>,
+  spec: Omit<TargetSpec, 'shaftDiameterMm'> & { shaftDiameterMm?: number }): number | null {
+  const profile = getTargetProfile(spec.profileId);
+  if (!point || !profile || !acceptsDiameter(profile, spec.diameterMm)) return null;
+  const distance = Math.hypot(point.x, point.y);
+  const zone = profile.zones.find(zone => zone.code === code);
+  if (!zone || !Number.isFinite(distance) || distance <= zone.outerRadius + BOUNDARY_EPSILON) return null;
+  if (spec.shaftDiameterMm === undefined) {
+    // Older room results provide the awarded score and position without the shaft diameter.
+    return distance <= zone.outerRadius + 20 / spec.diameterMm + BOUNDARY_EPSILON ? zone.points : null;
+  }
+  return scorePoint(point, { ...spec, shaftDiameterMm: spec.shaftDiameterMm }).code === code ? zone.points : null;
 }
 
 export function summarize(shots: readonly Shot[]): { points: number; maximum: number; average: number | null } {

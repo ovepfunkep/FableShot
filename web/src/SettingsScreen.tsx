@@ -63,7 +63,7 @@ export function SettingsScreen({ section, onSection, onBack, appearance, motion,
   data: ReactNode;
   notifications?: ReactNode;
   help: ReactNode;
-  about: ReactNode;
+  about?: ReactNode;
   children?: ReactNode;
 }) {
   const selected = sections.find(item => item.id === section);
@@ -75,7 +75,7 @@ export function SettingsScreen({ section, onSection, onBack, appearance, motion,
     </header>
     <div className="conditions-content settings-content" key={section ?? 'root'}>
       {section ? content[section] : <nav className="settings-entries" aria-label="Разделы настроек">
-        {sections.filter(item => item.id !== 'notifications' || notifications).map(item => <SettingsAction key={item.id} icon={item.icon} data-testid={`settings-${item.id}`}
+        {sections.filter(item => content[item.id] != null).map(item => <SettingsAction key={item.id} icon={item.icon} data-testid={`settings-${item.id}`}
           onClick={() => onSection(item.id)}>{item.title}</SettingsAction>)}
       </nav>}
     </div>

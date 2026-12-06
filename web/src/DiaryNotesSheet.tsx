@@ -3,6 +3,7 @@ import { BottomSheet } from './ConditionsScreen.tsx';
 import { NOTE_FIELD_LIMITS, encodeNoteTags, isDiaryNote, legacyNoteConditions, notesInScope } from './diary-notes.ts';
 import type { DiaryNote, DiaryNoteScope } from './diary-notes.ts';
 import { isLocalDate } from './import-source.ts';
+import { ImportantNoteIcon } from './ImportantNoteMarker.tsx';
 import './diary-notes.css';
 
 type Draft = { initial: DiaryNote; note: DiaryNote; tags: string; isNew: boolean; detailsOpen: boolean };
@@ -43,6 +44,7 @@ export function DiaryNotesSheet({ notes, scope, readOnly = false, onSave, onClos
   });
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [error, setError] = useState('');
+  const [importantHelp, setImportantHelp] = useState(false);
   const { tags, error: tagError } = readTags(draft?.tags ?? '');
   const note = draft && { ...draft.note, tags };
   const changed = !!draft && !!note && (!!tagError || tags.length !== draft.initial.tags.length ||
@@ -52,6 +54,7 @@ export function DiaryNotesSheet({ notes, scope, readOnly = false, onSave, onClos
   const direct = initialNoteId !== undefined || initialNew;
 
   function open(note: DiaryNote, isNew = false) {
+    setImportantHelp(false);
     setError('');
     setDraft(noteDraft(note, isNew));
   }
@@ -121,11 +124,12 @@ export function DiaryNotesSheet({ notes, scope, readOnly = false, onSave, onClos
           data-testid="note-date" aria-invalid={!isLocalDate(draft.note.localDate)} readOnly={readOnly || archived} onChange={event => change('localDate', event.target.value)} />
       </label>
       {!isLocalDate(draft.note.localDate) && <small role="alert">Введи дату в формате ГГГГ-ММ-ДД.</small>}
-      <button type="button" className="text-action" data-testid="note-important" aria-pressed={draft.note.important === true} disabled={readOnly || archived}
+      <div className="diary-note-importance-row"><button type="button" className="text-action" data-testid="note-important" aria-pressed={draft.note.important === true} disabled={readOnly || archived}
         onClick={() => setDraft(current => current && { ...current, note: { ...current.note, important: !current.note.important } })}>
-        <span aria-hidden="true" style={{ color: draft.note.important ? 'var(--accent)' : 'var(--muted)', fontWeight: 800, marginRight: 8 }}>!</span>Важная заметка
+        <span className="important-note-label"><ImportantNoteIcon active={draft.note.important === true} />Важная заметка</span>
       </button>
-      {draft.note.important && <small>Будет отмечена точкой на графиках связанных результатов.</small>}
+      <button type="button" className="diary-note-importance-help" aria-label="Что такое важная заметка?" aria-expanded={importantHelp} aria-controls={importantHelp ? "note-importance-help" : undefined} onClick={() => setImportantHelp(value => !value)}><span className="design-help-glyph" aria-hidden="true">?</span></button></div>
+      {importantHelp && <small id="note-importance-help" className="diary-note-importance-explanation">Связанные результаты будут отмечены лампочкой на графиках.</small>}
       <label>Мои наблюдения
         <textarea rows={4} maxLength={NOTE_FIELD_LIMITS.body} value={draft.note.body} data-testid="note-body"
           readOnly={readOnly || archived} onChange={event => change('body', event.target.value)} />
@@ -160,7 +164,7 @@ export function DiaryNotesSheet({ notes, scope, readOnly = false, onSave, onClos
         const preview = [item.body, item.place, item.feeling, item.conditions].find(text => text.trim());
         return <li key={item.id}>
           <button type="button" className="diary-note-item" data-testid="note-item" onClick={() => open(item)}>
-            <time dateTime={item.localDate}>{item.important && <span aria-label="Важная заметка" style={{ color: 'var(--accent)', fontWeight: 800 }}>! </span>}{item.localDate}</time>
+            <time className="important-note-label" dateTime={item.localDate}>{item.important && <><ImportantNoteIcon active /><span className="sr-only">Важная заметка </span></>}{item.localDate}</time>
             {item.conditionKey && <small className="diary-note-scope">{legacyNoteConditions(item.conditionKey)}</small>}
             {preview && <span className="diary-note-preview">{preview}</span>}
             {item.tags.length > 0 && <span className="diary-note-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</span>}

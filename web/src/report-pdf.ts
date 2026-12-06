@@ -4,9 +4,11 @@ import fontkit from '@pdf-lib/fontkit';
 import { wrapPdfText } from './technique-pdf.ts';
 import type { ReportSnapshot } from './report-export.ts';
 import { formatAverage } from './preferences.ts';
-import { getTargetProfile, MISS_RING_WIDTH, spotOffsets, summarize, targetMapMinimum } from './target.ts';
+import { getTargetProfile, MISS_RING_WIDTH, spotOffsets, summarize, targetMapMinimum, zoneColor } from './target.ts';
+import { targetSpecForConditions } from './conditions.ts';
 import type { Point } from './target.ts';
-import { HIT_MAP_GRID_SIZE, hitDensity, hitMapLimit, knownHitPoints, knownMissPoints } from './hit-map.ts';
+import { HIT_MAP_GRID_SIZE, hitDensity, hitMapLimit, knownHitMarkers, knownMissPoints } from './hit-map.ts';
+import type { HitMarker } from './hit-map.ts';
 import { numberedArrowMapExtent } from './numbered-arrow-analysis.ts';
 import { achievementRarityFor, ACHIEVEMENT_RARITY_LABELS, getAchievementDefinition } from './achievement-catalog.ts';
 import type { StatisticFeature } from './statistics-visibility.ts';
@@ -121,9 +123,12 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
         color: hex(zones[zone.points]), borderColor: muted, borderWidth: .3 });
     }
   }
-  function dot(point: Point, center: Point, radius: number, extent: number, color = ink) {
-    page.drawCircle({ x: center.x + point.x * radius / extent, y: center.y - point.y * radius / extent, size: 2.1,
-      color, borderColor: rgb(1, 1, 1), borderWidth: .6 });
+  function dot(point: HitMarker, center: Point, radius: number, extent: number, color = ink) {
+    const x = center.x + point.x * radius / extent, y = center.y - point.y * radius / extent;
+    page.drawCircle({ x, y, size: 2.1, color, borderColor: rgb(1, 1, 1), borderWidth: .6 });
+    if (point.lineCut) page.drawSvgPath('M 0 -1.8 L 1.8 0 L 0 1.8 L -1.8 0 Z', {
+      x, y, color: hex(zoneColor(point.lineCut)), borderColor: point.lineCut === 3 || point.lineCut === 4 ? paper : ink, borderWidth: .35,
+    });
   }
 
   newPage('ПОДРОБНЫЙ ОТЧЁТ');
@@ -280,7 +285,7 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
     function drawMap() {
       if (!map) return;
       ensure(295); heading('Карта попаданий');
-      const points = knownHitPoints(scope.shots, true), misses = knownMissPoints(scope.shots, true);
+      const points = knownHitMarkers(scope.shots, targetSpecForConditions(scope.conditions), true), misses = knownMissPoints(scope.shots, true);
       const profile = getTargetProfile(scope.conditions.targetProfileId);
       const extent = hitMapLimit([...points, ...misses], profile && targetMapMinimum(profile)), radius = 95;
       const centers = [{ x: left + 124, y: y - 117 }, { x: left + 387, y: y - 117 }];
@@ -308,13 +313,14 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
       if (!distribution) return;
       heading('Распределение попаданий', distributionHeight + 32);
       const start = left + (width - distributionWidth) / 2;
-      for (const mark of reportDistribution(scope.distribution, snapshot.distributionView)) {
+      for (const mark of reportDistribution(scope.distribution, snapshot.distributionView, scope.lineCuts)) {
         if (mark.type === 'tile') {
           page.drawRectangle({ x: start + mark.x, y: y - mark.y - mark.side, width: mark.side, height: mark.side, color: hex(mark.color) });
         } else if (mark.type === 'path') {
           const path = mark.points.map(([x, y], i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ');
           page.drawSvgPath(mark.color ? `${path} Z` : path, { x: start, y,
-            borderWidth: .8, borderColor: mark.color ? paper : muted, color: mark.color ? hex(mark.color) : undefined });
+            borderWidth: mark.fillOnly ? 0 : .8, borderColor: mark.fillOnly ? undefined : mark.color ? paper : muted,
+            color: mark.color ? hex(mark.color) : undefined });
         } else {
           text(mark.text, start + mark.x - bold.widthOfTextAtSize(mark.text, mark.size) / 2,
             y - mark.y + mark.size * .64, mark.size, true, mark.color ? hex(mark.color) : ink);

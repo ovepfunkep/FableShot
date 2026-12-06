@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { AIM_SPEED_SETTING, DEFAULT_PREFERENCES, formatAverage, loadPreferences, savePreferences } from '../src/preferences.ts';
 import { statisticVisible } from '../src/statistics-visibility.ts';
+import { ACCENT_PRESETS, isThemeAccent, resolveThemeAccent, resolveThemeAppearance, themeAccentProperties } from '../src/web-theme.ts';
 
 const key = 'app.fableshot.training-preferences.v1';
 
@@ -88,4 +89,73 @@ test('unknown or duplicate statistics flags cannot overwrite saved preferences',
     assert.throws(() => savePreferences({ ...DEFAULT_PREFERENCES, disabledStatistics } as never));
     assert.equal(entries.get(key), raw);
   }
+});
+
+test('legacy themes resolve to accents and explicit choices survive reload', t => {
+  const entries = storage(t);
+  const legacy = { sport: '#c6f43d', pop: '#bc9bff', minimal: '#77baff' } as const;
+  for (const themeStyle of ['sport', 'pop', 'minimal'] as const) {
+    const oldPreferences = { ...DEFAULT_PREFERENCES, themeStyle, themeMode: 'system' as const, hideScores: true };
+    const raw = JSON.stringify({ version: 1, preferences: oldPreferences });
+    entries.set(key, raw);
+    assert.equal(resolveThemeAccent(loadPreferences()), legacy[themeStyle]);
+    assert.equal(entries.get(key), raw);
+    for (const themeAccent of ['#BF3196', ...ACCENT_PRESETS.map(preset => preset.hex)]) {
+      savePreferences({ ...loadPreferences(), themeAccent });
+      assert.deepEqual(loadPreferences(), { ...oldPreferences, themeAccent });
+      assert.equal(resolveThemeAccent(loadPreferences()), themeAccent.toLowerCase());
+    }
+    savePreferences({ ...loadPreferences(), themeAccent: '#c6f43d' });
+    assert.equal(resolveThemeAccent(loadPreferences()), '#c6f43d');
+  }
+});
+
+test('only full opaque HEX accents are accepted and invalid saves retain preferences', t => {
+  const raw = JSON.stringify({ version: 1, preferences: { ...DEFAULT_PREFERENCES, themeAccent: '#012abc' } });
+  const entries = storage(t, raw);
+  for (const themeAccent of ['', '#abc', '#aabbccdd', '#123456\n', ' #123456', 'var(--ink)', '#12345z', null, 42]) {
+    assert.equal(isThemeAccent(themeAccent), false);
+    assert.throws(() => savePreferences({ ...DEFAULT_PREFERENCES, themeAccent } as never));
+    assert.equal(entries.get(key), raw);
+  }
+  assert.equal(themeAccentProperties('var(--ink)')['--action'], '#c6f43d');
+  assert.equal(resolveThemeAppearance('system', true), 'dark');
+  assert.equal(resolveThemeAppearance('system', false), 'light');
+  assert.equal(resolveThemeAppearance('dark', false), 'dark');
+  assert.equal(resolveThemeAppearance('light', true), 'light');
+});
+
+test('every preset and representative custom accents meet WCAG AA in both appearances', () => {
+  function luminance(hex: string) {
+    const [r, g, b] = hex.slice(1).match(/../g)!.map(pair => {
+      const srgb = Number.parseInt(pair, 16) / 255;
+      return srgb <= .04045 ? srgb / 12.92 : ((srgb + .055) / 1.055) ** 2.4;
+    });
+    return r * .2126 + g * .7152 + b * .0722;
+  }
+  function assertContrast(foreground: string, background: string) {
+    const colors = [luminance(foreground), luminance(background)];
+    assert.ok((Math.max(...colors) + .05) / (Math.min(...colors) + .05) >= 4.5, `${foreground} on ${background}`);
+  }
+  for (const accent of [...ACCENT_PRESETS.map(preset => preset.hex), '#000000', '#ffffff', '#777777', '#112954', '#ec00fd', '#BF3196']) {
+    const properties = themeAccentProperties(accent);
+    assert.equal(properties['--action'], accent.toLowerCase());
+    assertContrast(properties['--on-action'], properties['--action']);
+    for (const surface of ['#f4f6f1', '#ffffff', '#e9eee3']) assertContrast(properties['--accent-light'], surface);
+    for (const surface of ['#101610', '#1a231c', '#202c22']) assertContrast(properties['--accent-dark'], surface);
+    assertContrast(properties['--on-accent-light'], properties['--accent-light']);
+    assertContrast(properties['--on-accent-dark'], properties['--accent-dark']);
+  }
+});
+
+
+test('fatigue warning setting defaults to enabled and validates optional boolean', t => {
+  const entries = storage(t);
+  savePreferences({ ...DEFAULT_PREFERENCES, fatigueWarnings: false });
+  assert.equal(loadPreferences().fatigueWarnings, false);
+  const raw = entries.get(key);
+  assert.throws(() => savePreferences({ ...DEFAULT_PREFERENCES, fatigueWarnings: 'false' } as never));
+  assert.equal(entries.get(key), raw);
+  savePreferences({ ...DEFAULT_PREFERENCES });
+  assert.equal(loadPreferences().fatigueWarnings, undefined);
 });
