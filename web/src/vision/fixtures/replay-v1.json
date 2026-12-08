@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "sessionId": "fixture-v1",
+  "observations": [
+    {
+      "schemaVersion": 1,
+      "engineVersion": "synthetic-1",
+      "sessionId": "fixture-v1",
+      "frameId": "straight",
+      "registrationVersion": 1,
+      "timestamp": 0,
+      "image": {
+        "width": 640, "height": 480, "orientation": 0,
+        "crop": { "x": 80, "y": 0, "width": 480, "height": 480 },
+        "originalToPaper": [0.005, 0, -1.6, 0, 0.005, -1.2, 0, 0, 1]
+      },
+      "calibration": { "quality": "usable", "uncertaintyRadius": 0.002 },
+      "candidates": [
+        { "id": "a", "axis": [{ "x": 342, "y": 240 }, { "x": 380, "y": 183 }], "edgeSupport": [[{ "x": 345, "y": 240 }, { "x": 383, "y": 183 }]], "ending": "visible-contact", "occlusion": "clear", "point": { "x": 0.11, "y": 0 }, "region": null, "uncertaintyRadius": 0.003 },
+        { "id": "b", "axis": [{ "x": 320, "y": 204 }, { "x": 290, "y": 158 }], "edgeSupport": [], "ending": "visible-contact", "occlusion": "clear", "point": { "x": 0, "y": -0.18 }, "region": null, "uncertaintyRadius": 0.004 }
+      ],
+      "timingsMs": { "calibration": 2, "candidates": 4 }
+    },
+    {
+      "schemaVersion": 1,
+      "engineVersion": "synthetic-1",
+      "sessionId": "fixture-v1",
+      "frameId": "turned",
+      "registrationVersion": 2,
+      "timestamp": 410,
+      "image": {
+        "width": 480, "height": 640, "orientation": 90,
+        "crop": { "x": 60, "y": 20, "width": 520, "height": 440 },
+        "originalToPaper": [0, -0.005, 1.6, 0.005, 0, -1.2, 0, 0, 1]
+      },
+      "calibration": { "quality": "usable", "uncertaintyRadius": 0.003 },
+      "candidates": [
+        { "id": "a", "axis": [{ "x": 240, "y": 298 }, { "x": 200, "y": 265 }], "edgeSupport": [], "ending": "visible-contact", "occlusion": "clear", "point": { "x": 0.11, "y": 0 }, "region": null, "uncertaintyRadius": 0.003 },
+        { "id": "c", "axis": [{ "x": 240, "y": 368 }, { "x": 310, "y": 429 }], "edgeSupport": [], "ending": "visible-contact", "occlusion": "clear", "point": { "x": -0.24, "y": 0 }, "region": null, "uncertaintyRadius": 0.005 }
+      ],
+      "timingsMs": { "calibration": 3, "candidates": 5 }
+    }
+  ],
+  "frames": [
+    { "frameId": "straight", "url": "straight.svg" },
+    { "frameId": "turned", "url": "turned.svg" }
+  ],
+  "tracks": [
+    { "id": "a", "observations": [{ "frameId": "straight", "candidateId": "a" }, { "frameId": "turned", "candidateId": "a" }], "bestFrameId": "straight", "state": "stable", "point": { "x": 0.11, "y": 0 }, "region": null, "uncertaintyRadius": 0.003 },
+    { "id": "b", "observations": [{ "frameId": "straight", "candidateId": "b" }], "bestFrameId": "straight", "state": "stable", "point": { "x": 0, "y": -0.18 }, "region": null, "uncertaintyRadius": 0.004 },
+    { "id": "c", "observations": [{ "frameId": "turned", "candidateId": "c" }], "bestFrameId": "turned", "state": "stable", "point": { "x": -0.24, "y": 0 }, "region": null, "uncertaintyRadius": 0.005 }
+  ]
+}

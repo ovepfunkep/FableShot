@@ -1,0 +1,275 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PhysicalArrowPicker } from '../PhysicalArrowPicker.tsx';
+import { TargetBoard } from '../TargetBoard.tsx';
+import { Icon, TrainingShotStrip } from '../TrainingChrome.tsx';
+import { useTrainingPreferences } from '../TrainingPreferences.tsx';
+import { isOnTargetInput, summarize } from '../target.ts';
+import type { Point } from '../target.ts';
+import type { VisionCommit, VisionSnapshot } from './commit.ts';
+import { CalibratedFrame } from './ReviewFrame.tsx';
+import { createDraft, draftMarks, editDraft, mergeScan, needsReview, reviewShot, sameFrame } from './review.ts';
+import type { DraftMark, FrameReference, ReviewAction, ReviewDraft } from './review.ts';
+import type { VisionAccess } from './useVisionAccess.ts';
+import { NATIVE_REVIEW_SESSIONS, useVisionScan } from './useVisionScan.ts';
+import './vision.css';
+
+type Props = {
+  access: VisionAccess;
+  snapshot: VisionSnapshot;
+  onClose: () => void;
+  onSave: (marks: readonly DraftMark[], active: () => boolean) => Promise<VisionCommit>;
+};
+
+const commitError: Record<Exclude<VisionCommit, 'saved'>, string> = {
+  conflict: 'Серия изменилась. Вернись к тренировке и проверь дневник.',
+  invalid: 'Проверь количество попаданий и номера стрел.',
+  failed: 'Дневник не подтвердил запись. Черновик открыт.',
+};
+
+function arrowCount(count: number) {
+  return `${count} ${count === 1 ? 'стрелу' : count >= 2 && count <= 4 ? 'стрелы' : 'стрел'}`;
+}
+
+export function HitReview({ access, snapshot, onClose, onSave }: Props) {
+  const { preferences } = useTrainingPreferences();
+  const [draft, setDraft] = useState<ReviewDraft | null>(null);
+  const [view, setView] = useState<'target' | 'photo'>('target');
+  const [mode, setMode] = useState<'overview' | 'single' | 'add'>('overview');
+  const [alternate, setAlternate] = useState<FrameReference | null>(null);
+  const [zoomed, setZoomed] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [numberOpen, setNumberOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const mounted = useRef(false);
+  const locked = useRef(false);
+  const { spec, numberedCount, capacity } = snapshot;
+  const replay = access.capabilities.source === 'replay';
+  const scan = useVisionScan(access, snapshot, (result, id) => {
+    setDraft(current => current ? mergeScan(current, result, id, spec, replay ? Infinity : NATIVE_REVIEW_SESSIONS - 1) : createDraft(result, spec));
+    setMode('overview');
+    setView(!replay && result.frames.length ? 'photo' : 'target');
+    setAlternate(null);
+    setZoomed(false);
+    setMenu(false);
+    setError('');
+  });
+  useEffect(() => { if (scan.closed && !draft) onClose(); }, [scan.closed, draft, onClose]);
+  const preview = useMemo(() => access.preview?.({
+    schemaVersion: 1, sessionId: 'replay-preview', spec, expectedCount: scan.expected, capacity, numberedCount,
+  }), [access, spec, scan.expected, capacity, numberedCount]);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const panel = dialog.current!;
+    panel.showModal();
+    return () => { mounted.current = false; panel.close(); };
+  }, []);
+
+  const marks = draft ? draftMarks(draft) : [];
+  const index = marks.findIndex(mark => mark.id === draft?.selected);
+  const selected = marks[index];
+  const shots = marks.map(mark => reviewShot(mark, spec));
+  const requiresReview = marks.map(mark => needsReview(mark, spec));
+  const checked = marks.filter(mark => mark.state === 'confirmed').length;
+  const conflicts = requiresReview.filter(Boolean).length;
+  const total = summarize(shots.flatMap(shot => shot ? [shot] : []));
+  const currentFrames = draft?.frames.filter(frame => frame.sessionId === draft.sessionId) ?? [];
+  const findFrame = (reference: FrameReference | null | undefined) =>
+    reference && draft?.frames.find(frame => sameFrame(frame, reference));
+  const best = findFrame(selected?.frame);
+  const photo = findFrame(alternate) || (mode === 'single' && best) || currentFrames.find(frame => frame.observation.calibration.quality === 'usable') || currentFrames[0];
+  const calibrated = !!photo && photo.observation.calibration.quality === 'usable';
+  const short = marks.length < scan.expected;
+  const extra = marks.length > scan.expected;
+  const verifyExtra = extra && (replay || checked < marks.length);
+  const canAdd = marks.length < capacity;
+  const canSave = !saving && marks.length > 0 && marks.length <= capacity && !conflicts;
+  const usedNumbers = new Set(marks.flatMap(mark => mark !== selected && mark.number !== undefined ? [mark.number] : []));
+  const single = mode === 'single' && !!selected;
+  const editing = saving ? 'view' : mode === 'add' ? 'add' : single ? 'move' : 'view';
+
+  function overview() {
+    setMode('overview'); setView('target'); setZoomed(false); setAlternate(null); setMenu(false);
+  }
+  function change(action: ReviewAction) {
+    if (locked.current) return;
+    setDraft(current => current && editDraft(current, action, spec));
+    setError('');
+    setMenu(false);
+  }
+  function select(index: number) {
+    const mark = marks[index];
+    if (!mark || locked.current) return;
+    change({ type: 'select', id: mark.id });
+    setMode('single');
+    const frame = findFrame(mark.frame);
+    setView(frame ? 'photo' : 'target');
+    setZoomed(!!frame && !!mark.point);
+    setAlternate(null);
+  }
+  function advance(action: ReviewAction) {
+    if (!draft || locked.current) return;
+    const next = editDraft(draft, action, spec);
+    setDraft(next); setError(''); setMenu(false); setAlternate(null);
+    const remaining = draftMarks(next).filter(mark => mark.state !== 'confirmed');
+    if (!remaining.length) { overview(); return; }
+    const nextMark = remaining.find(mark => mark.id === next.selected) ?? remaining[0];
+    setDraft(editDraft(next, { type: 'select', id: nextMark.id }, spec));
+    const frame = findFrame(nextMark.frame);
+    setView(frame ? 'photo' : 'target'); setZoomed(!!frame && !!nextMark.point);
+    setMode('single');
+  }
+  function pointAt(point: Point, fromPhoto: boolean) {
+    if (!isOnTargetInput(point, spec)) { setError('Выбери точку на мишени или отметь промах.'); return; }
+    const frame = photo && calibrated ? { sessionId: photo.sessionId, frameId: photo.frameId } : undefined;
+    if (mode === 'add' && canAdd) { change({ type: 'add', point, frame: fromPhoto ? frame ?? null : null }); overview(); return; }
+    if (single) {
+      // A corrected point is already human-verified; leave it visible until the user advances.
+      change({ type: 'move', id: selected.id, point, frame: fromPhoto ? frame : undefined });
+      return;
+    }
+    const nearest = marks.map((mark, i) => ({ i, distance: mark.point ? Math.hypot(mark.point.x-point.x,mark.point.y-point.y) : Infinity }))
+      .sort((a,b) => a.distance-b.distance)[0];
+    if (nearest && nearest.distance < .11) select(nearest.i);
+  }
+  function addMode() {
+    const source = [photo, ...currentFrames].find(frame => frame?.observation.calibration.quality === 'usable');
+    setView(source ? 'photo' : 'target');
+    setAlternate(source ? { sessionId: source.sessionId, frameId: source.frameId } : null);
+    setZoomed(false); setMode('add'); setMenu(false); setError('');
+  }
+  function close() { if (!locked.current) onClose(); }
+  async function save(allowShort = false) {
+    if (locked.current || !canSave || verifyExtra || (short && !allowShort)) return;
+    locked.current = true; setSaving(true); setMenu(false); setError('');
+    try {
+      const result = await onSave(marks, () => mounted.current && locked.current);
+      if (!mounted.current) return;
+      if (result === 'saved') onClose(); else setError(commitError[result]);
+    } catch { if (mounted.current) setError(commitError.failed); }
+    finally { locked.current = false; if (mounted.current) setSaving(false); }
+  }
+  function rescan() {
+    setMenu(false); overview(); scan.begin(scan.expected, draft?.sessionId);
+  }
+  const showReview = draft && (scan.phase === 'review' || scan.phase === 'failed');
+  const progress = scan.progress.progress;
+  const stable = progress?.stable ?? 0;
+  const previewObservation = preview?.observations[(progress?.sequence ?? 0) >= 3 ? 1 : 0];
+  const previewUrl = preview?.frames.find(frame => frame.frameId === previewObservation?.frameId)?.url;
+  const previewFrame = previewObservation && previewUrl ? { sessionId: previewObservation.sessionId, frameId: previewObservation.frameId, observation: previewObservation, url: previewUrl } : null;
+  const previewMarks: DraftMark[] = preview && previewFrame ? preview.tracks.slice(0, stable).filter(track => track.observations.some(ref => ref.frameId === previewFrame.frameId)).map(track => ({
+    ...track, frame: { sessionId: previewFrame.sessionId, frameId: previewFrame.frameId }, miss: false,
+  })) : [];
+  return <dialog ref={dialog} className="vision-dialog" data-testid="vision-dialog" data-phase={showReview ? 'review' : 'scan'}
+    aria-labelledby="vision-title" onCancel={event => {
+      if (event.currentTarget !== event.target) return;
+      event.preventDefault();
+      if (menu) setMenu(false); else if (showReview && mode !== 'overview') overview(); else close();
+    }}>
+    <header className="topbar vision-header">
+      <button type="button" className="icon-button" disabled={saving} onClick={showReview && mode !== 'overview' ? overview : close}
+        aria-label={showReview && mode !== 'overview' ? 'К обзору серии' : 'Вернуться к тренировке'}><Icon name={showReview ? 'back' : 'close'} /></button>
+      <div className="vision-heading">
+        <h1 id="vision-title">{showReview ? single ? `Стрела ${index+1} из ${marks.length}` : mode === 'add' ? 'Добавить попадание' : 'Проверка попаданий' : 'Сканирование'}</h1>
+        {showReview && <small>{checked} из {marks.length} проверено</small>}
+        {!showReview && replay && <small>Синтетический пример</small>}
+      </div>
+      {showReview && !preferences.hideScores && shots.some(Boolean) && <output className="vision-score" data-testid="vision-score" aria-label="Очки черновика">{total.points}/{total.maximum}</output>}
+      {showReview && <button type="button" className="icon-button" aria-label="Действия серии" aria-expanded={menu} disabled={saving} onClick={() => setMenu(!menu)}><Icon name="more" /></button>}
+    </header>
+    {!showReview ? !replay ? <div className="vision-scan vision-native-wait">
+      <p role={scan.error ? 'alert' : 'status'}>{scan.error || (scan.phase === 'finishing' ? 'Готовим кадр…' : 'Открываем камеру…')}</p>
+      {scan.phase === 'failed' && <button type="button" className="primary" onClick={close}>Вернуться к тренировке</button>}
+    </div> : <div className="vision-scan">
+      <div className="vision-camera-stage" data-testid="vision-camera-preview">
+        {previewFrame ? <CalibratedFrame frame={previewFrame} marks={previewMarks} selected={undefined} editing="view" zoomed={false} onPoint={() => {}} />
+          : <div className="vision-camera-placeholder"><Icon name="camera" /><span>Камера мишени</span></div>}
+        <div className="vision-camera-corners" data-registered={progress?.registrationFresh || undefined}><i/><i/><i/><i/></div>
+        <label className="vision-count-pill">{spec.diameterMm / 10} см · <select aria-label="Ожидается стрел" value={scan.expected} disabled={scan.phase === 'finishing'}
+          onChange={event => scan.begin(Number(event.currentTarget.value), draft?.sessionId)}>
+          {Array.from({ length: capacity }, (_, i) => <option key={i+1} value={i+1}>{i+1} стрел</option>)}
+        </select></label>
+      </div>
+      <div className="vision-scan-bottom">
+        <strong className="vision-found" role="status">{stable} <span>из {scan.expected}</span></strong>
+        <p>{scan.error || (scan.progress.ready ? 'Все попадания найдены' : scan.phase === 'finishing' ? 'Готовим кадры…'
+          : !progress?.registrationFresh ? 'Умести мишень в рамку' : progress.conflicts ? 'Смести телефон в сторону'
+          : stable >= scan.expected ? 'Проверь найденные попадания' : 'Немного измени ракурс')}</p>
+        <div className="vision-progress-steps" aria-hidden="true">{Array.from({length:scan.expected},(_,i)=><span key={i} data-found={i<stable || undefined}/>)}</div>
+        <button type="button" className="primary" disabled={scan.phase === 'finishing'} onClick={() => scan.phase === 'failed' ? scan.begin(scan.expected, draft?.sessionId) : void scan.finish()}>
+          {scan.phase === 'failed' ? 'Повторить' : 'Проверить найденные'}
+        </button>
+      </div>
+    </div> : <>
+      <TrainingShotStrip shots={shots} previousVolume={marks.length <= 3 ? 3 : 6} selected={single ? index : null} entering={null}
+        onPick={select} review={marks.map((mark, position) => ({
+          status: mark.state === 'confirmed' ? 'проверена' : requiresReview[position] ? 'спорная' : 'предложена',
+          symbol: mark.state === 'confirmed' ? '✓' : requiresReview[position] ? '!' : '○', number: mark.number,
+        }))} />
+      <div className="vision-views">
+        <div className="vision-segment" role="group" aria-label="Вид попаданий">
+          <button type="button" aria-pressed={view === 'target'} disabled={saving} onClick={() => setView('target')}>Мишень</button>
+          <button type="button" aria-pressed={view === 'photo'} disabled={!photo || saving} onClick={() => setView('photo')}>Кадр</button>
+        </div>
+        {view === 'photo' && photo && <button type="button" className="vision-zoom" aria-pressed={zoomed} disabled={saving} onClick={() => setZoomed(!zoomed)}>{zoomed ? 'Весь кадр' : 'Крупнее'}</button>}
+        {view === 'photo' && currentFrames.length > 1 && <select className="vision-frame-select" aria-label="Ракурс" disabled={saving} value={photo?.frameId ?? ''} onChange={event => {
+          const frame = currentFrames.find(f => f.frameId === event.currentTarget.value); if (frame) setAlternate(frame);
+        }}>{currentFrames.map((frame,i)=><option key={frame.frameId} value={frame.frameId}>Кадр {i+1}</option>)}
+          {best && best.sessionId !== draft.sessionId && !currentFrames.some(f=>f.frameId===best.frameId) && <option value={best.frameId}>Исходный кадр</option>}
+        </select>}
+      </div>
+      <div className="vision-workspace">
+        {view === 'photo' && photo ? <CalibratedFrame key={JSON.stringify([photo.sessionId, photo.frameId, selected?.id, zoomed])}
+          frame={photo} marks={marks} selected={single ? selected : undefined} editing={editing} zoomed={zoomed} onPoint={point => pointAt(point, true)}
+          onSelect={id => select(marks.findIndex(mark=>mark.id===id))} />
+          : <TargetBoard shots={shots} spec={spec} realArrowDiameter={preferences.realArrowDiameter ? spec.shaftDiameterMm : 0}
+            selectedIndex={single ? index : null} inputEnabled={!saving} showZoom={false}
+            onShot={shot => { const point = shot.point ?? shot.missPoint; if (point) pointAt(point, false); }} />}
+      </div>
+      <footer className="vision-actions">
+        {single ? <>
+          <div className="vision-single-info">
+            <button type="button" className="icon-button" aria-label="Предыдущая стрела" disabled={index===0 || saving} onClick={()=>select(index-1)}><Icon name="left"/></button>
+            <div className="vision-single-label">
+              <strong>{preferences.hideScores ? `Стрела ${index+1}` : shots[index] ? `${shots[index]!.code} очков` : selected.point ? 'Проверь место входа' : 'Укажи попадание'}</strong>
+              <small>{view === 'photo' && !calibrated ? 'Правка доступна на мишени' : !selected.point && !selected.miss ? 'Укажи место входа или удали предложение' : requiresReview[index] ? 'Проверь точку и габарит' : selected.state==='confirmed' ? 'Проверено · можно исправить' : 'Перетащи метку или коснись точки'}</small>
+            </div>
+            <button type="button" className="icon-button" aria-label="Следующая стрела" disabled={index===marks.length-1 || saving} onClick={()=>select(index+1)}><Icon name="right"/></button>
+          </div>
+          <button type="button" className="primary" disabled={(!selected.point && !selected.miss) || saving} onClick={()=>advance({type:'confirm',id:selected.id})}><Icon name="check"/> {selected.state==='confirmed'?'Далее':'Подтвердить'}</button>
+          <button type="button" className="vision-quiet" onClick={overview} disabled={saving}>К обзору серии</button>
+        </> : mode==='add' ? <>
+          <p className="vision-message">{view === 'photo' && !calibrated ? 'Добавить точку можно на мишени.' : 'Коснись места входа новой стрелы.'}</p>
+          <button type="button" className="primary" disabled={saving || !canAdd} onClick={()=>{change({type:'add',point:null,frame:null});overview();}}>Мимо</button>
+          <button type="button" className="vision-quiet" onClick={overview}>Отмена</button>
+        </> : <>
+          <div className="vision-summary"><span><strong>{marks.length} из {scan.expected}</strong> попаданий</span>
+            {marks.length > 0 && <button type="button" className="vision-quiet" onClick={()=>select(Math.max(0,requiresReview.findIndex(Boolean)>=0?requiresReview.findIndex(Boolean):marks.findIndex(m=>m.state!=='confirmed')))}>{conflicts ? `Проверить · ${conflicts}` : 'Проверить'}</button>}
+          </div>
+          {short && <button type="button" className="primary" disabled={!canAdd || saving} onClick={addMode}>+ Добавить попадание</button>}
+          {verifyExtra && <button type="button" className="primary" disabled={saving} onClick={()=>select(replay ? marks.length-1 : marks.findIndex(mark=>mark.state!=='confirmed'))}>Проверить лишние попадания</button>}
+          {!short && !verifyExtra && <button type="button" className="primary" data-testid="vision-save" disabled={!canSave} onClick={()=>void save()}>{saving ? 'Записываем…' : checked===marks.length?'Записать серию':'Подтвердить и записать'}</button>}
+          {short && marks.length>0 && <button type="button" className="vision-quiet" data-testid="vision-save" disabled={!canSave} onClick={()=>setMenu(true)}>Короткая серия…</button>}
+        </>}
+        {(error || scan.error || marks.length>capacity || verifyExtra) && <p className="vision-message" role="alert">{error || scan.error || (marks.length>capacity ? `В раунде можно записать ${arrowCount(capacity)}.` : 'Найдено больше стрел, чем ожидалось. Проверь лишние.')}</p>}
+      </footer>
+      {menu && <div className="vision-menu-backdrop" onClick={()=>setMenu(false)}>
+        <section className="vision-menu" role="dialog" aria-label="Действия серии" onClick={event=>event.stopPropagation()}>
+          <div className="vision-menu-title"><strong>Действия</strong><button type="button" className="icon-button" aria-label="Закрыть действия" onClick={()=>setMenu(false)}><Icon name="close"/></button></div>
+          {single && <button type="button" onClick={()=>{change({type:'delete',id:selected.id});overview();}}><Icon name="delete"/> Удалить попадание</button>}
+          {single && numberedCount>0 && <button type="button" onClick={()=>{setMenu(false);setNumberOpen(true);}}>Номер стрелы · {selected.number??'—'}</button>}
+          {single && marks.length>1 && <div className="vision-order"><button type="button" disabled={index===0} onClick={()=>change({type:'reorder',id:selected.id,direction:-1})}>Раньше в списке</button><button type="button" disabled={index===marks.length-1} onClick={()=>change({type:'reorder',id:selected.id,direction:1})}>Позже в списке</button></div>}
+          {canAdd && <button type="button" onClick={addMode}>+ Добавить попадание</button>}
+          {canAdd && <button type="button" onClick={()=>{change({type:'add',point:null,frame:null});overview();}}>Мимо</button>}
+          <button type="button" disabled={!draft.history.length} onClick={()=>{change({type:'undo'});overview();}}><Icon name="undo"/> Отменить правку</button>
+          <button type="button" onClick={rescan}><Icon name="camera"/> Повторить сканирование</button>
+          {short && <button type="button" disabled={!canSave} onClick={()=>void save(true)}>Записать короткую серию · {arrowCount(marks.length)}</button>}
+        </section>
+      </div>}
+      {numberOpen && selected && <PhysicalArrowPicker count={numberedCount} selected={selected.number} error={false} used={usedNumbers}
+        onChoose={value=>{change({type:'number',id:selected.id,value});setNumberOpen(false);}} onClose={()=>setNumberOpen(false)}/>}
+    </>}
+  </dialog>;
+}

@@ -3,7 +3,6 @@ import { formatAverage } from './preferences.ts';
 import { reportSectionShown } from './report-composition.ts';
 import type { ReportComposition } from './report-composition.ts';
 import { summarize } from './target.ts';
-import { exerciseRankCoverage } from './exercise-rank.ts';
 import { distributionHeight, distributionWidth, reportDistribution } from './report-distribution.ts';
 
 const palette = { background: '#0e160f', surface: '#1a271d', ink: '#f2f6ee', muted: '#b2beb1',
@@ -107,12 +106,17 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
   introPages.at(-1)!.bottom += 10;
   conditionLines.forEach(line => placeIntroLine(line, 27, 36));
   const resultShown = reportSectionShown(snapshot, composition, 'result');
-  const posterRank = reportSectionShown(snapshot, composition, 'norms') ? snapshot.rankDisplay : null;
-  const rankCoverage = posterRank?.label ? exerciseRankCoverage(snapshot.rankDetails) : null;
+  const showNorms = reportSectionShown(snapshot, composition, 'norms');
+  const posterRank = showNorms ? snapshot.trainingPaceLabel : null;
+  const confirmed = showNorms ? snapshot.confirmedExercise : null;
+  const exerciseSummary = confirmed && ['Подтверждённое упражнение', confirmed.label,
+    !snapshot.disabledStatistics.includes('result') && `${confirmed.evaluation.points} очков`,
+    !snapshot.disabledStatistics.includes('volume') && snapshot.confirmedExerciseCoverage?.label].filter(Boolean).join(' · ');
   const posterComposite = reportSectionShown(snapshot, composition, 'general_score') ? snapshot.composite : null;
   const distributionShown = reportSectionShown(snapshot, composition, 'distribution') && !!composition;
-  const heroHeight = resultShown || posterRank?.label || posterComposite !== null
-    ? (resultShown || posterRank?.label ? 168 : 74) + (rankCoverage ? 26 : 0) + (posterComposite !== null ? 42 : 0) : 0;
+  const heroMainHeight = resultShown || posterRank ? 168 : 0;
+  const exerciseHeight = exerciseSummary ? 38 : 0;
+  const heroHeight = heroMainHeight + exerciseHeight + (posterComposite !== null ? 48 : 0);
   const summaryHeight = heroHeight ? heroHeight + gap : 0;
   if (summaryHeight && introPages.at(-1)!.bottom + summaryHeight + footerHeight > pageLimit) {
     introPages.push({ lines: [], bottom: 110 });
@@ -162,21 +166,21 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
     if (summary && heroHeight) box(56, heroTop, 968, heroHeight);
     if (showResult) {
       text('Результат', 88, heroTop + 42, 25, palette.muted, true);
-      text(`${snapshot.result.points} / ${snapshot.result.maximum}`, 88, heroTop + 111, rank?.label ? 63 : 75, palette.ink, true);
+      text(`${snapshot.result.points} / ${snapshot.result.maximum}`, 88, heroTop + 111, rank ? 63 : 75, palette.ink, true);
       const detail = [!snapshot.disabledStatistics.includes('average') && `Средний ${snapshot.average}`,
         !snapshot.disabledStatistics.includes('volume') && `${snapshot.result.maximum / 10} стрел`,
         !snapshot.disabledStatistics.includes('training_time') && snapshot.duration].filter(Boolean).join(' · ');
       if (detail) text(detail, 88, heroTop + 160, 24, palette.muted);
     }
-    if (rank?.label) {
+    if (rank) {
       const x = showResult ? 758 : 88;
-      text(rank.forecast ? 'Темп' : 'Разряд', x, heroTop + 42, 20, palette.gold, true);
-      text(rank.label, x, heroTop + 110, 54, palette.gold, true);
-      text(rank.actual ?? snapshot.rankClass ?? '', x, heroTop + 155, 19, palette.muted);
-      if (rankCoverage) text(rankCoverage.label, x, heroTop + 180, 18, palette.muted);
+      text('Уровень по среднему', x, heroTop + 42, 20, palette.gold, true);
+      text(rank, x, heroTop + 110, 54, palette.gold, true);
+      text(snapshot.trainingPace.classLabel ?? '', x, heroTop + 155, 19, palette.muted);
     }
+    if (summary && exerciseSummary) text(exerciseSummary, 88, heroTop + heroMainHeight + 26, 20, palette.muted);
     if (composite !== null) text(`Общие очки ${composite} / 105`, 88,
-      heroTop + (showResult || rank?.label ? 193 : 48) + (rankCoverage ? 26 : 0), 25, palette.accent, true);
+      heroTop + heroMainHeight + exerciseHeight + 34, 25, palette.accent, true);
     if (showDistribution) {
       box(56, distributionTop, 968, distributionCardHeight);
       text('Распределение попаданий', 88, distributionTop + 42, 25, palette.ink, true);

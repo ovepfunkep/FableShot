@@ -68,6 +68,26 @@ test('detailed PDF is a standalone vector report with rounds, awards, records, n
   assert.equal(JSON.stringify(entry), original);
 });
 
+test('PDF shows the training pace and the confirmed exercise with their own volumes', async () => {
+  const entry = fixture();
+  const conditions = structuredClone(entry.practice.rounds[0].series[0].conditions);
+  conditions.equipment!.bow.category = 'barebow';
+  entry.practice.roundRule = { unit: 'arrows', limit: 30 };
+  entry.practice.rounds = [9, 9, 7].map((points, round) => ({ id: round * 100 + 1,
+    series: Array.from({ length: 10 }, (_, i) => ({ id: round * 100 + i + 2, conditions, plannedCount: 3,
+      shots: Array.from({ length: 3 }, () => ({ points, code: String(points), point: null })) })),
+  }));
+  entry.practice.rounds.push({ id: 301, series: [{ id: 302, conditions, plannedCount: 3,
+    shots: [{ points: 0, code: 'M', point: null }, { points: 10, code: '10', point: null }] }] });
+  const snapshot = reportSnapshot(entry, 'male', true);
+  const pdf = await createReportPdf(snapshot, await fonts, { sections: ['norms'], showShots: false });
+  const { pages } = await extract(pdf);
+  const text = pages.join(' ');
+  assert.match(text, /Уровень по среднему · I\b.*92 стрел · средний 8,26 · сетка на 60 стрел/);
+  assert.match(text, /Подтверждённое упражнение · МС · КЛб\(М\) · 540 очков · 60 стрел · раунды 1 и 2/);
+  assert.doesNotMatch(text, /92 из 60 стрел/);
+});
+
 test('long series continue across PDF cards and disabled statistics are not exported', async () => {
   const entry = fixture();
   const first = entry.practice.rounds[0].series[0];

@@ -16,7 +16,6 @@ import { reportSectionShown } from './report-composition.ts';
 import type { ExportSection, ReportComposition } from './report-composition.ts';
 import { chartScale } from './chart-metrics.ts';
 import { rankDisplayLabel } from './sport-ranks.ts';
-import { exerciseRankCoverage } from './exercise-rank.ts';
 import { distributionHeight, distributionWidth, reportDistribution } from './report-distribution.ts';
 
 const hex = (value: string) => rgb(parseInt(value.slice(1, 3), 16) / 255, parseInt(value.slice(3, 5), 16) / 255, parseInt(value.slice(5, 7), 16) / 255);
@@ -144,22 +143,27 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
   if (includes('focus') && snapshot.focus.length) { heading('Фокус тренировки'); snapshot.focus.forEach(focus => paragraph(focus)); }
   if (includes('norms')) {
     heading('Нормативы', 145);
-    const rank = snapshot.rankDetails, evaluation = rank.evaluation;
-    const coverage = exerciseRankCoverage(rank);
+    const rank = snapshot.trainingPace, evaluation = rank.evaluation;
+    const coverage = snapshot.confirmedExerciseCoverage;
     if (!evaluation) paragraph(rank.reason ?? 'Нет данных для сравнения.');
     else {
       ensure(85); box(left, y, width, 72);
-      text(`${snapshot.rankDisplay.forecast ? 'Темп' : 'По очкам'} · ${snapshot.rankDisplay.label}`, left + 15, y - 12, 19, true, accent);
-      if (snapshot.rankDisplay.actual) text(snapshot.rankDisplay.actual, left + 15, y - 32, 9, false, muted);
-      text(`${rank.classLabel} · ${evaluation.entered} из ${evaluation.exercise.arrows} стрел · средний ${decimal(evaluation.average)}`, left + 15, y - 42, 9, false, muted);
+      text(`Уровень по среднему · ${snapshot.trainingPaceLabel}`, left + 15, y - 12, 19, true, accent);
+      const sample = [rank.classLabel, shown('volume') && `${evaluation.entered} стрел`,
+        shown('average') && `средний ${decimal(evaluation.average)}`, `сетка на ${evaluation.exercise.arrows} стрел`];
+      text(sample.filter(Boolean).join(' · '), left + 15, y - 38, 9, false, muted);
       const next = evaluation.next;
       text(next ? `Следующий: ${next.label} · от ${decimal(next.score / evaluation.exercise.arrows, true)} за стрелу` : 'Высший доступный уровень по этой сетке', left + 15, y - 56, 9, true, accent);
       y -= 86;
-      if (coverage) paragraph(coverage.label, 10, accent);
-      if (coverage?.explanation) paragraph(coverage.explanation, 8);
-      paragraph(rank.finalResult ? 'Сравнение по очкам упражнения; официальное присвоение разряда требует выполнения условий ЕВСК.'
-        : 'Это прогноз по текущему среднему. Полное упражнение ещё не подтверждено.', 8);
     }
+    const confirmed = snapshot.confirmedExercise;
+    if (confirmed) {
+      const evidence = ['Подтверждённое упражнение', confirmed.label, confirmed.classLabel,
+        shown('result') && `${confirmed.evaluation.points} очков`, shown('volume') && coverage?.label];
+      paragraph(evidence.filter(Boolean).join(' · '), 10, accent);
+      if (shown('volume') && coverage?.explanation) paragraph(coverage.explanation, 8);
+    }
+    if (evaluation || confirmed) paragraph('Официальное присвоение разряда требует выполнения условий ЕВСК.', 8);
   }
   if (includes('mean_trend')) trend(snapshot.rounds.flatMap(round => round.series.map(series => ({ label: `${round.number}.${series.number}`, value: summarize(series.shots).average ?? 0 }))), 'Средний балл по сериям');
 

@@ -1,0 +1,179 @@
+import { isOnTargetInput, markTargetPoint, scorePoint } from '../target.ts';
+import type { Point, Shot, TargetSpec } from '../target.ts';
+import type { FrameObservation, PaperRegion, Track, VisionResult } from './contracts.ts';
+
+export type FrameReference = { sessionId: string; frameId: string };
+export type DraftFrame = FrameReference & { observation: FrameObservation; url: string };
+export type DraftMark = {
+  id: string;
+  point: Point | null;
+  region: PaperRegion | null;
+  uncertaintyRadius: number | null;
+  frame: FrameReference | null;
+  state: Track['state'] | 'confirmed';
+  prediction?: { sessionId: string; track: Track };
+  requiresConfirmation?: boolean;
+  miss: boolean;
+  number?: number;
+};
+type Edit = { mark: DraftMark; deleted?: true };
+type History = { selected: string | null } & (
+  { kind: 'mark'; id: string; before?: Edit } | { kind: 'order'; first: string; second: string }
+);
+export type ReviewDraft = {
+  sessionId: string;
+  proposals: ReadonlyMap<string, DraftMark>;
+  edits: ReadonlyMap<string, Edit>;
+  order: readonly string[];
+  frames: readonly DraftFrame[];
+  selected: string | null;
+  history: readonly History[];
+  nextId: number;
+};
+
+const machineId = (id: string) => `track:${id}`;
+export const sameFrame = (a: FrameReference, b: FrameReference) => a.sessionId === b.sessionId && a.frameId === b.frameId;
+export function draftMarks(draft: ReviewDraft): DraftMark[] {
+  return draft.order.flatMap(id => {
+    const edit = draft.edits.get(id);
+    const mark = edit?.mark ?? draft.proposals.get(id);
+    return mark && !edit?.deleted ? [mark] : [];
+  });
+}
+
+export function reviewShot(mark: DraftMark, spec: TargetSpec): Shot | null {
+  if (mark.requiresConfirmation && mark.state !== 'confirmed') return null;
+  const shot = mark.miss ? { point: null, points: 0, code: 'M' } : mark.point && markTargetPoint(mark.point, spec);
+  return shot && (mark.number === undefined ? shot : { ...shot, physicalArrowNumber: mark.number });
+}
+
+export function needsReview(mark: DraftMark, spec: TargetSpec): boolean {
+  const shot = reviewShot(mark, spec);
+  if (!shot) return true;
+  if (mark.state === 'confirmed') return false;
+  if (shot.points === 0 || mark.state !== 'stable' || !mark.point || mark.uncertaintyRadius === null) return true;
+  const distance = Math.hypot(mark.point.x, mark.point.y);
+  const radius = mark.region?.reduce((radius, point) =>
+    Math.max(radius, Math.hypot(point.x - mark.point!.x, point.y - mark.point!.y)), mark.uncertaintyRadius) ?? mark.uncertaintyRadius;
+  const minimum = Math.max(0, distance - radius);
+  const maximum = distance + radius;
+  if (!Number.isFinite(maximum)) return true;
+  return scorePoint({ x: minimum, y: 0 }, spec).code !== scorePoint({ x: maximum, y: 0 }, spec).code;
+}
+
+function firstMark(draft: ReviewDraft, spec: TargetSpec) {
+  const marks = draftMarks(draft);
+  return (marks.find(mark => needsReview(mark, spec)) ??
+    marks.find(mark => mark.state !== 'confirmed') ?? marks[0])?.id ?? null;
+}
+
+export function createDraft(result: VisionResult, spec: TargetSpec): ReviewDraft {
+  return mergeScan({ sessionId: '', proposals: new Map(), edits: new Map(), order: [], frames: [],
+    selected: null, history: [], nextId: 1 }, result, result.sessionId, spec);
+}
+
+export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSessionId: string, spec: TargetSpec,
+  previousFrameSessions = Infinity): ReviewDraft {
+  if (result.sessionId !== expectedSessionId || result.sessionId === draft.sessionId) return draft;
+  const { sessionId } = result;
+  const frames = result.frames.map(frame => ({ ...frame, sessionId,
+    observation: result.observations.find(observation => observation.frameId === frame.frameId)! }));
+  const entries = result.tracks.map(track => {
+    const id = machineId(track.id);
+    const observation = frames.find(frame => frame.frameId === track.bestFrameId)?.observation;
+    const radius = track.uncertaintyRadius;
+    const calibrationRadius = observation?.calibration.uncertaintyRadius;
+    const state = draft.edits.size && !draft.order.includes(id) ? 'conflict' : track.state;
+    return [id, {
+      id, point: observation?.calibration.quality === 'usable' && track.point && isOnTargetInput(track.point, spec) ? track.point : null,
+      region: observation?.calibration.quality === 'usable' ? track.region : null,
+      requiresConfirmation: observation?.engineVersion === 'wa-frontal-nv21-v1',
+      uncertaintyRadius: radius === null || calibrationRadius == null ? null : Math.max(radius, calibrationRadius),
+      state, frame: { sessionId, frameId: track.bestFrameId }, prediction: { sessionId, track }, miss: false,
+    }] as const;
+  });
+  const proposals = new Map<string, DraftMark>(entries);
+  const newOrder = entries.map(([id]) => id).filter(id => !draft.order.includes(id));
+  const previous = [...new Set(draft.frames.map(frame => frame.sessionId))];
+  const keep = new Set(previous.slice(Math.max(0, previous.length - previousFrameSessions)));
+  const merged: ReviewDraft = { ...draft, sessionId, proposals, frames: [...draft.frames.filter(frame => keep.has(frame.sessionId)), ...frames],
+    order: [...draft.order.filter(id => proposals.has(id) || draft.edits.has(id)), ...newOrder] };
+  const selected = draftMarks(merged).some(mark => mark.id === draft.selected) ? draft.selected : firstMark(merged, spec);
+  return { ...merged, selected };
+}
+
+export type ReviewAction =
+  | { type: 'select'; id: string }
+  | { type: 'confirm' | 'delete'; id: string }
+  | { type: 'move'; id: string; point: Point; frame?: FrameReference }
+  | { type: 'number'; id: string; value: number | undefined }
+  | { type: 'reorder'; id: string; direction: -1 | 1 }
+  | { type: 'add'; point: Point | null; frame: FrameReference | null }
+  | { type: 'undo' };
+
+function swap(order: readonly string[], first: string, second: string): readonly string[] {
+  if (!order.includes(first) || !order.includes(second)) return order;
+  return order.map(id => id === first ? second : id === second ? first : id);
+}
+
+export function editDraft(draft: ReviewDraft, action: ReviewAction, spec: TargetSpec): ReviewDraft {
+  const marks = draftMarks(draft);
+  if (action.type === 'select') {
+    return marks.some(mark => mark.id === action.id) ? { ...draft, selected: action.id } : draft;
+  }
+  if (action.type === 'reorder') {
+    const index = marks.findIndex(mark => mark.id === action.id);
+    const next = index >= 0 ? marks[index + action.direction] : undefined;
+    if (!next) return draft;
+    return { ...draft, order: swap(draft.order, action.id, next.id),
+      history: [...draft.history, { kind: 'order', first: action.id, second: next.id, selected: draft.selected }] };
+  }
+  const edits = new Map(draft.edits);
+  if (action.type === 'undo') {
+    const last = draft.history.at(-1);
+    if (!last) return draft;
+    if (last.kind === 'mark') {
+      if (last.before) edits.set(last.id, last.before);
+      else edits.delete(last.id);
+    }
+    const order = last.kind === 'order' ? swap(draft.order, last.first, last.second) : draft.order;
+    const restored = { ...draft, edits, order, history: draft.history.slice(0, -1) };
+    const selected = draftMarks(restored).some(mark => mark.id === last.selected) ? last.selected : firstMark(restored, spec);
+    return { ...restored, selected };
+  }
+  const adding = action.type === 'add';
+  const id = adding ? `manual:${draft.nextId}` : action.id;
+  const original = marks.find(mark => mark.id === id);
+  let mark: DraftMark;
+  if (adding) {
+    if (action.point && !markTargetPoint(action.point, spec)) return draft;
+    mark = { id, point: action.point, region: null, uncertaintyRadius: null, frame: action.frame,
+      state: 'confirmed', miss: action.point === null };
+  } else {
+    if (!original) return draft;
+    mark = original;
+    if (action.type === 'move') {
+      if (!markTargetPoint(action.point, spec)) return draft;
+      mark = { ...mark, point: action.point, miss: false, state: 'confirmed', frame: action.frame ?? mark.frame };
+    }
+    if (action.type === 'confirm') {
+      if (!mark.miss && !(mark.point && isOnTargetInput(mark.point, spec))) return draft;
+      mark = { ...mark, state: 'confirmed' };
+    }
+    if (action.type === 'number') {
+      if (action.value !== undefined && marks.some(other => other.id !== id && other.number === action.value)) return draft;
+      mark = { ...mark, number: action.value };
+    }
+  }
+  edits.set(id, { mark, ...(action.type === 'delete' ? { deleted: true as const } : {}) });
+  const updated: ReviewDraft = { ...draft, edits, order: adding ? [...draft.order, id] : draft.order,
+    nextId: draft.nextId + Number(adding),
+    history: [...draft.history, { kind: 'mark', id, before: draft.edits.get(id), selected: draft.selected }] };
+  const remaining = draftMarks(updated);
+  const index = marks.findIndex(mark => mark.id === id);
+  const next = [...remaining.slice(action.type === 'delete' ? index : index + 1), ...remaining.slice(0, index + 1)]
+    .find(mark => mark.state !== 'confirmed');
+  const selected = action.type === 'confirm' ? next?.id ?? id : action.type === 'delete'
+    ? next?.id ?? remaining[Math.min(index, remaining.length - 1)]?.id ?? null : id;
+  return { ...updated, selected };
+}

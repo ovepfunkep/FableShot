@@ -1,6 +1,7 @@
 param(
     [string] $JdkHome = $env:JAVA_HOME,
     [switch] $Offline,
+    [switch] $VisionPilot,
     [switch] $Release,
     [switch] $UnsignedRelease,
     [string] $Keystore,
@@ -10,18 +11,36 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($UnsignedRelease -and !$Release) { throw 'UnsignedRelease requires Release.' }
+if ($VisionPilot -and $Release) { throw 'VisionPilot is only available for the debug APK. Release already includes Vision.' }
+# The production APK includes Vision; its training preference remains off by default.
+$visionEnabled = [bool]($VisionPilot -or $Release)
 $webRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $webRoot
-$toolchain = Get-Content -Raw -LiteralPath (Join-Path $repoRoot '.tools/android-toolchain.json') | ConvertFrom-Json
+$windowsHost = [IO.Path]::DirectorySeparatorChar -eq '\'
+$configPath = Join-Path $repoRoot '.tools/android-toolchain.json'
+if ($VisionPilot -and !(Test-Path -LiteralPath $configPath)) {
+    if (!$env:ANDROID_HOME -or !$env:GRADLE_USER_HOME) {
+        throw 'Vision pilot requires ANDROID_HOME and an approved GRADLE_USER_HOME, or .tools/android-toolchain.json.'
+    }
+    $toolchain = @{ ToolchainRoot = [IO.Path]::GetTempPath(); SdkRoot = $env:ANDROID_HOME; GradleUserHome = $env:GRADLE_USER_HOME }
+} else {
+    $toolchain = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
+}
 $toolchainRoot = [IO.Path]::GetFullPath($toolchain.ToolchainRoot)
-$mirrorName = if ($Release) { 'release-apk-web' } else { 'pilot-apk-web' }
+$mirrorName = if ($Release) { 'release-apk-web-vision' } else { 'pilot-apk-web' }
+if ($VisionPilot) {
+    $Offline = $true
+    $scratchRoot = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { [IO.Path]::GetTempPath() }
+    $mirrorName = 'pilot-apk-web-vision-' + [guid]::NewGuid().ToString('N')
+}
 if ($FirebaseConfig) { $mirrorName += '-push' }
 if ($GoogleDriveBackup) {
     if (!$Release) { throw 'Google Drive backup is configured for the production application ID.' }
     $mirrorName += '-drive'
 }
-$mirror = [IO.Path]::GetFullPath((Join-Path $toolchainRoot $mirrorName))
-if (!$mirror.StartsWith($toolchainRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
+$mirrorRoot = if ($VisionPilot) { [IO.Path]::GetFullPath($scratchRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) } else { $toolchainRoot }
+$mirror = [IO.Path]::GetFullPath((Join-Path $mirrorRoot $mirrorName))
+if (!$mirror.StartsWith($mirrorRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
     $mirror -match '[^\x00-\x7F]' -or $mirror -eq $webRoot) {
     throw 'The pilot build needs a dedicated ASCII directory in the Android toolchain.'
 }
@@ -33,19 +52,70 @@ $localJdkDirectory = Join-Path $toolchainRoot 'pilot-apk-jdk21'
 $localJdk = Get-ChildItem -LiteralPath $localJdkDirectory -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue |
     Sort-Object Name -Descending | Select-Object -First 1
 if (!$PSBoundParameters.ContainsKey('JdkHome') -and $localJdk) { $JdkHome = $localJdk.FullName }
-if (!$JdkHome -or !(Test-Path -LiteralPath (Join-Path $JdkHome 'bin/java.exe'))) {
+$javaBin = if ($windowsHost) { 'bin/java.exe' } else { 'bin/java' }
+if (!$JdkHome -or !(Test-Path -LiteralPath (Join-Path $JdkHome $javaBin))) {
     throw 'Capacitor 8 requires JDK 21. Set JAVA_HOME or pass -JdkHome.'
 }
-$javaVersion = & (Join-Path $JdkHome 'bin/java.exe') -version 2>&1
+$javaVersion = & (Join-Path $JdkHome $javaBin) -version 2>&1
 if (!($javaVersion -match 'version "21(?:\.|\")')) { throw 'This build requires JDK 21.' }
 
+$nativeSource = Join-Path $webRoot 'native/android'
+if ($visionEnabled) {
+    New-Item -ItemType Directory -Path $mirror -Force | Out-Null
+    $classes = Join-Path $mirror ('vision-jvm-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $classes | Out-Null
+    $javac = Join-Path $JdkHome $(if ($windowsHost) { 'bin/javac.exe' } else { 'bin/javac' })
+    try {
+        & $javac -d $classes (Join-Path $nativeSource 'VisionFaceEngine.java') (Join-Path $nativeSource 'tests/VisionFaceEngineTest.java')
+        if ($LASTEXITCODE) { throw 'Could not compile the JVM engine checks.' }
+        & (Join-Path $JdkHome $javaBin) -cp $classes app.fableshot.android.webpilot.VisionFaceEngineTest
+        if ($LASTEXITCODE) { throw 'Vision engine synthetic checks failed.' }
+    } finally { Remove-Item -LiteralPath $classes -Recurse -Force }
+}
+if ($VisionPilot) {
+    $gradleBin = if ($windowsHost) { 'bin/gradle.bat' } else { 'bin/gradle' }
+    $cached = Join-Path $toolchain.GradleUserHome 'wrapper/dists/gradle-8.14.3-bin'
+    $pilotGradle = Get-ChildItem -LiteralPath $cached -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName "gradle-8.14.3/$gradleBin" } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$pilotGradle) { throw 'Offline pilot requires an unpacked approved Gradle 8.14.3-bin in the wrapper cache.' }
+    New-Item -ItemType Directory -Path $mirror -Force | Out-Null
+    foreach ($inputName in @('src','public','scripts','index.html','package.json','package-lock.json','capacitor.config.json','tsconfig.json','vite.config.mjs')) {
+        Copy-Item -Recurse -LiteralPath (Join-Path $webRoot $inputName) -Destination $mirror
+    }
+    $modules = Join-Path $webRoot 'node_modules'
+    if (Test-Path -LiteralPath (Join-Path $modules '@capacitor/cli/bin/capacitor')) {
+        $stagedModules = Join-Path $mirror 'node_modules'
+        if ($windowsHost) {
+            & robocopy.exe $modules $stagedModules /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
+            if ($LASTEXITCODE -gt 7) { throw 'Could not stage installed web dependencies.' }
+        } else {
+            & cp -a -- $modules $stagedModules
+            if ($LASTEXITCODE) { throw 'Could not stage installed web dependencies.' }
+        }
+    } else {
+        Push-Location -LiteralPath $mirror
+        try {
+            $npmCli = Join-Path $repoRoot '.tools/web-npm/package/bin/npm-cli.js'
+            $ciArgs = @('ci','--offline','--no-audit','--no-fund','--ignore-scripts')
+            if (Test-Path -LiteralPath $npmCli) { & node $npmCli @ciArgs } else { & npm @ciArgs }
+            if ($LASTEXITCODE) { throw 'Vision pilot requires installed dependencies or a populated offline npm cache.' }
+        } finally { Pop-Location }
+    }
+    $webRoot = $mirror
+}
 Push-Location -LiteralPath $webRoot
+$previousVisionFlag = $env:VITE_FABLESHOT_VISION
 try {
+    $env:VITE_FABLESHOT_VISION = if ($visionEnabled) { '1' } else { '0' }
     $bundledNpm = Join-Path $repoRoot '.tools/web-npm/package/bin/npm-cli.js'
     if (Test-Path -LiteralPath $bundledNpm) { & node $bundledNpm run build }
     else { & npm run build }
     if ($LASTEXITCODE) { throw 'Could not build the current web client for Android.' }
-} finally { Pop-Location }
+} finally {
+    $env:VITE_FABLESHOT_VISION = $previousVisionFlag
+    Pop-Location
+}
 
 $dist = Join-Path $webRoot 'dist'
 $cliRelative = 'node_modules/@capacitor/cli/bin/capacitor'
@@ -81,27 +151,29 @@ if ($FirebaseConfig) {
 }
 
 New-Item -ItemType Directory -Path $mirror -Force | Out-Null
-foreach ($dir in @('node_modules', 'dist')) {
-    $destination = Join-Path $mirror $dir
-    if ((Test-Path -LiteralPath $destination) -and (Get-Item -LiteralPath $destination).LinkType) {
-        throw "Pilot mirror directory must not be a link: $dir"
+if (!$VisionPilot) {
+    foreach ($dir in @('node_modules', 'dist')) {
+        $destination = Join-Path $mirror $dir
+        if ((Test-Path -LiteralPath $destination) -and (Get-Item -LiteralPath $destination).LinkType) {
+            throw "Pilot mirror directory must not be a link: $dir"
+        }
+        $source = Join-Path $webRoot $dir
+        $copyOptions = @('/MIR', '/XJ', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+        if ($dir -eq 'node_modules') {
+            $nativeCache = '@capacitor\android\capacitor\build'
+            $copyOptions += @('/XD', (Join-Path $source $nativeCache), (Join-Path $destination $nativeCache))
+        }
+        & robocopy.exe $source $destination @copyOptions
+        if ($LASTEXITCODE -gt 7) { throw "Could not copy $dir into the pilot build." }
     }
-    $source = Join-Path $webRoot $dir
-    $copyOptions = @('/MIR', '/XJ', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
-    if ($dir -eq 'node_modules') {
-        $nativeCache = '@capacitor\android\capacitor\build'
-        $copyOptions += @('/XD', (Join-Path $source $nativeCache), (Join-Path $destination $nativeCache))
-    }
-    & robocopy.exe $source $destination @copyOptions
-    if ($LASTEXITCODE -gt 7) { throw "Could not copy $dir into the pilot build." }
+    Copy-Item -LiteralPath (Join-Path $webRoot 'package.json') -Destination (Join-Path $mirror 'package.json') -Force
 }
-Copy-Item -LiteralPath (Join-Path $webRoot 'package.json') -Destination (Join-Path $mirror 'package.json') -Force
 [IO.File]::WriteAllText((Join-Path $mirror 'capacitor.config.json'), ($capConfig | ConvertTo-Json -Depth 10), $utf8)
 
 $env:JAVA_HOME = $JdkHome
 $env:ANDROID_HOME = $toolchain.SdkRoot
 $env:GRADLE_USER_HOME = $toolchain.GradleUserHome
-$env:ANDROID_USER_HOME = Join-Path $toolchainRoot 'android-user'
+$env:ANDROID_USER_HOME = Join-Path $mirrorRoot 'android-user'
 $shell = Join-Path $mirror 'android'
 if ((Test-Path -LiteralPath $shell) -and (Get-Item -LiteralPath $shell).LinkType) {
     throw 'The generated Android project must not be a link.'
@@ -118,12 +190,12 @@ try {
 } finally { Pop-Location }
 
 # Maintained plugin sources belong only to the isolated Capacitor shell.
-$nativeSource = Join-Path $webRoot 'native/android'
 $nativeDestination = Join-Path $shell ('app/src/main/java/' + $capConfig.appId.Replace('.', '/'))
 New-Item -ItemType Directory -Path $nativeDestination -Force | Out-Null
 $nativeFiles = @('MainActivity.java', 'DocumentExportPlugin.java', 'PracticeTimerSoundPlugin.java', 'LocalRoomProbe.java', 'LocalRoomProbePlugin.java', 'LocalRoomSeriesStore.java')
 if ($FirebaseConfig) { $nativeFiles += 'ReleasePushPlugin.java' }
 if ($GoogleDriveBackup) { $nativeFiles += 'DriveAuthorizationPlugin.java' }
+if ($visionEnabled) { $nativeFiles += @('FableShotVisionPlugin.java', 'VisionCameraView.java', 'VisionFrameCapture.java', 'VisionFaceEngine.java') }
 foreach ($file in $nativeFiles) {
     $source = Join-Path $nativeSource $file
     if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing pilot native source: $file" }
@@ -134,7 +206,18 @@ foreach ($file in $nativeFiles) {
     if ($GoogleDriveBackup -and $file -eq 'MainActivity.java') {
         $java = $java.Replace('registerPlugin(AndroidUpdatesPlugin.class);', "registerPlugin(AndroidUpdatesPlugin.class);`n        registerPlugin(DriveAuthorizationPlugin.class);")
     }
+    if ($visionEnabled -and $file -eq 'MainActivity.java') {
+        $anchor = 'registerPlugin(AndroidUpdatesPlugin.class);'
+        if (!$java.Contains($anchor)) { throw 'Could not register the Vision pilot plugin in MainActivity.' }
+        $java = $java.Replace($anchor, "$anchor`n        registerPlugin(FableShotVisionPlugin.class);")
+    }
     [IO.File]::WriteAllText((Join-Path $nativeDestination $file), $java, $utf8)
+}
+if ($VisionPilot) {
+    $visionTestDestination = Join-Path $shell ('app/src/androidTest/java/' + $capConfig.appId.Replace('.', '/'))
+    New-Item -ItemType Directory -Path $visionTestDestination -Force | Out-Null
+    $visionTest = [IO.File]::ReadAllText((Join-Path $nativeSource 'tests/VisionCameraViewTest.java')).Replace('package app.fableshot.android.webpilot;', "package $($capConfig.appId);")
+    [IO.File]::WriteAllText((Join-Path $visionTestDestination 'VisionCameraViewTest.java'), $visionTest, $utf8)
 }
 
 [IO.File]::WriteAllText((Join-Path $shell 'local.properties'), ('sdk.dir=' + $toolchain.SdkRoot.Replace('\', '/') + "`n"), $utf8)
@@ -164,6 +247,21 @@ if ($FirebaseConfig) {
 }
 if ($GoogleDriveBackup -and !$appGradle.Contains('com.google.android.gms:play-services-auth:')) {
     $appGradle += "`ndependencies { implementation 'com.google.android.gms:play-services-auth:22.0.0' }`n"
+}
+if ($visionEnabled -and !$appGradle.Contains('// FableShot Vision debug dependencies')) {
+    $appGradle += @'
+
+// FableShot Vision debug dependencies
+android.defaultConfig.testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+dependencies {
+    implementation 'androidx.camera:camera-camera2:1.4.2'
+    implementation 'androidx.camera:camera-lifecycle:1.4.2'
+    implementation 'androidx.camera:camera-view:1.4.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+}
+
+'@
 }
 [IO.File]::WriteAllText($appGradlePath, $appGradle, $utf8)
 
@@ -205,7 +303,9 @@ try {
     $task = if ($Release) { ':app:assembleRelease' } else { ':app:assembleDebug' }
     $gradleTasks = @($task, '--console=plain', '--max-workers=2')
     if ($Offline) { $gradleTasks += '--offline' }
-    & ./gradlew.bat @gradleTasks
+    if ($VisionPilot) {
+        & $pilotGradle @gradleTasks '-Pandroid.builder.sdkDownload=false'
+    } else { & ./gradlew.bat @gradleTasks }
     if ($LASTEXITCODE) { throw 'Pilot Android build failed.' }
 } finally { Pop-Location }
 
@@ -235,9 +335,9 @@ try {
     }
 } finally { $archive.Dispose() }
 
-$artifacts = Join-Path $repoRoot 'artifacts'
+$artifacts = if ($VisionPilot) { $mirror } else { Join-Path $repoRoot 'artifacts' }
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
-$outputName = if ($UnsignedRelease) { 'FableShot-unsigned.apk' } elseif ($Release) { 'FableShot.apk' } else { 'FableShot-Web-pilot.apk' }
+$outputName = if ($UnsignedRelease) { 'FableShot-unsigned.apk' } elseif ($Release) { 'FableShot.apk' } elseif ($VisionPilot) { 'FableShot-Web-vision-pilot.apk' } else { 'FableShot-Web-pilot.apk' }
 $output = Join-Path $artifacts $outputName
 if ($Release -and !$UnsignedRelease) {
     $buildTools = Join-Path $toolchain.SdkRoot 'build-tools/36.0.0'

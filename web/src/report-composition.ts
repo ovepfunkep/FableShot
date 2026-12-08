@@ -24,7 +24,7 @@ export function exportSectionOptions(snapshot: ReportSnapshot, format: ReportFor
     series: snapshot.rounds.length > 0,
     hit_map: snapshot.analysis.some(scope => scope.shots.some(shot => shot.point || shot.missPoint)),
     distribution: true,
-    norms: snapshot.rankDetails.evaluation !== null,
+    norms: snapshot.trainingPace.evaluation !== null || snapshot.confirmedExercise !== null,
     mean_trend: true,
     general_score: format === 'png' ? snapshot.composite !== null : snapshot.analysis.some(scope => scope.composite?.total !== undefined),
     records: snapshot.records.length > 0,

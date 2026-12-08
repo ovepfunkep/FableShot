@@ -91,7 +91,7 @@ function paintFace(ctx: CanvasRenderingContext2D, center: Point, radius: number,
 }
 
 function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: number, spec: TargetSpec,
-  shots: readonly Shot[], selectedIndex?: number | null, realArrowDiameter = spec.shaftDiameterMm) {
+  shots: readonly (Shot | null)[], selectedIndex?: number | null, realArrowDiameter = spec.shaftDiameterMm, neutralMarks = false) {
   const profile = getTargetProfile(spec.profileId)!;
   for (const offset of spotOffsets(profile)) paintFace(ctx, { x: center.x, y: center.y + offset * radius }, radius, spec, true);
 
@@ -101,7 +101,7 @@ function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: numbe
     const position = spotPoint(local, shot.spot);
     const x = center.x + position.x * radius;
     const y = center.y + position.y * radius;
-    const lineCut = lineCutScore(shot, spec);
+    const lineCut = !neutralMarks && lineCutScore(shot, spec);
     if (realArrowDiameter && !shot.missPoint) {
       const footprint = radius * realArrowDiameter / spec.diameterMm;
       if (selected) {
@@ -140,8 +140,9 @@ function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: numbe
     ctx.textBaseline = 'middle';
     ctx.fillText(String(index + 1), x, y);
   }
-  shots.forEach((shot, index) => { if (index !== selectedIndex) paintShot(shot, index, false); });
-  if (selectedIndex != null && shots[selectedIndex]) paintShot(shots[selectedIndex], selectedIndex, true);
+  shots.forEach((shot, index) => { if (shot && index !== selectedIndex) paintShot(shot, index, false); });
+  const selected = selectedIndex == null ? null : shots[selectedIndex];
+  if (selected && selectedIndex != null) paintShot(selected, selectedIndex, true);
 }
 
 function canvasContext(canvas: HTMLCanvasElement, width: number, height: number) {
@@ -169,7 +170,7 @@ export function TargetPreview({ profileId }: { profileId: string }) {
 }
 
 function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter }: {
-  aim: Aim; baseRadius: number; spec: TargetSpec; shots: readonly Shot[];
+  aim: Aim; baseRadius: number; spec: TargetSpec; shots: readonly (Shot | null)[];
   selectedIndex?: number | null; realArrowDiameter?: number;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -187,7 +188,7 @@ function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter }
     if (!ctx) return;
     const point = spotPoint(aim.point, aim.spot);
     const center = { x: width / 2 - point.x * radius, y: height / 2 - point.y * radius };
-    paintSeries(ctx, center, radius, spec, shots, selectedIndex, realArrowDiameter);
+    paintSeries(ctx, center, radius, spec, shots, selectedIndex, realArrowDiameter, preferences.hideScores);
     circle(ctx, width / 2, height / 2, shaft);
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#152016';
@@ -195,7 +196,7 @@ function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter }
     ctx.lineWidth = 1.3;
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-  }, [aim, radius, shaft, spec, shots, selectedIndex, realArrowDiameter, width, height]);
+  }, [aim, radius, shaft, spec, shots, selectedIndex, realArrowDiameter, width, height, preferences.hideScores]);
   const left = clamp(aim.screen.x / scale - width / 2 - 1, 8, Math.max(8, window.innerWidth / scale - width - 10));
   const top = Math.max(8, aim.screen.y / scale - height - 28);
   const zone = zoneColor(hit.points);
@@ -203,12 +204,12 @@ function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter }
   const scoreStyle = { '--lens-zone': zone, color, fontSize: width * .125 } as CSSProperties;
   return <div className="lens" data-testid="lens" aria-hidden="true" style={{ left, top, width: width + 2 }}>
     <canvas ref={canvas} className="lens-canvas" style={{ height }} />
-    <div className="lens-score" style={scoreStyle}><strong>{hit.code}</strong></div>
+    {!preferences.hideScores && <div className="lens-score" style={scoreStyle}><strong>{hit.code}</strong></div>}
   </div>;
 }
 
 export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBlockedTap, onOpenLensSettings, panOnly = false, spec = DEFAULT_TARGET, zoomScope, realArrowDiameter, feedback, removed, showZoom = true, spotNavigation, onOpenGuide, highlightGuide = false, accessory }: {
-  shots: readonly Shot[]; inputEnabled: boolean; onShot: (shot: Shot, screenPoint: Point) => void;
+  shots: readonly (Shot | null)[]; inputEnabled: boolean; onShot: (shot: Shot, screenPoint: Point) => void;
   selectedIndex?: number | null; onBlockedTap?: () => void; onOpenLensSettings?: () => void;
   spec?: TargetSpec;
   panOnly?: boolean;
@@ -287,8 +288,8 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
     if (!ctx) return;
     const radius = baseRadius * view.zoom;
     const center = { x: size.width / 2 + view.x, y: size.height / 2 + view.y };
-    paintSeries(ctx, center, radius, spec, shots, selectedIndex, realArrowDiameter);
-  }, [size, view, shots, selectedIndex, spec, realArrowDiameter, baseRadius]);
+    paintSeries(ctx, center, radius, spec, shots, selectedIndex, realArrowDiameter, preferences.hideScores);
+  }, [size, view, shots, selectedIndex, spec, realArrowDiameter, baseRadius, preferences.hideScores]);
 
   function changeView(zoom: number, x: number, y: number) {
     const limit = baseRadius * (panOnly || movedManually.current || focusedView.current ? zoom : zoom - 1);

@@ -1,5 +1,5 @@
 import { conditionsKey, practiceCompositeGroups, calculateCompositeScore, displayCompositeScore } from './composite-scoring.ts';
-import { exerciseRank, exerciseRankCoverage, exerciseRankDisplay } from './exercise-rank.ts';
+import { confirmedExerciseRanks, exerciseRankCoverage, trainingRankPace } from './exercise-rank.ts';
 import { hitGeometry, maximumSpread } from './hit-map.ts';
 import type { DiaryEntry } from './persistence.ts';
 import { formatAverage } from './preferences.ts';
@@ -7,7 +7,7 @@ import type { RankCategory } from './sport-ranks.ts';
 import { getTargetProfile, summarize } from './target.ts';
 import { currentSeries } from './practice.ts';
 import { calculateProgress } from './progress-scoring.ts';
-import { roundRank } from './sport-ranks.ts';
+import { rankDisplayLabel, roundRank } from './sport-ranks.ts';
 import { buildNumberedArrowAnalysis } from './numbered-arrow-analysis.ts';
 import { elapsedTrainingTime, formatTrainingTime, reportedTrainingStart } from './training-time.ts';
 import { groupAchievementGrants } from './achievement-ledger.ts';
@@ -94,7 +94,8 @@ export function reportSnapshot(entry: DiaryEntry, category: RankCategory | null,
   const shots = rounds.flatMap(round => round.series.flatMap(series => series.shots));
   if (!shots.length) throw new Error('Сначала отметь хотя бы одну стрелу.');
   const conditions = [...new Map(rounds.flatMap(round => round.series).map(series => [conditionsKey(series.conditions), series.conditions])).values()];
-  const rank = exerciseRank(practice, category);
+  const trainingPace = trainingRankPace(practice, category);
+  const confirmedExercise = confirmedExerciseRanks(practice, category)[0] ?? null;
   const groups = practiceCompositeGroups(practice);
   const analysis = conditions.map(condition => {
     const key = conditionsKey(condition);
@@ -123,16 +124,17 @@ export function reportSnapshot(entry: DiaryEntry, category: RankCategory | null,
   const geometry = conditions.length === 1 ? hitGeometry(shots, conditions[0].targetDiameterMm) : null;
   const spread = details.maximumSpread && conditions.length === 1 ? maximumSpread(shots, conditions[0].targetDiameterMm)
     : geometry?.rmsMm ?? null;
-  const final = rank.finalResult ? rank.evaluation : null;
+  const final = confirmedExercise?.evaluation;
   const lower = final?.result;
   const upper = final?.next;
   const duration = entry.trainingTime ? elapsedTrainingTime(entry.trainingTime, Date.now()) : null;
   const focus = practice.techniqueUses?.at(-1)?.selection;
   return { entryId: entry.id, startedAt: entry.startedAt, startLabel: reportedTrainingStart(entry)?.label,
     completed: practice.savedAt !== null, rounds, result, analysis,
-    title: entry.title?.trim() || 'Тренировка', hundredths, rankDetails: rank, rankDisplay: exerciseRankDisplay(rank),
+    title: entry.title?.trim() || 'Тренировка', hundredths, trainingPace,
+    trainingPaceLabel: rankDisplayLabel(trainingPace.label), confirmedExercise,
     distributionView: details.distributionView === 'pie' ? 'pie' as const : 'mosaic' as const,
-    rankCoverage: exerciseRankCoverage(rank),
+    confirmedExerciseCoverage: confirmedExercise ? exerciseRankCoverage(confirmedExercise) : null,
     duration: duration === null ? null : `${formatTrainingTime(duration)}${entry.trainingTime?.partial ? ' · учтённое время' : ''}`,
     focus: techniqueFocusItems(focus).map(item => item.text),
     records: entry.personalRecords ?? [], achievements: groupAchievementGrants(details.grants ?? []),
@@ -141,8 +143,7 @@ export function reportSnapshot(entry: DiaryEntry, category: RankCategory | null,
     average: formatAverage(result.average, hundredths),
     conditions: conditions.map(condition => [`${condition.distanceMeters} м`, `${condition.targetDiameterMm / 10} см`,
       getTargetProfile(condition.targetProfileId)?.title, condition.equipment?.name].filter(Boolean).join(' · ')),
-    rank: rank.finalResult ? rank.label : null, rankClass: rank.classLabel,
-    interval: final && final.average !== null ? {
+    confirmedExerciseInterval: final && final.average !== null ? {
       lower: lower?.label ?? 'Начало', upper: upper?.label ?? 'Максимум',
       lowerScore: lower?.score ?? 0, upperScore: upper?.score ?? final.exercise.arrows * 10, points: final.points,
     } : null,

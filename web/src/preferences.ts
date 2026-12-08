@@ -25,6 +25,7 @@ export type TrainingPreferences = {
   trainingOnLockScreen?: boolean;
   useSystemScale?: boolean;
   realArrowDiameter?: boolean;
+  visionExperiment?: boolean;
   aimSpeedPercent?: number;
   lensZoomPercent?: number;
   slowAimOnRing?: boolean;
@@ -77,6 +78,7 @@ export function valid(value: unknown): value is TrainingPreferences {
         (key === 'standard' || key === 'triple') && seen === true)) &&
     (record.useSystemScale === undefined || typeof record.useSystemScale === 'boolean') &&
     (record.realArrowDiameter === undefined || typeof record.realArrowDiameter === 'boolean') &&
+    (record.visionExperiment === undefined || typeof record.visionExperiment === 'boolean') &&
     (record.aimSpeedPercent === undefined || typeof record.aimSpeedPercent === 'number' && Number.isInteger(record.aimSpeedPercent) &&
       record.aimSpeedPercent >= AIM_SPEED_SETTING.min && record.aimSpeedPercent <= AIM_SPEED_SETTING.max) &&
     (record.lensZoomPercent === undefined || typeof record.lensZoomPercent === 'number' && Number.isInteger(record.lensZoomPercent) &&

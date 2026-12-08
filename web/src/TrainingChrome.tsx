@@ -10,6 +10,9 @@ import { CleanSeriesEffects, ShotFace } from './ShotMotion.tsx';
 import type { ShotMotionEvent } from './ShotMotion.tsx';
 
 const paths = {
+  camera: 'M4 7h4l2-3h4l2 3h4v13H4zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  more: 'M12 5h.01M12 12h.01M12 19h.01',
+  check: 'm5 12 4 4L19 6',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
   group: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3.5 3.5 0 0 1 0 7m2 2a5 5 0 0 1 4 5v2',
   target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-4a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0-4a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z',
@@ -106,13 +109,14 @@ export function shotStripCapacity(shots: number, previousVolume: number) {
   return volume > 6 ? 12 : volume > 3 ? 6 : 3;
 }
 
-export function TrainingShotStrip({ shots, previousVolume, selected, entering, onPick, feedback, direction, removing, flyingShots }: {
-  shots: readonly Shot[]; previousVolume: number; selected: number | null; entering: number | null;
+export function TrainingShotStrip({ shots, previousVolume, selected, entering, onPick, feedback, direction, removing, flyingShots, review }: {
+  shots: readonly (Shot | null)[]; previousVolume: number; selected: number | null; entering: number | null;
   onPick: (index: number) => void;
   feedback?: ShotMotionEvent;
   direction?: 'previous' | 'next';
   removing?: number;
   flyingShots?: readonly Shot[];
+  review?: readonly { status: string; symbol: string; number?: number }[];
 }) {
   const { preferences } = useTrainingPreferences();
   const strip = useRef<HTMLDivElement>(null);
@@ -150,21 +154,25 @@ export function TrainingShotStrip({ shots, previousVolume, selected, entering, o
           {Array.from({ length: capacity }, (_, slot) => {
             const index = page * capacity + slot;
             const shot = shots[index];
+            const proposed = review?.[index];
+            const marked = !!shot || !!proposed;
+            const number = shot?.physicalArrowNumber ?? proposed?.number;
             const active = index === selected || index === entering;
             const compact = capacity > 3;
             const background = shot && !preferences.hideScores ? scoreColor(shot.points) : undefined;
             const color = preferences.hideScores ? undefined : shot && (shot.points === 0 || (shot.points >= 3 && shot.points <= 4)) ? '#fff' : shot ? '#111811' : undefined;
             const effect = shot && !feedback?.cleanSeries && index === feedback?.index ? feedback : undefined;
             return <li key={index} data-shot-shifted={shot && removing !== undefined && index >= removing ? true : undefined}>
-              <button type="button" className={`arrow-slot${compact ? ' compact' : ''}${active ? ' arrow-entering' : ''}${shot ? ' arrow-entered' : ''}`}
+              <button type="button" className={`arrow-slot${compact ? ' compact' : ''}${active ? ' arrow-entering' : ''}${marked ? ' arrow-entered' : ''}`}
                 data-score-flying={shot && flyingShots?.includes(shot) || undefined}
-                data-shot-slot={index} data-testid={`shot-${index + 1}`} data-score-ten={shot?.points === 10 && !preferences.hideScores || undefined} disabled={!shot} aria-pressed={index === selected}
-                aria-label={`Стрела ${index + 1}: ${shot ? preferences.hideScores ? 'отмечена' : shot.code : 'не отмечена'}${shot?.physicalArrowNumber ? `, физическая стрела №${shot.physicalArrowNumber}` : ''}`} onClick={() => onPick(index)}>
+                data-shot-slot={index} data-testid={`shot-${index + 1}`} data-score-ten={shot?.points === 10 && !preferences.hideScores || undefined} disabled={!marked} aria-pressed={index === selected}
+                aria-label={`Стрела ${index + 1}: ${shot ? preferences.hideScores ? 'отмечена' : shot.code : 'не отмечена'}${number !== undefined ? `, физическая стрела №${number}` : ''}${proposed ? `, ${proposed.status}` : ''}`} onClick={() => onPick(index)}>
                 <ShotFace key={effect?.id ?? 'static'} points={effect?.points} style={preferences.shotMotionStyle ?? DEFAULT_SHOT_MOTION_STYLE}
                   background={background} color={color}>
                   <span className="arrow-number" aria-hidden="true">{index + 1}</span>
                   <span className="arrow-score">{shot ? preferences.hideScores ? '✓' : shot.code : '—'}</span>
-                  {shot?.physicalArrowNumber !== undefined && <small className="arrow-physical-number" aria-hidden="true">№{shot.physicalArrowNumber}</small>}
+                  {number !== undefined && <small className="arrow-physical-number" aria-hidden="true">№{number}</small>}
+                  {proposed && <span className="vision-strip-state" aria-hidden="true">{proposed.symbol}</span>}
                 </ShotFace>
               </button>
             </li>;
@@ -179,11 +187,11 @@ export function TrainingShotStrip({ shots, previousVolume, selected, entering, o
 }
 
 export function TrainingFooter({ mainText, mainEnabled, mainRef, newRound, missEnabled, undoEnabled, showPrevious,
-  onMain, onMiss, onUndo, onPrevious, timerBadge, arrowNumberChoice, status }: {
+  onMain, onMiss, onUndo, onPrevious, timerBadge, arrowNumberChoice, status, visionPrimary }: {
   mainText: string; mainEnabled: boolean; mainRef: Ref<HTMLButtonElement>; missEnabled: boolean; undoEnabled: boolean;
   showPrevious: boolean; newRound: boolean; onPrevious?: () => void;
   onMain: () => void; onMiss: () => void; onUndo: () => void;
-  timerBadge?: ReactNode; arrowNumberChoice?: ReactNode; status?: string;
+  timerBadge?: ReactNode; arrowNumberChoice?: ReactNode; status?: string; visionPrimary?: boolean;
 }) {
   return <footer className="training-controls">
     {(status || arrowNumberChoice) && <div className="training-tools">
@@ -196,8 +204,8 @@ export function TrainingFooter({ mainText, mainEnabled, mainRef, newRound, missE
       <button type="button" className="icon-button" aria-label="Отменить" disabled={!undoEnabled} onClick={onUndo}><Icon name="undo" /></button>
       {showPrevious && <button type="button" className="icon-button" aria-label="Предыдущая серия"
         disabled={!onPrevious} onClick={onPrevious}><Icon name="left" /></button>}
-      <button ref={mainRef} type="button" className="primary" data-testid="next-end" data-new-round={newRound || undefined}
-        disabled={!mainEnabled} onClick={onMain}>{newRound && <Icon name="right" />}{mainText}</button>
+      <button ref={mainRef} type="button" className="primary" data-testid={visionPrimary ? "vision-open" : "next-end"} data-new-round={newRound || undefined}
+        disabled={!mainEnabled} onClick={onMain}>{visionPrimary ? <Icon name="camera" /> : newRound && <Icon name="right" />}<span className="training-action-label">{mainText}</span></button>
     </div>
   </footer>;
 }

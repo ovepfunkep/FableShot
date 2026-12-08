@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { appendShot, advanceSeries, emptyPractice, startRound, completePractice } from '../src/practice.ts';
 import { reportCsv, reportCsvCell, reportSnapshot, REPORT_CSV_COLUMNS } from '../src/report-export.ts';
 import { posterCards, posterTablePages } from '../src/report-poster.ts';
+import { exportSectionOptions } from '../src/report-composition.ts';
+import { trainingRankPace } from '../src/exercise-rank.ts';
 
 const hit = { code: '9', points: 9, point: { x: .15, y: -.03 } };
 function fixture() {
@@ -60,6 +62,39 @@ test('poster uses entered maxima and every shot exactly once across round-card p
   assert.equal(split.columns, 1);
   assert.equal(split.cards.flatMap(card => card.rows).flatMap(row => row.codes).length, 202);
   assert.ok(split.cards.some(card => card.rows.some(row => row.continuation)));
+});
+
+test('exports retain the training average and the confirmed exercise as separate results', () => {
+  const entry = fixture();
+  const conditions = { ...entry.practice.rounds[0].series[0].conditions, equipment: {
+    id: 'barebow', name: 'Комплект', bow: { name: 'Лук', category: 'barebow' as const }, arrows: { name: '', diameterMm: null },
+  } };
+  entry.practice.roundRule = { unit: 'arrows', limit: 30 };
+  entry.practice.rounds = [9, 9, 7].map((points, round) => ({ id: round * 100 + 1,
+    series: Array.from({ length: 10 }, (_, i) => ({ id: round * 100 + i + 2, conditions, plannedCount: 3,
+      shots: Array.from({ length: 3 }, () => ({ points, code: String(points), point: null })) })),
+  }));
+  entry.practice.rounds.push({ id: 301, series: [{ id: 302, conditions: structuredClone(conditions), plannedCount: 3,
+    shots: [{ points: 0, code: 'M', point: null }, { points: 10, code: '10', point: null, imported: true }] }] });
+  const before = JSON.stringify(entry);
+  const snapshot = reportSnapshot(entry, 'male', true);
+  assert.equal(snapshot.trainingPaceLabel, 'I');
+  assert.deepEqual(snapshot.trainingPace, trainingRankPace(entry.practice, 'male'));
+  assert.equal(snapshot.trainingPace.evaluation?.average, snapshot.result.average);
+  assert.equal(snapshot.result.points, 760);
+  assert.equal(snapshot.average, '8,26');
+  assert.equal(snapshot.confirmedExercise?.evaluation.result?.label, 'МС');
+  assert.equal(snapshot.confirmedExerciseInterval?.points, 540);
+  assert.equal(snapshot.confirmedExerciseCoverage?.label, '60 стрел · раунды 1 и 2');
+  assert.equal(JSON.stringify(entry), before);
+
+  entry.practice.rounds[3].series[0].conditions.distanceMeters = 20;
+  const mixed = reportSnapshot(entry, 'male', true);
+  assert.equal(mixed.trainingPaceLabel, null);
+  assert.equal(mixed.confirmedExercise?.evaluation.points, 540);
+  for (const format of ['pdf', 'png'] as const) {
+    assert.equal(exportSectionOptions(mixed, format, ['norms'])[0].available, true);
+  }
 });
 
 test('four ten-series rounds fit on a compact page and overflow keeps the same order', () => {

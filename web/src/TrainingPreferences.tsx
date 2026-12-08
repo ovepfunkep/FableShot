@@ -94,6 +94,8 @@ const switches = [
   { key: 'realArrowDiameter', title: 'Реальный диаметр стрел', tag: 'setting-real-arrow-diameter', subtitle: 'Если указан диаметр стрелы в снаряжении',
     hint: 'Показывает отметку в масштабе мишени и приближения. Для выбора стрелы используйте нижнюю панель попаданий.' },
   { key: 'hideScores', title: 'Скрывать очки', tag: 'setting-hide-scores', hint: 'Для интриги и большего места под мишень: убирает оценки стрел, суммы и средние вместе с подписями. Номера стрел, лупа и правка остаются. Результаты можно открыть в статистике. Попадания сохраняются как обычно.' },
+  { key: 'visionExperiment', title: 'Камера мишени', tag: 'setting-vision',
+    hint: 'Открывает проверку попаданий для пустой серии индивидуальной тренировки на обычной мишени 40 см. Запись происходит после подтверждения.' },
   { key: 'averageHundredths', title: 'Средний до сотых', tag: 'setting-average-hundredths', hint: 'Показывает средний балл с двумя знаками после запятой в тренировке, списках серий и статистике.' },
   { key: 'slowAimOnRing', title: 'Замедлять лупу у линии', tag: 'setting-slow-aim-on-ring',
     hint: 'После 0,5 секунды касания линии наведение замедляется вдвое. Обычная скорость возвращается через секунду после выхода с линии.' },
@@ -138,8 +140,8 @@ export function TrainingPreferenceControls({ keys, onEnableHundredths }: {
     {switches.filter(item => (!keys || keys.includes(item.key)) &&
       (item.key !== 'trainingOnLockScreen' || Capacitor.getPlatform() === 'android') &&
       (item.key !== 'useSystemScale' || (keys?.includes(item.key) && supportsAppScale())) &&
-      (!['realArrowDiameter', 'maximumSpread', 'colorTrainingBorders'].includes(item.key) || keys?.includes(item.key))).map(item => {
-      const checked = preferences[item.key] ?? !['useSystemScale', 'realArrowDiameter', 'maximumSpread'].includes(item.key);
+      (!['realArrowDiameter', 'maximumSpread', 'colorTrainingBorders', 'visionExperiment'].includes(item.key) || keys?.includes(item.key))).map(item => {
+      const checked = preferences[item.key] ?? !['useSystemScale', 'realArrowDiameter', 'maximumSpread', 'visionExperiment'].includes(item.key);
       return <div key={item.key} className="preference-row preference-row--with-help">
         <span className="preference-title">{item.title}
           {'subtitle' in item && <small className="preference-subtitle">{item.subtitle}</small>}

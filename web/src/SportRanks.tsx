@@ -4,11 +4,14 @@ import type { ReactNode } from 'react';
 import { bowCategoryName } from './equipment.ts';
 import { formatAverage } from './preferences.ts';
 import { rankDisplayLabel, RANK_CATEGORIES, RANK_DOCUMENT, RANK_LABELS, RANK_REFERENCE, RANK_SOURCE } from './sport-ranks.ts';
-import type { RankBow, RankCategory, RankEvaluation, RankGroup, StageRank } from './sport-ranks.ts';
+import type { RankBow, RankCategory, RankGroup, StageRank } from './sport-ranks.ts';
 import { getTargetProfile } from './target.ts';
 import { ExerciseThresholdTable } from './ExerciseThresholdTable.tsx';
-import { exerciseRankCoverage } from './exercise-rank.ts';
-import type { ExerciseRank } from './exercise-rank.ts';
+import { confirmedExerciseRanks, exerciseRankCoverage } from './exercise-rank.ts';
+import type { ConfirmedExerciseRank, TrainingRankPace } from './exercise-rank.ts';
+import type { Practice } from './practice.ts';
+import { useTrainingPreferences } from './TrainingPreferences.tsx';
+import { statisticVisible } from './statistics-visibility.ts';
 import './sport-ranks.css';
 
 export function RankMedal() {
@@ -53,40 +56,69 @@ function RankSource() {
   </div>;
 }
 
-export function RankDetails({ rank: profileRank, forecast, onClose, onOpenReference, rankForCategory, onProfile }: {
-  rank: StageRank | ExerciseRank; forecast?: RankEvaluation | null; onClose: () => void; onOpenReference: () => void;
-  rankForCategory: (category: RankCategory) => StageRank | ExerciseRank; onProfile: () => void;
+export function ConfirmedExerciseResult({ rank, showResult, showVolume }: {
+  rank: ConfirmedExerciseRank; showResult: boolean; showVolume: boolean;
+}) {
+  const coverage = exerciseRankCoverage(rank);
+  return <>
+    <p className="exercise-rank__score" data-testid="confirmed-exercise-result">Подтверждённое упражнение · {rank.label}
+      {showResult && ` · ${rank.evaluation.points} очков`}</p>
+    {showVolume && coverage && <p className="exercise-rank__score" data-testid="rank-coverage">{coverage.label}</p>}
+    {showVolume && coverage?.explanation && <p className="exercise-rank__score">{coverage.explanation}</p>}
+  </>;
+}
+
+export function RankDetails({ rank: profileRank, trainingPractice, onClose, onOpenReference, rankForCategory, onProfile }: {
+  rank: StageRank | TrainingRankPace; trainingPractice?: Practice; onClose: () => void; onOpenReference: () => void;
+  rankForCategory: (category: RankCategory) => StageRank | TrainingRankPace; onProfile: () => void;
 }) {
   const [preview, setPreview] = useState<RankCategory | null>(null);
+  const { preferences } = useTrainingPreferences();
+  const showAverage = statisticVisible(preferences, 'average');
+  const showResult = statisticVisible(preferences, 'result');
+  const showVolume = statisticVisible(preferences, 'volume');
   const rank = preview && profileRank.category ? rankForCategory(preview) : profileRank;
-  const exercise = 'forecast' in rank && 'coverage' in rank ? rank as ExerciseRank : null;
-  const coverage = exercise ? exerciseRankCoverage(exercise) : null;
-  const previewForecast = exercise?.forecast?.pace?.label !== rank.label ? exercise?.forecast : null;
-  const pace = preview ? previewForecast : forecast;
+  const training = 'mode' in rank;
+  const confirmed = training && trainingPractice ? confirmedExerciseRanks(trainingPractice, rank.category)[0] : undefined;
   const { evaluation, conditions } = rank;
   return <RankDialog title={`${rank.scopeLabel} · нормативы`} testId="rank-details" onClose={onClose}>
     <div className="rank-detail">
       {evaluation ? <>
         <div className="rank-summary">
-          <div className="rank-summary-level"><span>{rank.finalResult ? 'Результат упражнения' : 'Прогноз по среднему'}</span>
+          <div className="rank-summary-level"><span>{training ? 'Уровень по среднему' : rank.finalResult ? 'Результат упражнения' : 'Прогноз по среднему'}</span>
             <h3 data-testid="rank-headline">{rank.label && rankDisplayLabel(rank.label) !== '—' && <RankMedal />}{rankDisplayLabel(rank.label) ?? '—'}</h3></div>
-          <div className="rank-summary-average"><span>Средний балл</span><strong>{formatAverage(evaluation.entered ? evaluation.points / evaluation.entered : null, true)}</strong></div>
+          {(!training || showAverage) && <div className="rank-summary-average"><span>Средний балл</span>
+            <strong data-testid="rank-average">{formatAverage(evaluation.average, true)}</strong></div>}
         </div>
-        {pace?.pace && <p>Темп {pace.pace.label} · сетка на {pace.exercise.arrows} стрел</p>}
-        {coverage && <p data-testid="rank-coverage">{coverage.label}</p>}
-        {coverage?.explanation && <p>{coverage.explanation}</p>}
         <dl className="rank-context">
           <div><dt>Лук</dt><dd>{bowCategoryName(evaluation.exercise.bow)}</dd></div>
           <div><dt>Дистанция</dt><dd>{evaluation.exercise.distance} м</dd></div>
-          <div><dt>Упражнение</dt><dd>{evaluation.exercise.arrows} стрел</dd></div>
+          <div><dt>{training ? 'Справочная сетка' : 'Упражнение'}</dt><dd>{evaluation.exercise.arrows} стрел</dd></div>
         </dl>
-        <div className="rank-volume" data-testid="rank-progress"><strong>{evaluation.points} <small>очков</small></strong>
-          <span>{evaluation.entered} из {evaluation.exercise.arrows} стрел</span>
-          <progress value={Math.min(evaluation.entered, evaluation.exercise.arrows)} max={evaluation.exercise.arrows} aria-label="Объём упражнения" />
-        </div>
-        <ExerciseThresholdTable key={evaluation.exercise.id} evaluation={evaluation} finalResult={rank.finalResult}
-          saved={rank.finalResult} showAverage showVolume={false} />
+        {training ? <>
+          {(showResult || showVolume) && <div className="rank-volume" data-testid="rank-progress">
+            {showResult && <strong>{evaluation.points} <small>очков</small></strong>}
+            {showVolume && <span>{evaluation.entered} стрел</span>}
+          </div>}
+          <ExerciseThresholdTable key={evaluation.exercise.id} mode="training-pace" evaluation={evaluation}
+            showAverage={showAverage} showVolume={false} />
+        </> : rank.evaluation && <>
+          <div className="rank-volume" data-testid="rank-progress"><strong>{evaluation.points} <small>очков</small></strong>
+            <span>{evaluation.entered} из {evaluation.exercise.arrows} стрел</span>
+            <progress value={Math.min(evaluation.entered, evaluation.exercise.arrows)} max={evaluation.exercise.arrows} aria-label="Объём упражнения" />
+          </div>
+          <ExerciseThresholdTable key={evaluation.exercise.id} evaluation={rank.evaluation} finalResult={rank.finalResult}
+            saved={rank.finalResult} showAverage showVolume={false} />
+        </>}
       </> : rank.category && <p className="rank-reason" data-testid="rank-unavailable">{rank.reason}</p>}
+      {confirmed && <>
+        <ConfirmedExerciseResult rank={confirmed} showResult={showResult} showVolume={showVolume} />
+        {showResult && <details className="rank-calculation">
+          <summary>Пороги подтверждённого упражнения</summary>
+          <ExerciseThresholdTable key={confirmed.evaluation.exercise.id} evaluation={confirmed.evaluation} finalResult saved
+            showAverage={showAverage} showVolume={false} />
+        </details>}
+      </>}
       <div className="rank-detail-actions">
         <RankCategoryPreview profileCategory={profileRank.category} category={rank.category} testId="rank-category"
           onCategory={setPreview} onProfile={onProfile} />
@@ -95,7 +127,8 @@ export function RankDetails({ rank: profileRank, forecast, onClose, onOpenRefere
       <details className="rank-calculation">
         <summary data-testid="rank-help">Формулы и точные правила</summary>
         {conditions && <p data-testid="rank-target-conditions">{conditions.targetDiameterMm / 10} см · {getTargetProfile(conditions.targetProfileId)?.title}</p>}
-        {!rank.finalResult && evaluation?.projected != null && <p>Прогноз при сохранении среднего: {formatAverage(evaluation.projected, true)} очков.</p>}
+        {training && <p>Уровень тренировки определяет средний балл всех записанных стрел, включая промахи. Его сравнивают с порогами ЕВСК в пересчёте на одну стрелу.</p>}
+        {!training && !rank.finalResult && rank.evaluation?.projected != null && <p>Прогноз при сохранении среднего: {formatAverage(rank.evaluation.projected, true)} очков.</p>}
         <p>Для официального разряда также учитываются возраст и условия соревнований.</p>
         <RankSource />
       </details>

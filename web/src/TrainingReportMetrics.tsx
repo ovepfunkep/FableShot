@@ -21,7 +21,8 @@ import { ReportRoundFilter } from './ReportRoundFilter.tsx';
 import { ShotDistribution } from './ShotDistribution.tsx';
 import type { DistributionView } from './ShotDistribution.tsx';
 import { distributionLineCuts } from './shot-distribution-layout.ts';
-import { exerciseRank, exerciseRankCoverage, exerciseRankDisplay } from './exercise-rank.ts';
+import { trainingRankPace } from './exercise-rank.ts';
+import { rankDisplayLabel } from './sport-ranks.ts';
 import type { TrainingMoment } from './training-moments.ts';
 import { RankDetails, RankMedal } from './SportRanks.tsx';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
@@ -102,20 +103,17 @@ function ResultCard({ shots, diameterMm, practice, onRankReference, onRankProfil
   const visible = (feature: Parameters<typeof statisticVisible>[1]) => statisticVisible(preferences, feature);
   const showGrouping = diameterMm !== null && visible('grouping');
   const showOffset = diameterMm !== null && !visible('hit_map') && visible('offset');
-  const rank = useMemo(() => exerciseRank(practice, preferences.rankCategory ?? null), [practice, preferences.rankCategory]);
-  const rankDisplay = exerciseRankDisplay(rank);
-  const rankCoverage = exerciseRankCoverage(rank);
+  const rank = useMemo(() => trainingRankPace(practice, preferences.rankCategory ?? null), [practice, preferences.rankCategory]);
+  const rankLabel = rankDisplayLabel(rank.label);
   const hasMetrics = visible('average') || showGrouping || visible('volume') || showOffset;
   const highlight = moment && (moment.kind === 'rank' ? visible('norms') : moment.kind === 'progress' ? visible('average') : visible('result'));
   return <ReportResultCard points={visible('result') ? points : undefined} maximum={maximum} duration={duration}
     moment={highlight ? moment.kind : undefined} highlight={highlight && <FinishHighlight moment={moment} />}
-    rank={visible('norms') && <button type="button" className="report-result-rank" title={rankCoverage?.explanation ?? rank.reason ?? (rank.finalResult ? 'Разряд по зачётным стрелам' : 'Прогноз по среднему баллу')}
-        aria-label={rankCoverage ? `Разряд по зачётным стрелам · ${rankCoverage.label}` : 'Норматив тренировки'} aria-haspopup="dialog" onClick={() => setRankOpen(true)}
-        data-forecast={rankDisplay.forecast}>
-        <span>{rankDisplay.forecast ? 'Темп' : 'Разряд'}</span>
-        <strong>{rankDisplay.label && rankDisplay.label !== '—' && <RankMedal />}<span data-testid="report-result-rank">{rankDisplay.label ?? '—'}</span></strong>
-        {rankDisplay.actual && <span>{rankDisplay.actual}</span>}
-        {rankCoverage && <span data-testid="report-result-rank-coverage">{rankCoverage.label}</span>}
+    rank={visible('norms') && <button type="button" className="report-result-rank" title={rank.reason ?? 'Уровень по среднему всех стрел тренировки'}
+        aria-label={`Уровень по среднему · ${rankLabel ?? 'недоступен'}`} aria-haspopup="dialog" onClick={() => setRankOpen(true)}
+        data-training-pace={rank.evaluation !== null}>
+        <span>По среднему</span>
+        <strong>{rank.evaluation?.pace && <RankMedal />}<span data-testid="report-result-rank">{rankLabel ?? '—'}</span></strong>
       </button>}>
     {hasMetrics && <dl className="report-metric-grid report-result-metrics">
       {visible('average') && <div><dt>Средний</dt><dd data-testid="report-result-average">{formatAverage(average, preferences.averageHundredths)}</dd></div>}
@@ -123,8 +121,8 @@ function ResultCard({ shots, diameterMm, practice, onRankReference, onRankProfil
       {visible('volume') && <div><dt>Стрел</dt><dd data-testid="report-result-volume">{shots.length}</dd></div>}
       {showOffset && <div><dt>Смещение</dt><dd>{geometry ? `${formatAverage(geometry.shiftMm, false)} мм` : '—'}</dd></div>}
     </dl>}
-    {rankOpen && <RankDetails rank={rank} forecast={rankDisplay.actual ? rank.forecast : null} onClose={() => setRankOpen(false)}
-      rankForCategory={category => exerciseRank(practice, category)} onProfile={onRankProfile}
+    {rankOpen && <RankDetails rank={rank} trainingPractice={practice} onClose={() => setRankOpen(false)}
+      rankForCategory={category => trainingRankPace(practice, category)} onProfile={onRankProfile}
       onOpenReference={() => { setRankOpen(false); onRankReference(); }} />}
   </ReportResultCard>;
 }

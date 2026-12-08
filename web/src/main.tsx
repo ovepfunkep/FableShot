@@ -99,6 +99,13 @@ import { getTargetProfile } from './target.ts';
 import type { TargetSpot } from './target.ts';
 import { DEFAULT_TRIPLE_ORDER } from './preferences.ts';
 import type { Conditions, RoundRule } from './conditions.ts';
+import { targetSpecForConditions } from './conditions.ts';
+import { commitVisionReview, visionSnapshot } from './vision/commit.ts';
+import type { VisionSnapshot } from './vision/commit.ts';
+import { HitReview } from './vision/HitReview.tsx';
+import { useVisionAccess } from './vision/useVisionAccess.ts';
+import { VisionDiagnosticsSettings } from './vision/VisionDiagnosticsSettings.tsx';
+import { confirmVisionDiagnostics, diagnosticConsent } from './vision/diagnostics.ts';
 import './style.css';
 import './interaction-motion.css';
 
@@ -137,6 +144,8 @@ function App() {
     };
   }, []);
   const { preferences, readable: preferencesReadable, themeMode, setThemeMode, patch: patchPreferences, update: updatePreferences } = useTrainingPreferences();
+  const visionAccess = useVisionAccess();
+  const [visionReview, setVisionReview] = useState<VisionSnapshot | null>(null);
   const googleAccount = useSyncExternalStore(subscribeDriveBackup, driveBackupState).account;
   const displayName = preferences.displayName || googleAccount?.name;
   const [state, setState] = useState(initialDiary);
@@ -728,8 +737,7 @@ function App() {
     series: seriesRank(projectedPractice, series.id, rankCategory),
   } : null, [page, preferences.hideScores, showNorms, projectedPractice, round.id, series.id, rankCategory]);
   const shownRank = rankScope ? (rankScope.kind === 'round' ? roundRank : seriesRank)(projectedPractice, rankScope.id, rankCategory) : null;
-  const targetSpec = useMemo(() => ({ profileId: series.conditions.targetProfileId, diameterMm: series.conditions.targetDiameterMm,
-    shaftDiameterMm: series.conditions.equipment?.arrows.diameterMm ?? 6 }), [series.conditions]);
+  const targetSpec = useMemo(() => targetSpecForConditions(series.conditions), [series.conditions]);
   const isTripleTarget = getTargetProfile(targetSpec.profileId)?.vertical === true;
   const guideKind = isTripleTarget ? 'triple' : 'standard';
   const tripleOrder = preferences.tripleOrder ?? DEFAULT_TRIPLE_ORDER;
@@ -757,6 +765,13 @@ function App() {
   const roundFull = isRoundFull(practice);
   const canAppend = !seriesEditor && !!entry && !past && !completed && !(practice.roundRule.unit === 'arrows' && roundFull);
   const canInput = !pendingShot && (editing !== null || canAppend);
+  const visionContext = useMemo(() => visionAccess && preferences.visionExperiment && page === 'training' &&
+    canAppend && !editing && !pendingShot && entry && state.diary ? visionSnapshot(state.diary, entry) : null,
+  [visionAccess, preferences.visionExperiment, page, canAppend, editing, pendingShot, entry, state.diary]);
+  const visibleVision = visionReview && visionReview.revision === visionContext?.revision ? visionReview : null;
+  useLayoutEffect(() => {
+    if (visionReview && !visibleVision) setVisionReview(null);
+  }, [visionReview, visibleVision]);
   const allSeries = practice.rounds.flatMap(item => item.series);
   const seriesIds = allSeries.map(end => end.id);
   const position = seriesIds.indexOf(series.id);
@@ -1345,7 +1360,7 @@ function App() {
       <TrainingPreferenceControls keys={['animations', 'scoreFlight', 'celebrationEffects', 'haptics']} />
       {achievementPreference}
     </div>}
-    training={<div className="settings-panel"><LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} />} /><TrainingPreferenceControls keys={['keepAwake', 'trainingOnLockScreen', 'hideScores', 'showAchievementsDuringInput', 'fatigueWarnings']} /><TripleTargetControls /></div>}
+    training={<div className="settings-panel"><LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} />} /><TrainingPreferenceControls keys={['keepAwake', 'trainingOnLockScreen', 'hideScores', 'showAchievementsDuringInput', 'fatigueWarnings', ...(visionAccess ? ['visionExperiment' as const] : [])]} />{(visionAccess?.capabilities.source === 'camera' || diagnosticConsent().enabled || import.meta.env.VITE_FABLESHOT_VISION === '1') && <VisionDiagnosticsSettings />}<TripleTargetControls /></div>}
     statistics={<>
       <div className="settings-panel"><TrainingPreferenceControls keys={['averageHundredths', 'maximumSpread']} onEnableHundredths={() => recordServiceAchievement('APP11')} /></div>
       <SettingsAction icon="podium" aria-haspopup="dialog" onClick={() => setRankReference(true)}>Разрядная сетка</SettingsAction>
@@ -1600,10 +1615,10 @@ function App() {
         onNote={async () => { if (await saveEdit()) { setQuickNote(true); setNotesScope({ seriesId: series.id }); } }} />}
       onBlockedTap={suggestRound ? pulseNextRound : undefined} />
     {error}
-    <TrainingFooter mainText={mainText} newRound={nextIsRound} showPrevious={!seriesEditor}
+    <TrainingFooter mainText={visionContext ? "Сканировать" : mainText} newRound={!visionContext && nextIsRound} showPrevious={!seriesEditor}
       onPrevious={!seriesEditor && !editing && !pendingShot && position > 0 ? () => showSeries(seriesIds[position - 1]) : undefined}
-      mainEnabled={!!entry && !pendingShot && (seriesEditor ? dirty : editing !== null || completed || past || shots.length > 0 || roundFull)}
-      mainRef={primary} onMain={mainAction} missEnabled={canInput} onMiss={() => mark(miss)}
+      mainEnabled={!!visionContext || (!!entry && !pendingShot && (seriesEditor ? dirty : editing !== null || completed || past || shots.length > 0 || roundFull))}
+      mainRef={primary} onMain={visionContext ? () => setVisionReview(visionContext) : mainAction} visionPrimary={!!visionContext} missEnabled={canInput} onMiss={() => mark(miss)}
       timerBadge={!seriesEditor && !completed && <PracticeTimerBadge state={timer.state} onOpen={openTimer} />}
       status={seriesEditor ? editing ? `${editing.shot.points} очков` : 'Выбери стрелу' : undefined}
       arrowNumberChoice={editing && (arrowCount > 0 || editing.shot.physicalArrowNumber !== undefined) && <button type="button"
@@ -1612,6 +1627,15 @@ function App() {
         № {editing.shot.physicalArrowNumber ?? '—'}
       </button>}
       undoEnabled={!pendingShot && (seriesEditor ? dirty : editing !== null || (!completed && !past && shots.length > 0))} onUndo={undo} />
+    {visionAccess && visibleVision && <HitReview access={visionAccess} snapshot={visibleVision} onClose={() => setVisionReview(null)}
+      onSave={async (marks, active) => {
+        const result = await commitVisionReview(visibleVision, marks, writeDiary, () => diaryRef.current, active);
+        if (result === 'saved') {
+          if (visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks);
+          if (preferences.haptics) performTrainingHaptic();
+        }
+        return result;
+      }} />}
     {numberTarget && <PhysicalArrowPicker count={arrowCount} selected={numberTarget.shot.physicalArrowNumber}
       used={usedArrowNumbers(shots, numberTarget.index)} error={numberSaveError}
       onChoose={chooseArrowNumber} onClose={closeNumberPicker} />}

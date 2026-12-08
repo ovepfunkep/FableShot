@@ -103,30 +103,39 @@ export function matchingRankExercises(conditions: Conditions, category: RankCate
   });
 }
 
-export type RankEvaluation = {
+export type RankPaceEvaluation = {
   exercise: RankExercise;
   points: number;
   entered: number;
   average: number | null;
-  projected: number | null;
   pace: RankThreshold | null;
   next: RankThreshold | null;
+};
+
+export type RankEvaluation = RankPaceEvaluation & {
+  projected: number | null;
   complete: boolean;
   result: RankThreshold | null;
   remainingAverage: number | null;
 };
 
-export function evaluateRank(exercise: RankExercise, points: number, entered: number): RankEvaluation {
+export function evaluateRankPace(exercise: RankExercise, points: number, entered: number): RankPaceEvaluation {
   const average = entered === 0 ? null : points / entered;
-  const projected = average === null ? null : average * exercise.arrows;
-  const complete = entered === exercise.arrows;
   // Integer comparisons keep rounded display values from promoting a result.
   const reaches = (threshold: RankThreshold) => entered > 0 && points * exercise.arrows >= threshold.score * entered;
   const pace = exercise.thresholds.filter(reaches).at(-1) ?? null;
   const next = exercise.thresholds.find(threshold => !reaches(threshold)) ?? null;
+  return { exercise, points, entered, average, pace, next };
+}
+
+export function evaluateRank(exercise: RankExercise, points: number, entered: number): RankEvaluation {
+  const evaluation = evaluateRankPace(exercise, points, entered);
+  const { average, pace, next } = evaluation;
+  const projected = average === null ? null : average * exercise.arrows;
+  const complete = entered === exercise.arrows;
   const remaining = exercise.arrows - entered;
   const remainingAverage = next && remaining > 0 ? Math.max(next.score - points, 0) / remaining : null;
-  return { exercise, points, entered, average, projected, complete, pace, next, result: complete ? pace : null, remainingAverage };
+  return { ...evaluation, projected, complete, result: complete ? pace : null, remainingAverage };
 }
 
 export type StageRank = {

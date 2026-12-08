@@ -4,9 +4,8 @@ import { importantNotesForSeries } from './diary-notes.ts';
 import type { DiaryNote } from './diary-notes.ts';
 import { BOW_CATEGORIES } from './equipment.ts';
 import { hitCentroid, hitGeometry, knownHitPoints, maximumSpread } from './hit-map.ts';
-import { confirmedExerciseRanks, exerciseRank, personalBestExerciseCandidates } from './exercise-rank.ts';
-import { sameRankConditions } from './sport-ranks.ts';
-import type { RankCategory, RankEvaluation } from './sport-ranks.ts';
+import { personalBestExerciseCandidates, seriesSampleRankPace } from './exercise-rank.ts';
+import type { RankCategory, RankPaceEvaluation } from './sport-ranks.ts';
 import { calculateProgress } from './progress-scoring.ts';
 import { isLocalDate } from './import-source.ts';
 import type { DiaryEntry } from './persistence.ts';
@@ -25,7 +24,7 @@ export const TIMELINE_METRICS = [
   { key: 'rms', feature: 'grouping', label: 'Кучность RMS', unit: 'мм' },
   { key: 'spread', feature: 'grouping', label: 'Разброс', unit: 'мм' },
   { key: 'shift', feature: 'offset', label: 'Смещение', unit: 'мм' },
-  { key: 'rank', feature: 'norms', label: 'Норматив', unit: '' },
+  { key: 'rank', feature: 'norms', label: 'Уровень по среднему', unit: '' },
   { key: 'tenShare', feature: 'zone_trend', label: 'Доля десяток', unit: '%' },
   { key: 'goldShare', feature: 'zone_trend', label: 'Доля 10+9', unit: '%' },
   { key: 'xShare', feature: 'zone_trend', label: 'Доля X', unit: '%' },
@@ -40,7 +39,7 @@ export type TimelinePoint = {
   values: Record<TimelineMetric, number | null>; arrows: number;
   geometry: { rmsMm: number; shiftMm: number; known: number } | null;
   comparisonKey?: string;
-  rank?: RankEvaluation;
+  rank?: RankPaceEvaluation;
   importantNotes?: DiaryNote[];
 };
 export type TimelineGroup = { key: string; label: string; comparable: boolean; points: TimelinePoint[] };
@@ -302,10 +301,7 @@ function measurements(entry: DiaryEntry, series: readonly Series[], preferences:
   const share = (matches: (shot: Series['shots'][number]) => boolean) =>
     shots.length ? 100 * shots.filter(matches).length / shots.length : null;
   const xKnown = shots.some(shot => shot.code === 'X') || (verifiedTarget && profile.zones.some(zone => zone.code === 'X'));
-  const category = preferences.rankCategory ?? null;
-  const overall = confirmedExerciseRanks(entry.practice, category)
-    .find(rank => sameRankConditions(rank.conditions, conditions)) ?? exerciseRank(entry.practice, category);
-  const rank = overall.conditions && sameRankConditions(overall.conditions, conditions) ? overall.forecast ?? undefined : undefined;
+  const rank = seriesSampleRankPace(series, preferences.rankCategory ?? null).evaluation ?? undefined;
   const baselineId = series[0].progressBaselineId;
   const baseline = baselineId === undefined || series.some(item => item.progressBaselineId !== baselineId)
     ? undefined : entry.practice.progressBaselines?.[baselineId];

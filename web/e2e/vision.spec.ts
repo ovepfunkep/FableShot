@@ -1,0 +1,297 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { openTraining } from './journal-navigation.ts';
+import { readDiary } from './stored-journal.ts';
+import { currentSeries } from '../src/practice.ts';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
+import { nativeAxisCapture, nativeCapture, sampleSession } from '../tests/vision-native-sample.ts';
+
+// The regular browser runner serves a production preview. Replay deliberately
+// exists only in dev builds, so this suite owns a separate loopback dev server.
+let server: ViteDevServer;
+let replayOrigin: string;
+const preferenceKey = 'app.fableshot.training-preferences.v1';
+test.beforeAll(async () => {
+  server = await createServer({ mode: 'development', define: { 'import.meta.env.VITE_FABLESHOT_VISION': '"1"' },
+    server: { host: '127.0.0.1', port: 0, strictPort: true, open: false } });
+  await server.listen();
+  const address = server.httpServer?.address();
+  if (!address || typeof address === 'string') throw new Error('Vision dev server is unavailable');
+  replayOrigin = `http://127.0.0.1:${address.port}`;
+});
+test.afterAll(async () => { await server?.close(); });
+
+async function enableVision(page: Page, query: string, hideScores = false) {
+  await page.addInitScript(({ origin, key }) => {
+    if (location.origin === origin && !localStorage.getItem(key)) {
+      localStorage.setItem(key, JSON.stringify({ version: 1, preferences: {
+        hideScores: false, averageHundredths: false, animations: true, haptics: false, keepAwake: true, onboardingSeen: true,
+      } }));
+    }
+  }, { origin: replayOrigin, key: preferenceKey });
+  await page.goto(`${replayOrigin}/${query}`);
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-training').click();
+  const toggle = page.getByTestId('setting-vision');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  if (hideScores) await page.getByTestId('setting-hide-scores').click();
+  const back = page.getByRole('button', { name: 'Назад', exact: true });
+  await back.click();
+  await back.click();
+  await openTraining(page);
+}
+
+const enableReplay = (page: Page, hideScores = false) => enableVision(page, '?visionReplay=1', hideScores);
+
+async function openReview(page: Page) {
+  await expect(page.getByTestId('vision-open')).toHaveText('Сканировать');
+  const alignment = await page.getByTestId('vision-open').evaluate(button => {
+    const icon = button.querySelector('svg')!.getBoundingClientRect();
+    const label = button.querySelector('.training-action-label')!.getBoundingClientRect();
+    const bounds = button.getBoundingClientRect();
+    return { vertical: Math.abs(icon.y + icon.height / 2 - label.y - label.height / 2),
+      center: Math.abs(icon.y + icon.height / 2 - bounds.y - bounds.height / 2),
+      group: Math.abs((icon.left + label.right) / 2 - (bounds.left + bounds.right) / 2) };
+  });
+  expect(alignment.vertical).toBeLessThan(2);
+  expect(alignment.center).toBeLessThan(2);
+  expect(alignment.group).toBeLessThan(2);
+  await expect(page.getByTestId('next-end')).toHaveCount(0);
+  await page.getByTestId('vision-open').click();
+  const review = page.getByTestId('vision-dialog');
+  await expect(review).toContainText('Синтетический пример');
+  await expect(review.getByTestId('vision-camera-preview').getByRole('img')).toBeVisible();
+  await review.getByRole('button', { name: 'Проверить найденные' }).click();
+  await expect(review.getByRole('heading', { name: 'Проверка попаданий' })).toBeVisible();
+  return review;
+}
+
+test('developer replay corrects 27 to 28 on the selected rotated frame and commits the open series once', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await enableReplay(page);
+  const original = await readDiary(page);
+  const practice = original.entries[0].practice;
+  const review = await openReview(page);
+  await expect(review.getByTestId('vision-score')).toHaveText('27/30');
+  await review.getByTestId('shot-1').click();
+  await expect(review.getByRole('heading', { name: 'Стрела 1 из 3' })).toBeVisible();
+  await review.getByRole('button', { name: 'Подтвердить', exact: true }).click();
+  await expect(review.getByTestId('shot-2')).toHaveAttribute('aria-pressed', 'true');
+  await review.getByTestId('shot-3').click();
+  await review.getByRole('button', { name: 'Кадр', exact: true }).click();
+  await expect(review.getByRole('combobox', { name: 'Ракурс' })).toHaveValue('turned');
+  await review.getByRole('button', { name: 'Весь кадр' }).click();
+  const image = (await review.getByRole('img', { name: 'Кадр мишени' }).boundingBox())!;
+  await page.mouse.click(image.x + image.width * 220 / 520, image.y + image.height / 2);
+  await expect(review.getByTestId('vision-score')).toHaveText('28/30');
+  expect(await readDiary(page)).toEqual(original);
+  await review.getByRole('button', { name: 'К обзору серии', exact: true }).last().click();
+  await review.getByTestId('vision-save').evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(review).toHaveCount(0);
+  await expect(page.getByTestId('series-score')).toHaveText('28/30');
+  const stored = currentSeries((await readDiary(page)).entries[0].practice)!.series;
+  expect(stored.id).toBe(currentSeries(practice)!.series.id);
+  expect(stored.shots.map(shot => shot.points)).toEqual([10, 9, 9]);
+  expect(stored.shots[2].point!.x).toBeCloseTo(-.2, 1);
+  await expect(page.getByTestId('next-end')).toBeEnabled();
+  await expect(page.getByTestId('vision-open')).toHaveCount(0);
+});
+
+test('hidden scores, edit and replay stay local to the draft until Back', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await enableReplay(page, true);
+  const original = await readDiary(page);
+  const review = await openReview(page);
+  await expect(review.getByTestId('vision-score')).toHaveCount(0);
+  await expect(review.getByTestId('shot-1').locator('.arrow-score')).toHaveText('✓');
+  await review.getByTestId('shot-1').click();
+  await review.getByRole('button', { name: 'Мишень', exact: true }).click();
+  const target = await review.getByTestId('target').boundingBox();
+  await page.mouse.move(target!.x + target!.width / 2, target!.y + target!.height / 2);
+  await page.mouse.down();
+  await expect(review.getByTestId('lens')).toBeVisible();
+  await expect(review.locator('.lens-score')).toHaveCount(0);
+  await page.mouse.up();
+  await review.getByTestId('shot-2').click();
+  await review.getByRole('button', { name: 'Действия серии', exact: true }).click();
+  await review.getByRole('button', { name: 'Удалить попадание' }).click();
+  await expect(review.getByTestId('vision-save')).toContainText('Короткая серия');
+  await review.getByRole('button', { name: '+ Добавить попадание', exact: true }).click();
+  const image = (await review.getByRole('img', { name: 'Кадр мишени' }).boundingBox())!;
+  await page.mouse.click(image.x + image.width * .65, image.y + image.height * .6);
+  await review.getByRole('button', { name: 'Действия серии', exact: true }).click();
+  await review.getByRole('button', { name: 'Мимо', exact: true }).click();
+  await expect(review.getByTestId('shot-4')).toBeEnabled();
+  await review.getByRole('button', { name: 'Действия серии', exact: true }).click();
+  await review.getByRole('button', { name: 'Отменить правку' }).click();
+  await expect(review.getByTestId('shot-4')).toHaveCount(0);
+  await review.getByRole('button', { name: 'Действия серии', exact: true }).click();
+  await review.getByRole('button', { name: 'Повторить сканирование' }).click();
+  await review.getByRole('button', { name: 'Проверить найденные' }).click();
+  await expect(review.getByTestId('shot-1')).toHaveAccessibleName(/проверена/);
+  await expect(review.getByTestId('shot-2')).toHaveAccessibleName(/спорная/);
+  await expect(review.getByTestId('vision-save')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(review).toHaveCount(0);
+  expect(await readDiary(page)).toEqual(original);
+  await page.getByRole('button', { name: 'Отметить промах' }).click();
+  await expect(page.getByTestId('shot-1')).toBeEnabled();
+  await expect(page.getByTestId('vision-open')).toHaveCount(0);
+  const shots = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
+  expect(shots).toEqual([{ point: null, points: 0, code: 'M' }]);
+});
+
+test('the replay flag is explicit even with a stored preference', async ({ page }) => {
+  await enableReplay(page);
+  await expect(page.getByTestId('vision-open')).toBeVisible();
+  await page.goto(`${replayOrigin}/`);
+  await openTraining(page);
+  await expect(page.getByTestId('vision-open')).toHaveCount(0);
+  // Even an explicit replay query and saved preference must not enable a production build.
+  await page.addInitScript(key => {
+    if (location.origin !== 'null') {
+      const saved = JSON.parse(localStorage.getItem(key) ?? '{"version":1,"preferences":{}}');
+      localStorage.setItem(key, JSON.stringify({ ...saved, preferences: { ...saved.preferences, onboardingSeen: true, visionExperiment: true } }));
+    }
+  }, preferenceKey);
+  await page.goto('./?visionReplay=1');
+  await openTraining(page);
+  await expect(page.getByTestId('vision-open')).toHaveCount(0);
+});
+
+test('a failed journal transaction keeps the draft open and permits a single retry', async ({ page }) => {
+  await enableReplay(page);
+  const original = await readDiary(page);
+  const review = await openReview(page);
+  await page.evaluate(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, storeNames, mode, options) {
+      if (this.name === 'fableshot-journal-v1' && mode === 'readwrite' && Array.isArray(storeNames) && storeNames.includes('entries')) {
+        IDBDatabase.prototype.transaction = transaction;
+        throw new DOMException('Test write failure', 'QuotaExceededError');
+      }
+      return transaction.call(this, storeNames, mode, options);
+    };
+  });
+  const save = review.getByTestId('vision-save');
+  await save.click();
+  await expect(review.getByRole('alert')).toContainText('Дневник не подтвердил запись');
+  expect(await readDiary(page)).toEqual(original);
+  await save.click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByTestId('series-score')).toHaveText('27/30');
+});
+
+async function enableMockCamera(page: Page, capture = nativeCapture()) {
+  await page.route('**/src/vision/native-vision-bridge.ts', route => route.fulfill({ contentType: 'text/javascript', body: `
+    import { createNativeVision } from '/src/vision/native-vision.ts';
+    let emit, attempt;
+    const calls = [];
+    window.testVision = {
+      calls,
+      send(event) { emit({ schemaVersion: 1, sessionId: attempt.sessionId, sequence: 2, ...event }); }
+    };
+    export const cameraVision = createNativeVision({
+      async capabilities() { return { schemaVersion: 1, available: true }; },
+      async addListener(name, callback) { emit = callback; return { async remove() {} }; },
+      async start(context) { attempt = context; calls.push('start'); },
+      async finish({ sessionId }) {
+        calls.push('finish');
+        const result = ${JSON.stringify(capture)};
+        result.sessionId = sessionId;
+        result.observations[0].sessionId = sessionId;
+        result.frames[0].url = result.frames[0].url.replace('${sampleSession}', sessionId);
+        return result;
+      },
+      async cancel() { calls.push('cancel'); },
+      async release() { calls.push('release'); }
+    }, { available: () => true, origin: () => location.origin,
+      convertFileSrc: path => location.origin + '/_capacitor_file_' + path.slice(7) });
+  ` }));
+  await page.route('**/_capacitor_file_/**/capture.jpg', route => route.fulfill({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="440" height="580"><rect width="100%" height="100%" fill="#27342b"/></svg>' }));
+  await enableVision(page, '');
+}
+
+type CameraMock = { calls: string[]; send: (event: object) => void };
+const cameraCalls = (page: Page) => page.evaluate(() => (window as unknown as { testVision: CameraMock }).testVision.calls);
+const cameraEvent = (page: Page, event: object) => page.evaluate(value => (window as unknown as { testVision: CameraMock }).testVision.send(value), event);
+
+test('native finish opens an upright unregistered image and accepts a different count on the virtual target', async ({ page }) => {
+  await enableMockCamera(page);
+  const original = await readDiary(page);
+  await page.getByTestId('vision-open').click();
+  const review = page.getByTestId('vision-dialog');
+  await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+  await expect(review.getByTestId('vision-camera-preview')).toHaveCount(0);
+  await cameraEvent(page, { kind: 'finish-request', sessionId: sampleSession });
+  await cameraEvent(page, { kind: 'finish-request' });
+  const photo = review.getByRole('img', { name: 'Кадр мишени' });
+  await expect(photo).toBeVisible();
+  await expect.poll(() => photo.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([440, 580]);
+  await expect(review.getByTestId('vision-save')).toHaveCount(0);
+  await expect(review.getByTestId('vision-photo')).not.toHaveAttribute('data-editing');
+  await review.getByRole('button', { name: '+ Добавить попадание', exact: true }).click();
+  await review.getByRole('button', { name: 'Кадр', exact: true }).click();
+  await review.getByTestId('vision-photo').click();
+  await expect(review.getByRole('heading', { name: 'Добавить попадание' })).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Мишень', exact: true })).toBeEnabled();
+  await review.getByRole('button', { name: 'Мишень', exact: true }).click();
+  await review.getByTestId('target').click();
+  for (let index = 1; index < 4; index++) {
+    await review.getByRole('button', { name: 'Действия серии', exact: true }).click();
+    await review.getByRole('dialog', { name: 'Действия серии' }).getByRole('button', { name: '+ Добавить попадание', exact: true }).click();
+    await review.getByTestId('target').click();
+  }
+  await expect(review.getByTestId('shot-4')).toBeEnabled();
+  expect(await readDiary(page)).toEqual(original);
+  expect(await cameraCalls(page)).toEqual(['start', 'finish']);
+  await review.getByTestId('vision-save').click();
+  await expect(review).toHaveCount(0);
+  expect(currentSeries((await readDiary(page)).entries[0].practice)!.series.shots).toHaveLength(4);
+  await expect.poll(() => cameraCalls(page)).toContain('release');
+});
+
+test('native permission denial and close leave the manual training input available', async ({ page }) => {
+  await enableMockCamera(page);
+  const original = await readDiary(page);
+  const review = page.getByTestId('vision-dialog');
+  await page.getByTestId('vision-open').click();
+  await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+  await cameraEvent(page, { kind: 'aborted', reason: 'permission-denied' });
+  await expect(review.getByRole('alert')).toContainText('Нет разрешения на камеру');
+  await review.getByRole('button', { name: 'Вернуться к тренировке', exact: true }).last().click();
+  await expect(review).toHaveCount(0);
+  await page.getByTestId('vision-open').click();
+  await expect.poll(async () => (await cameraCalls(page)).filter(call => call === 'start').length).toBe(2);
+  await cameraEvent(page, { kind: 'aborted', reason: 'closed' });
+  await expect(review).toHaveCount(0);
+  expect(await readDiary(page)).toEqual(original);
+  await page.getByRole('button', { name: 'Отметить промах' }).click();
+  const shots = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
+  expect(shots).toEqual([{ point: null, points: 0, code: 'M' }]);
+  expect(await cameraCalls(page)).not.toContain('finish');
+});
+
+test('a native axis requires manual placement on the registered photo before short-series save', async ({ page }) => {
+  await enableMockCamera(page, nativeAxisCapture());
+  const original = await readDiary(page);
+  await page.getByTestId('vision-open').click();
+  await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+  await cameraEvent(page, { kind: 'finish-request' });
+  const review = page.getByTestId('vision-dialog');
+  await review.getByTestId('shot-1').click();
+  await expect(review.getByRole('img', { name: 'Предполагаемая ось древка' })).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Подтвердить', exact: true })).toBeDisabled();
+  const photo = (await review.getByRole('img', { name: 'Кадр мишени' }).boundingBox())!;
+  await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2);
+  await review.getByRole('button', { name: 'Далее', exact: true }).click();
+  expect(await readDiary(page)).toEqual(original);
+  await review.getByTestId('vision-save').click();
+  await review.getByRole('button', { name: 'Записать короткую серию · 1 стрелу' }).click();
+  await expect(review).toHaveCount(0);
+  expect(currentSeries((await readDiary(page)).entries[0].practice)!.series.shots).toHaveLength(1);
+});

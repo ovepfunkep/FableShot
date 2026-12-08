@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { availableTimelineMetrics, buildProgressTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressBestExerciseRanks, progressPeriodRange, progressFilterOptions, shiftProgressPeriod, summarizeProgress, timelineCeiling, timelineConditionKey, timelineDate, timelineViewport } from '../src/progress-timeline.ts';
+import { availableTimelineMetrics, buildProgressTimeline, buildTrainingHistoryTimeline, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, progressBestExerciseRanks, progressPeriodRange, progressFilterOptions, shiftProgressPeriod, summarizeProgress, timelineCeiling, timelineConditionKey, timelineDate, timelineViewport } from '../src/progress-timeline.ts';
 import type { DiaryEntry } from '../src/persistence.ts';
 import type { Conditions } from '../src/conditions.ts';
 import type { Series } from '../src/practice.ts';
@@ -114,6 +114,44 @@ test('best norms retain complete qualifying rounds after filtering and choose th
   assert.equal(ranks.find(item => item.rank.evaluation.exercise.arrows === 60)?.rank.evaluation.points, 480);
   const partial = { ...scoped[0], practice: { ...scoped[0].practice, rounds: [{ ...scoped[0].practice.rounds[2], series: scoped[0].practice.rounds[2].series.slice(1) }] } };
   assert.deepEqual(progressBestExerciseRanks([original], [partial], 'male'), []);
+});
+
+test('timeline pace uses the arrows of each point, including filtered and whole-training views', () => {
+  const original = entry('pace');
+  const full = Array.from({ length: 10 }, (_, index) => series(index + 2, {
+    shots: Array.from({ length: 3 }, () => ({ code: '9', points: 9, point: null })),
+  }));
+  const otherKit = { ...conditions, equipment: { ...conditions.equipment!, id: 'kit-2' } };
+  const partial = series(21, { conditions: otherKit, shots: [
+    { code: 'M', points: 0, point: null }, { code: '7', points: 7, point: null },
+  ] });
+  original.practice.roundRule = { unit: 'arrows', limit: 30 };
+  original.practice.rounds = [{ id: 1, series: full }, { id: 20, series: [partial] }];
+  const preferences = { rankCategory: 'male' as const };
+  const [whole] = buildTrainingHistoryTimeline([original], preferences).points;
+  assert.equal(whole.rank?.pace?.label, 'I');
+  assert.equal(whole.rank?.entered, 32);
+  assert.equal(whole.values.rank, 277 / 32);
+  assert.equal(whole.values.rank, whole.values.average);
+
+  const mixed = series(22, { conditions: { ...conditions, targetProfileId: 'wa-indoor-full-x-v1' } });
+  original.practice.rounds[1].series.push(mixed);
+  const groups = buildProgressTimeline([original], preferences);
+  assert.equal(groups.length, 2);
+  const compatible = groups.find(group => group.key === timelineConditionKey(original, partial))!.points[0];
+  assert.deepEqual(compatible.rank, whole.rank);
+  const separate = groups.find(group => group.key === timelineConditionKey(original, mixed))!.points[0];
+  assert.equal(separate.rank?.average, 29 / 3);
+  assert.equal(separate.rank?.entered, 3);
+  assert.equal(buildTrainingHistoryTimeline([original], preferences).points[0].values.rank, null);
+
+  const filtered = filterProgressEntries([original], { ...DEFAULT_PROGRESS_FILTERS, equipmentId: 'kit-2' }, '2026-11-12');
+  const [point] = buildProgressTimeline(filtered, preferences)[0].points;
+  assert.equal(point.arrows, 2);
+  assert.equal(point.rank?.entered, 2);
+  assert.equal(point.rank?.pace, null);
+  assert.equal(point.values.rank, 3.5);
+  assert.equal(point.values.rank, point.values.average);
 });
 
 test('period CG3 and stability use complete series even if the last series is partial', () => {

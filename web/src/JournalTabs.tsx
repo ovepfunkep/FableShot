@@ -5,7 +5,8 @@ import { roundShots } from './practice.ts';
 import type { DiaryEntry } from './persistence.ts';
 import { loadDiary } from './persistence.ts';
 import type { DiaryNote } from './diary-notes.ts';
-import { exerciseRank, exerciseRankDisplay } from './exercise-rank.ts';
+import { trainingRankPace } from './exercise-rank.ts';
+import { rankDisplayLabel } from './sport-ranks.ts';
 import { ProgressFiltersSheet, ProgressTimeline } from './ProgressTimeline.tsx';
 import { NoteImpactCard } from './NoteImpactCard.tsx';
 import { ProgressExport } from './ProgressExport.tsx';
@@ -79,8 +80,8 @@ function HistoryCard({ entry, hundredths, onOpen, tournament }: {
   const mixed = new Set(conditions.map(value => JSON.stringify(value))).size > 1;
   const kitName = first?.equipment?.name;
   const draft = practice.savedAt === null;
-  const rank = statisticVisible(preferences, 'norms') ? exerciseRank(practice, preferences.rankCategory ?? null) : null;
-  const rankDisplay = rank && exerciseRankDisplay(rank);
+  const rank = statisticVisible(preferences, 'norms') ? trainingRankPace(practice, preferences.rankCategory ?? null) : null;
+  const rankLabel = rankDisplayLabel(rank?.label ?? null);
   const progress = statisticVisible(preferences, 'progress_score') ? compactProgress(practice) : null;
   const outline = scoreOutline(shots, preferences.colorTrainingBorders !== false && !preferences.hideScores && showResult && !draft);
 
@@ -95,15 +96,15 @@ function HistoryCard({ entry, hundredths, onOpen, tournament }: {
         <Icon name="trophy" /></span>}
       <TabIcon name="next" />
     </span>
-    {maximum > 0 && (showResult || showAverage || progress || rankDisplay?.label) && <span className="journal-tab-card-result">
+    {maximum > 0 && (showResult || showAverage || progress || rankLabel) && <span className="journal-tab-card-result">
       {showResult && <span aria-label={`${points} из ${maximum} очков`}><strong>{number.format(points)}</strong><span> / {number.format(maximum)}</span></span>}
       {showAverage && <span className="journal-tab-icon-value" aria-label={`Средний балл ${formatAverage(average, hundredths)}`}>
         <TabIcon name="progress" /><strong>{formatAverage(average, hundredths)}</strong>
       </span>}
       {progress && <span className="history-progress" data-progress-tone={progress.tone} aria-label={`Прогресс относительно похожих тренировок ${progress.text}`}>{progress.text}</span>}
-      {rankDisplay?.label && <span className="history-rank" data-testid={`history-rank-${entry.id}`}
-        aria-label={`${rankDisplay.forecast ? 'Темп' : 'Разряд'} ${rankDisplay.label}`} title={rankDisplay.actual ?? rank?.classLabel ?? undefined}>
-        {rankDisplay.label}
+      {rankLabel && <span className="history-rank" data-testid={`history-rank-${entry.id}`}
+        aria-label={`Уровень по среднему ${rankLabel}`} title={`Уровень по среднему · ${rank?.classLabel ?? rankLabel}`}>
+        {rankLabel}
       </span>}
     </span>}
     <span className="journal-tab-conditions">

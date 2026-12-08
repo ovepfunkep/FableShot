@@ -1,0 +1,561 @@
+package app.fableshot.android.webpilot;
+
+import android.Manifest;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.util.Size;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.camera.core.Camera;
+import androidx.camera.core.CameraSelector;
+import androidx.camera.core.CameraState;
+import androidx.camera.core.ImageAnalysis;
+import androidx.camera.core.Preview;
+import androidx.camera.core.TorchState;
+import androidx.camera.core.UseCaseGroup;
+import androidx.camera.core.ViewPort;
+import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.lifecycle.ProcessCameraProvider;
+import androidx.camera.view.PreviewView;
+import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.Observer;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+@CapacitorPlugin(name = "FableShotVision")
+public final class FableShotVisionPlugin extends Plugin {
+    private static final int SCHEMA = 1;
+    private static final int RETAINED_SESSIONS = 2;
+    private static final long START_TIMEOUT_MS = 10000;
+    private static final String FRAME = "capture.jpg";
+    private static final String FRAME_ID = "capture";
+    private static final Pattern SESSION = Pattern.compile("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}");
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Map<String, JSObject> results = new LinkedHashMap<>();
+    // UI thread owns IDs until the encoder and its UI completion both retire.
+    private final Set<String> encoding = new HashSet<>();
+    private ActivityResultLauncher<String> permissionLauncher;
+    private Attempt permissionOwner;
+    private Attempt active;
+    private File cache;
+    private DisplayManager displays;
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) {}
+        @Override public void onDisplayRemoved(int id) {}
+        @Override public void onDisplayChanged(int id) {
+            Attempt attempt = active;
+            if (attempt == null || attempt.view == null || attempt.frozen != null) return;
+            var display = attempt.view.preview.getDisplay();
+            if (display != null && display.getDisplayId() == id && attempt.rotation != display.getRotation()) {
+                attempt.view.preview.post(() -> updateBinding(attempt));
+            }
+        }
+    };
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (active != null) abort(active, "background", true);
+        }
+    };
+
+    @Override public void load() {
+        cache = new File(getContext().getCacheDir(), "fableshot-vision");
+        File[] directories = cache.listFiles();
+        if (directories != null) for (File directory : directories) {
+            if (SESSION.matcher(directory.getName()).matches()) deleteCapture(directory);
+        }
+        permissionLauncher = getActivity().getActivityResultRegistry().register("fableshot-vision-camera",
+            new ActivityResultContracts.RequestPermission(), this::permissionResult);
+        ContextCompat.registerReceiver(getContext(), screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED);
+        displays = (DisplayManager) getContext().getSystemService(Context.DISPLAY_SERVICE);
+        displays.registerDisplayListener(displayListener, new Handler(Looper.getMainLooper()));
+    }
+
+    @PluginMethod public void capabilities(PluginCall call) {
+        call.resolve(new JSObject().put("schemaVersion", SCHEMA).put("available", hasRearCamera()));
+    }
+
+    @PluginMethod public void start(PluginCall call) {
+        String id = sessionId(call);
+        Integer expected = call.getInt("expectedCount"), capacity = call.getInt("capacity");
+        JSObject spec = call.getObject("spec");
+        if (id == null || !Integer.valueOf(SCHEMA).equals(call.getInt("schemaVersion")) || expected == null ||
+            capacity == null || expected < 1 || expected > capacity || capacity > 6 || spec == null ||
+            spec.optInt("diameterMm") != 400 || !"wa-indoor-outer-v1".equals(spec.optString("profileId"))) {
+            call.reject("Несовместимый сеанс Vision.", "INVALID_SESSION");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (active != null || permissionOwner != null || encoding.contains(id) || results.containsKey(id)) {
+                call.reject("Сканирование уже открыто.", "CAMERA_BUSY");
+                return;
+            }
+            if (!foreground()) { call.reject("Сканирование приостановлено.", "BACKGROUND"); return; }
+            if (!hasRearCamera()) { call.reject("Камера мишени недоступна.", "CAMERA_UNAVAILABLE"); return; }
+            Attempt attempt = new Attempt(id, expected);
+            active = attempt;
+            call.resolve();
+            sendEvent(attempt, "status", "status", "starting");
+            if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                open(attempt);
+            } else {
+                permissionOwner = attempt;
+                try { permissionLauncher.launch(Manifest.permission.CAMERA); }
+                catch (RuntimeException error) { permissionOwner = null; abort(attempt, "permission-denied", true); }
+            }
+        });
+    }
+
+    @PluginMethod public void finish(PluginCall call) {
+        String id = sessionId(call);
+        getActivity().runOnUiThread(() -> {
+            JSObject ready = results.get(id);
+            if (ready != null) { call.resolve(ready); return; }
+            Attempt attempt = active;
+            if (attempt == null || !attempt.id.equals(id)) { call.reject("Сеанс камеры завершён.", "SESSION_ENDED"); return; }
+            if (attempt.finishCall != null) { call.reject("Кадр уже готовится.", "FINISH_IN_PROGRESS"); return; }
+            if (attempt.frozen == null && !freeze(attempt)) { call.reject("Кадр ещё недоступен.", "FRAME_NOT_READY"); return; }
+            attempt.finishCall = call;
+            encoding.add(id);
+            VisionFrameCapture.Sample sample = attempt.frozen;
+            worker.execute(() -> saveCapture(attempt, sample));
+        });
+    }
+
+    @PluginMethod public void cancel(PluginCall call) { end(call, false); }
+    @PluginMethod public void release(PluginCall call) { end(call, true); }
+
+    private void end(PluginCall call, boolean release) {
+        String id = sessionId(call);
+        getActivity().runOnUiThread(() -> {
+            if (active != null && active.id.equals(id)) abort(active, "closed", false);
+            if (release && results.remove(id) != null) deleteCapture(new File(cache, id));
+            call.resolve();
+        });
+    }
+
+    @Override protected void handleOnResume() {
+        getActivity().getWindow().getDecorView().post(() -> {
+            if (active != null && active.view == null && permissionOwner == null && foreground()) open(active);
+        });
+    }
+
+    @Override protected void handleOnPause() {
+        if (active != null && active != permissionOwner) abort(active, "background", true);
+    }
+
+    @Override protected void handleOnStop() {
+        if (active != null) abort(active, "background", true);
+    }
+
+    @Override protected void handleOnDestroy() {
+        if (active != null) abort(active, "closed", false);
+        permissionLauncher.unregister();
+        getContext().unregisterReceiver(screenOff);
+        displays.unregisterDisplayListener(displayListener);
+        for (String id : results.keySet()) deleteCapture(new File(cache, id));
+        results.clear();
+        worker.shutdown();
+    }
+
+    private boolean hasRearCamera() { return getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA); }
+    private boolean foreground() {
+        PowerManager power = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        return getActivity().getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED) && power != null && power.isInteractive();
+    }
+    private static String sessionId(PluginCall call) {
+        String id = call.getString("sessionId");
+        return id != null && SESSION.matcher(id).matches() ? id : null;
+    }
+
+    private void permissionResult(boolean granted) {
+        Attempt attempt = permissionOwner;
+        permissionOwner = null;
+        if (attempt == null || active != attempt) return;
+        if (!granted) abort(attempt, "permission-denied", true);
+        else if (foreground()) open(attempt);
+    }
+
+    private void open(Attempt attempt) {
+        if (attempt.view != null) return;
+        if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            abort(attempt, "permission-denied", true);
+            return;
+        }
+        try {
+            attempt.view = new VisionCameraView(getActivity(), attempt.expected,
+                () -> abort(attempt, "closed", true), () -> toggleTorch(attempt), () -> requestFinish(attempt));
+            Window window = getActivity().getWindow();
+            View decor = window.getDecorView();
+            WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
+            attempt.hiddenBars = WindowCompat.getInsetsController(window, decor);
+            attempt.barsBehavior = attempt.hiddenBars.getSystemBarsBehavior();
+            attempt.showStatus = insets == null || insets.isVisible(WindowInsetsCompat.Type.statusBars());
+            attempt.showNavigation = insets == null || insets.isVisible(WindowInsetsCompat.Type.navigationBars());
+            getActivity().addContentView(attempt.view, new ViewGroup.LayoutParams(-1, -1));
+            ViewCompat.requestApplyInsets(attempt.view);
+            attempt.hiddenBars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            attempt.hiddenBars.hide(WindowInsetsCompat.Type.systemBars());
+            View web = getBridge().getWebView();
+            attempt.webAccessibility = web.getImportantForAccessibility();
+            web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            attempt.webHidden = true;
+            attempt.back = new OnBackPressedCallback(true) {
+                @Override public void handleOnBackPressed() { abort(attempt, "closed", true); }
+            };
+            getActivity().getOnBackPressedDispatcher().addCallback(getActivity(), attempt.back);
+            attempt.view.preview.addOnLayoutChangeListener((view, left, top, right, bottom, a, b, c, d) -> updateBinding(attempt));
+            attempt.view.postDelayed(attempt.startTimeout, START_TIMEOUT_MS);
+        } catch (RuntimeException error) { abort(attempt, "camera-error", true); }
+    }
+
+    private void updateBinding(Attempt attempt) {
+        if (active != attempt || attempt.frozen != null) return;
+        var view = attempt.view.preview;
+        var display = view.getDisplay();
+        if (display == null || view.getWidth() == 0 || view.getHeight() == 0) return;
+        int rotation = display.getRotation();
+        if (attempt.rotation == rotation && attempt.previewWidth == view.getWidth() && attempt.previewHeight == view.getHeight()) return;
+        try {
+            stopCamera(attempt);
+            attempt.view.opening();
+            attempt.view.removeCallbacks(attempt.startTimeout);
+            attempt.view.postDelayed(attempt.startTimeout, START_TIMEOUT_MS);
+            attempt.rotation = rotation;
+            attempt.previewWidth = view.getWidth();
+            attempt.previewHeight = view.getHeight();
+            attempt.hasFrame = false;
+            attempt.ready = false;
+            int binding = ++attempt.binding;
+            var provider = ProcessCameraProvider.getInstance(getContext());
+            provider.addListener(() -> {
+                if (active != attempt || attempt.binding != binding) return;
+                try {
+                    attempt.provider = provider.get();
+                    if (!attempt.provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                        abort(attempt, "camera-unavailable", true);
+                        return;
+                    }
+                    attachUseCases(attempt, binding);
+                } catch (Exception error) { abort(attempt, "camera-error", true); }
+            }, ContextCompat.getMainExecutor(getContext()));
+        } catch (RuntimeException error) { abort(attempt, "camera-error", true); }
+    }
+
+    private void attachUseCases(Attempt attempt, int binding) {
+        int rotation = attempt.rotation;
+        attempt.preview = new Preview.Builder().setTargetRotation(rotation).build();
+        attempt.preview.setSurfaceProvider(attempt.view.preview.getSurfaceProvider());
+        ResolutionSelector sizes = new ResolutionSelector.Builder().setResolutionFilter((choices, degrees) -> {
+            List<Size> bounded = new ArrayList<>();
+            for (Size size : choices) if ((long) size.getWidth() * size.getHeight() <= VisionFrameCapture.MAX_PIXELS) bounded.add(size);
+            return bounded;
+        }).build();
+        attempt.analysis = new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(sizes)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
+        attempt.capture = new VisionFrameCapture(() -> getActivity().runOnUiThread(() -> {
+            if (active != attempt || attempt.binding != binding || attempt.frozen != null) return;
+            attempt.hasFrame = true;
+            publishReady(attempt);
+        }));
+        attempt.analysis.setAnalyzer(worker, attempt.capture);
+        UseCaseGroup.Builder group = new UseCaseGroup.Builder().addUseCase(attempt.preview).addUseCase(attempt.analysis);
+        ViewPort viewport = attempt.view.preview.getViewPort();
+        if (viewport == null) throw new IllegalStateException("Camera viewport unavailable");
+        Camera camera = attempt.provider.bindToLifecycle(getActivity(), CameraSelector.DEFAULT_BACK_CAMERA, group.setViewPort(viewport).build());
+        attempt.camera = camera;
+        attempt.streamObserver = state -> {
+            if (active != attempt || attempt.binding != binding || attempt.frozen != null) return;
+            if (state == PreviewView.StreamState.STREAMING) {
+                publishReady(attempt);
+            } else if (attempt.ready) {
+                attempt.capture.discard();
+                awaitFreshFrame(attempt);
+            }
+        };
+        attempt.view.preview.getPreviewStreamState().observe(getActivity(), attempt.streamObserver);
+        attempt.cameraObserver = state -> {
+            if (active == attempt && attempt.frozen == null && state.getError() != null) abort(attempt, "camera-error", true);
+        };
+        // LiveData can deliver immediately. Install torch controls before observing camera errors.
+        if (camera.getCameraInfo().hasFlashUnit()) {
+            attempt.view.torch.setVisibility(View.VISIBLE);
+            attempt.torchObserver = state -> attempt.view.torchState(state != null && state == TorchState.ON);
+            camera.getCameraInfo().getTorchState().observe(getActivity(), attempt.torchObserver);
+        }
+        camera.getCameraInfo().getCameraState().observe(getActivity(), attempt.cameraObserver);
+    }
+
+    private void publishReady(Attempt attempt) {
+        if (active != attempt || attempt.ready || !attempt.hasFrame || attempt.frozen != null ||
+            attempt.view.preview.getPreviewStreamState().getValue() != PreviewView.StreamState.STREAMING) return;
+        attempt.ready = true;
+        attempt.view.removeCallbacks(attempt.startTimeout);
+        attempt.view.frameReady();
+        sendEvent(attempt, "status", "status", "scanning");
+    }
+
+    private void toggleTorch(Attempt attempt) {
+        Camera camera = attempt.camera;
+        if (active != attempt || camera == null || attempt.frozen != null) return;
+        try {
+            boolean on = Integer.valueOf(TorchState.ON).equals(camera.getCameraInfo().getTorchState().getValue());
+            var changed = camera.getCameraControl().enableTorch(!on);
+            changed.addListener(() -> {
+                if (active != attempt || attempt.camera != camera) return;
+                try { changed.get(); }
+                catch (Exception error) { attempt.view.torch.setVisibility(View.GONE); }
+            }, ContextCompat.getMainExecutor(getContext()));
+        } catch (RuntimeException error) { attempt.view.torch.setVisibility(View.GONE); }
+    }
+
+    private void requestFinish(Attempt attempt) {
+        if (active != attempt || attempt.frozen != null || !freeze(attempt)) return;
+        sendEvent(attempt, "finish-request", null, null);
+        attempt.view.postDelayed(attempt.finishTimeout, START_TIMEOUT_MS);
+    }
+
+    private void awaitFreshFrame(Attempt attempt) {
+        attempt.hasFrame = attempt.ready = false;
+        attempt.view.waitingForFrame();
+        attempt.view.removeCallbacks(attempt.startTimeout);
+        attempt.view.postDelayed(attempt.startTimeout, START_TIMEOUT_MS);
+    }
+
+    private boolean freeze(Attempt attempt) {
+        if (attempt.capture == null || !attempt.ready) return false;
+        var display = attempt.view.preview.getDisplay();
+        if (display == null || display.getRotation() != attempt.rotation) {
+            updateBinding(attempt);
+            return false;
+        }
+        attempt.frozen = attempt.capture.takeFresh();
+        if (attempt.frozen == null) {
+            awaitFreshFrame(attempt);
+            return false;
+        }
+        attempt.view.finishing();
+        try { stopCamera(attempt); return true; }
+        catch (RuntimeException error) { abort(attempt, "camera-error", true); return false; }
+    }
+
+    private void saveCapture(Attempt attempt, VisionFrameCapture.Sample sample) {
+        File directory = new File(cache, attempt.id);
+        File file = new File(directory, FRAME);
+        try {
+            if (!directory.mkdirs() && !directory.isDirectory()) throw new IOException("Camera cache unavailable");
+            sample.writeJpeg(file);
+            JSObject result = result(attempt, sample, file);
+            getActivity().runOnUiThread(() -> complete(attempt, result, directory));
+        } catch (IOException | RuntimeException error) {
+            deleteCapture(directory);
+            getActivity().runOnUiThread(() -> { encoding.remove(attempt.id); if (active == attempt) abort(attempt, "camera-error", true); });
+        }
+    }
+
+    private void complete(Attempt attempt, JSObject result, File directory) {
+        encoding.remove(attempt.id);
+        if (active != attempt) { deleteCapture(directory); return; }
+        active = null;
+        attempt.frozen = null;
+        removeOverlay(attempt);
+        results.put(attempt.id, result);
+        if (results.size() > RETAINED_SESSIONS) {
+            String oldest = results.keySet().iterator().next();
+            results.remove(oldest);
+            deleteCapture(new File(cache, oldest));
+        }
+        attempt.finishCall.resolve(result);
+    }
+
+    private void abort(Attempt attempt, String reason, boolean notify) {
+        if (active != attempt) return;
+        active = null;
+        attempt.frozen = null;
+        try { stopCamera(attempt); }
+        catch (RuntimeException ignored) { reason = "camera-error"; }
+        removeOverlay(attempt);
+        if (notify) sendEvent(attempt, "aborted", "reason", reason);
+        if (attempt.finishCall != null) attempt.finishCall.reject("Не удалось получить кадр.", "SESSION_ENDED");
+    }
+
+    private void stopCamera(Attempt attempt) {
+        if (attempt.streamObserver != null) {
+            attempt.view.preview.getPreviewStreamState().removeObserver(attempt.streamObserver);
+            attempt.streamObserver = null;
+        }
+        if (attempt.capture != null) {
+            attempt.capture.stop();
+            attempt.capture = null;
+        }
+        if (attempt.camera != null) {
+            var info = attempt.camera.getCameraInfo();
+            info.getCameraState().removeObserver(attempt.cameraObserver);
+            if (attempt.torchObserver != null) info.getTorchState().removeObserver(attempt.torchObserver);
+            attempt.camera = null;
+        }
+        if (attempt.analysis != null) {
+            ImageAnalysis analysis = attempt.analysis;
+            attempt.analysis = null;
+            try { analysis.clearAnalyzer(); }
+            finally {
+                try { attempt.provider.unbind(attempt.preview, analysis); }
+                finally { attempt.preview.setSurfaceProvider(null); }
+            }
+        }
+    }
+
+    private void removeOverlay(Attempt attempt) {
+        if (attempt.view != null) {
+            attempt.view.removeCallbacks(attempt.startTimeout);
+            attempt.view.removeCallbacks(attempt.finishTimeout);
+            if (attempt.view.getParent() instanceof ViewGroup parent) parent.removeView(attempt.view);
+        }
+        if (attempt.back != null) attempt.back.remove();
+        if (attempt.webHidden) getBridge().getWebView().setImportantForAccessibility(attempt.webAccessibility);
+        if (attempt.hiddenBars != null) {
+            attempt.hiddenBars.setSystemBarsBehavior(attempt.barsBehavior);
+            if (attempt.showStatus) attempt.hiddenBars.show(WindowInsetsCompat.Type.statusBars());
+            if (attempt.showNavigation) attempt.hiddenBars.show(WindowInsetsCompat.Type.navigationBars());
+        }
+    }
+
+    private void sendEvent(Attempt attempt, String kind, String field, String value) {
+        JSObject event = new JSObject().put("schemaVersion", SCHEMA).put("sessionId", attempt.id)
+            .put("sequence", ++attempt.sequence).put("kind", kind);
+        if (field != null) event.put(field, value);
+        notifyListeners("visionEvent", event);
+    }
+
+    private static JSObject result(Attempt attempt, VisionFrameCapture.Sample sample, File file) {
+        Rect crop = sample.crop();
+        VisionFaceEngine engine = new VisionFaceEngine(sample.upright(), crop.width(), crop.height());
+        long start = SystemClock.elapsedRealtime();
+        VisionFaceEngine.Face face = engine.register();
+        long registered = SystemClock.elapsedRealtime();
+        JSONArray candidates = new JSONArray(), tracks = new JSONArray();
+        Object matrix = JSONObject.NULL;
+        if (face != null) {
+            JSONArray coefficients = new JSONArray();
+            for (double v : face.originalToPaper(sample.width(), sample.height(), sample.rotation(), crop.left, crop.top))
+                coefficients.put((Object) v);
+            matrix = coefficients;
+            for (VisionFaceEngine.Axis axis : engine.axes(face)) {
+                String id = "axis-" + candidates.length();
+                VisionFaceEngine.Contact contact = engine.contact(face, axis);
+                JSONArray edges = new JSONArray();
+                if (contact != null) edges.put(segment(sample, contact.left())).put(segment(sample, contact.right()));
+                candidates.put(paperContact(face, contact).put("id", id).put("axis", segment(sample, axis)).put("edgeSupport", edges)
+                    .put("ending", "unknown").put("occlusion", "unknown"));
+                tracks.put(paperContact(face, contact).put("id", attempt.id + "/" + id).put("bestFrameId", FRAME_ID)
+                    .put("state", "provisional").put("observations", new JSONArray().put(
+                        new JSObject().put("frameId", FRAME_ID).put("candidateId", id))));
+            }
+        }
+        JSObject image = new JSObject().put("width", sample.width()).put("height", sample.height()).put("orientation", sample.rotation())
+            .put("crop", new JSObject().put("x", crop.left).put("y", crop.top).put("width", crop.width()).put("height", crop.height()))
+            .put("originalToPaper", matrix);
+        JSObject observation = new JSObject().put("schemaVersion", SCHEMA).put("engineVersion", "wa-frontal-nv21-v1")
+            .put("sessionId", attempt.id).put("frameId", FRAME_ID).put("registrationVersion", face == null ? 0 : 1)
+            .put("timestamp", sample.time() - attempt.started).put("image", image)
+            .put("calibration", new JSObject().put("quality", face == null ? "unregistered" : "usable")
+                .put("uncertaintyRadius", face == null ? JSONObject.NULL : face.uncertainty()))
+            .put("candidates", candidates).put("timingsMs", new JSObject().put("registration", registered-start)
+                .put("axes", SystemClock.elapsedRealtime()-registered));
+        JSObject frame = new JSObject().put("frameId", FRAME_ID).put("url", Uri.fromFile(file).toString());
+        return new JSObject().put("schemaVersion", SCHEMA).put("sessionId", attempt.id)
+            .put("observations", new JSONArray().put(observation)).put("frames", new JSONArray().put(frame)).put("tracks", tracks);
+    }
+
+    private static JSObject originalPoint(VisionFrameCapture.Sample sample, double x, double y) {
+        double[] p = VisionFaceEngine.original(x, y, sample.width(), sample.height(), sample.rotation(),
+            sample.crop().left, sample.crop().top);
+        return new JSObject().put("x", p[0]).put("y", p[1]);
+    }
+
+    private static JSONArray segment(VisionFrameCapture.Sample sample, VisionFaceEngine.Axis axis) {
+        return new JSONArray().put(originalPoint(sample, axis.x1(), axis.y1()))
+            .put(originalPoint(sample, axis.x2(), axis.y2()));
+    }
+
+    private static JSObject paperContact(VisionFaceEngine.Face face, VisionFaceEngine.Contact contact) {
+        if (contact == null) return new JSObject().put("point", JSONObject.NULL).put("region", JSONObject.NULL)
+            .put("uncertaintyRadius", JSONObject.NULL);
+        double x = (contact.x() - face.x()) / face.radius(), y = (contact.y() - face.y()) / face.radius();
+        double pad = contact.padding() / face.radius();
+        JSONArray region = new JSONArray().put(point(x-pad, y-pad)).put(point(x+pad, y-pad))
+            .put(point(x+pad, y+pad)).put(point(x-pad, y+pad));
+        return new JSObject().put("point", point(x, y)).put("region", region).put("uncertaintyRadius", Math.hypot(pad, pad));
+    }
+
+    private static JSObject point(double x, double y) {
+        return new JSObject().put("x", x).put("y", y);
+    }
+
+    private static void deleteCapture(File directory) {
+        new File(directory, FRAME).delete();
+        directory.delete();
+    }
+
+    private final class Attempt {
+        final String id;
+        final int expected;
+        final long started = SystemClock.elapsedRealtime();
+        int sequence;
+        boolean webHidden, showStatus, showNavigation, hasFrame, ready;
+        int barsBehavior, webAccessibility, binding, previewWidth, previewHeight;
+        int rotation = -1;
+        VisionCameraView view;
+        WindowInsetsControllerCompat hiddenBars;
+        OnBackPressedCallback back;
+        ProcessCameraProvider provider;
+        Camera camera;
+        Preview preview;
+        ImageAnalysis analysis;
+        VisionFrameCapture capture;
+        volatile VisionFrameCapture.Sample frozen;
+        Observer<CameraState> cameraObserver;
+        Observer<Integer> torchObserver;
+        Observer<PreviewView.StreamState> streamObserver;
+        PluginCall finishCall;
+        final Runnable startTimeout = () -> abort(this, "camera-error", true);
+        final Runnable finishTimeout = () -> abort(this, "camera-error", true);
+        Attempt(String id, int expected) { this.id = id; this.expected = expected; }
+    }
+}

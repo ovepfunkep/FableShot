@@ -192,7 +192,8 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; }
 .fade-right { right: 0; background: linear-gradient(to left, var(--app-bg, #101610), transparent); }
 .training-actions { display: flex; align-items: center; min-height: 64px; gap: 4px; }
 .training-actions > :not(.primary) { flex: none; width: 44px; }
-.training-actions > .primary { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.training-actions > .primary { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.training-actions > .primary > svg { flex: none; width: 20px; height: 20px; display: block; }
 .primary, .miss, .confirm-actions button { min-height: 56px; border-radius: 18px; font-weight: 700; }
 .primary { border: 1px solid transparent; background: var(--accent); color: var(--on-accent); padding-inline: 8px; }
 .miss { border: 1px solid var(--edge); background: transparent; }

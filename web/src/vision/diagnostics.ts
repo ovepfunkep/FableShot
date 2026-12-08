@@ -1,0 +1,241 @@
+import { zipSync, strToU8 } from 'fflate';
+import { localFrameUrl } from './adapter.ts';
+import type { VisionResult, FrameObservation, Track } from './contracts.ts';
+import type { VisionSnapshot } from './commit.ts';
+import type { DraftMark } from './review.ts';
+import { reviewShot } from './review.ts';
+
+export const DIAGNOSTIC_LIMITS = { bytes: 150 * 1024 * 1024, caseBytes: 6 * 1024 * 1024,
+  frameBytes: 1400 * 1024, frames: 4, cases: 500, days: 14, zipBytes: 10 * 1024 * 1024 } as const;
+const KEY = 'app.fableshot.vision-diagnostics.consent.v1';
+const DB = 'fableshot-vision-diagnostics-v1';
+const STORE = 'cases';
+
+type Consent = { enabled: boolean; token: string };
+type CaptureLink = { caseId: string; token: string };
+type SavedFrame = { frameId: string; jpeg: Blob };
+type AttemptData = { sessionId: string; expectedCount: number; observations: FrameObservation[]; tracks: Track[];
+  frames: SavedFrame[]; missingFrames: number };
+type ReviewData = { markId: string; point: DraftMark['point']; miss: boolean; frame: DraftMark['frame'];
+  prediction: { sessionId: string; trackId: string } | null; label: 'accepted-prediction' | 'user-corrected' | 'user-added';
+  points: number | null; code: string | null };
+export type DiagnosticCase = { id: string; createdAt: number; spec: VisionSnapshot['spec']; attempts: AttemptData[];
+  discardedAttempts: number; review: ReviewData[] | null; bytes: number };
+const links = new WeakMap<VisionSnapshot, CaptureLink>();
+let tail: Promise<unknown> = Promise.resolve();
+let failure = '';
+
+export function diagnosticConsent(): Consent {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    if (raw?.enabled === true && typeof raw.token === 'string') return { enabled: true, token: raw.token };
+  } catch { /* fail closed */ }
+  return { enabled: false, token: '' };
+}
+
+export function setDiagnosticConsent(enabled: boolean) {
+  localStorage.setItem(KEY, JSON.stringify({ enabled, token: crypto.randomUUID() }));
+}
+function permitted(link: CaptureLink) {
+  const consent = diagnosticConsent();
+  return consent.enabled && consent.token === link.token;
+}
+function serial<T>(work: () => Promise<T>): Promise<T> {
+  const job = tail.then(work);
+  tail = job.catch(() => {});
+  return job;
+}
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'id' });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error('Хранилище диагностики недоступно.'));
+    request.onblocked = () => reject(new Error('Хранилище диагностики занято.'));
+  });
+}
+async function updateCases<T>(update: (cases: DiagnosticCase[]) => { next: DiagnosticCase[]; value: T }): Promise<T> {
+  const db = await openDb();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const request = store.getAll();
+      let value: T;
+      request.onsuccess = () => {
+        try {
+          const previous = request.result as DiagnosticCase[];
+          const result = update(previous);
+          value = result.value;
+          const keep = new Set(result.next.map(item => item.id));
+          const old = new Map(previous.map(item => [item.id, item]));
+          previous.forEach(item => { if (!keep.has(item.id)) store.delete(item.id); });
+          result.next.forEach(item => { if (old.get(item.id) !== item) store.put(item); });
+        } catch { tx.abort(); }
+      };
+      tx.oncomplete = () => resolve(value);
+      tx.onerror = tx.onabort = () => reject(new Error('Не удалось изменить хранилище диагностики.'));
+    });
+  } finally { db.close(); }
+}
+
+function describeAttempt(attempt: AttemptData) {
+  const { frames, ...metadata } = attempt;
+  return { ...metadata, frames: frames.map(frame => ({ frameId: frame.frameId, jpegBytes: frame.jpeg.size })) };
+}
+function caseMetadata(item: DiagnosticCase) {
+  return { id: item.id, date: new Date(item.createdAt).toISOString().slice(0, 10), target: item.spec,
+    discardedAttempts: item.discardedAttempts, review: item.review, attempts: item.attempts.map(describeAttempt) };
+}
+function measured(item: DiagnosticCase): DiagnosticCase {
+  const bytes = strToU8(JSON.stringify(caseMetadata(item))).length +
+    item.attempts.reduce((sum, attempt) => sum + attempt.frames.reduce((n, frame) => n + frame.jpeg.size, 0), 0);
+  return { ...item, bytes };
+}
+export function retainDiagnosticCases(cases: readonly DiagnosticCase[], now = Date.now()): DiagnosticCase[] {
+  const kept: DiagnosticCase[] = [];
+  let bytes = 0;
+  for (const item of [...cases].sort((a, b) => b.createdAt - a.createdAt)) {
+    if (item.createdAt < now - DIAGNOSTIC_LIMITS.days * 86400000 || item.bytes > DIAGNOSTIC_LIMITS.caseBytes ||
+        bytes + item.bytes > DIAGNOSTIC_LIMITS.bytes || kept.length >= DIAGNOSTIC_LIMITS.cases) continue;
+    kept.push(item);
+    bytes += item.bytes;
+  }
+  return kept.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapshot['spec']): ReviewData[] {
+  return marks.map(mark => {
+    const prediction = mark.prediction;
+    const original = prediction?.track.point;
+    const unchanged = !!original && !!mark.point && !mark.miss && original.x === mark.point.x && original.y === mark.point.y;
+    const shot = reviewShot(mark, spec);
+    return { markId: mark.id, point: mark.point && { x: mark.point.x, y: mark.point.y }, miss: mark.miss,
+      frame: mark.frame && { sessionId: mark.frame.sessionId, frameId: mark.frame.frameId },
+      prediction: prediction ? { sessionId: prediction.sessionId, trackId: prediction.track.id } : null,
+      label: prediction ? unchanged ? 'accepted-prediction' : 'user-corrected' : 'user-added',
+      points: shot?.points ?? null, code: shot?.code ?? null };
+  });
+}
+function observationCopy(o: FrameObservation): FrameObservation {
+  const { schemaVersion, engineVersion, sessionId, frameId, registrationVersion, timestamp, image, calibration, candidates, timingsMs } = o;
+  return { schemaVersion, engineVersion, sessionId, frameId, registrationVersion, timestamp, image, calibration,
+    candidates: candidates.map(({ id, axis, edgeSupport, ending, occlusion, point, region, uncertaintyRadius }) =>
+      ({ id, axis, edgeSupport, ending, occlusion, point, region, uncertaintyRadius })), timingsMs };
+}
+function trackCopy(t: Track): Track {
+  const { id, observations, bestFrameId, state, point, region, uncertaintyRadius } = t;
+  return { id, observations, bestFrameId, state, point, region, uncertaintyRadius };
+}
+export function beginDiagnosticCapture(snapshot: VisionSnapshot) {
+  const consent = diagnosticConsent();
+  if (!consent.enabled) { links.delete(snapshot); return; }
+  const link = links.get(snapshot);
+  if (!link || link.token !== consent.token) links.set(snapshot, { caseId: crypto.randomUUID(), token: consent.token });
+}
+async function copyFrame(url: string, sessionId: string): Promise<Blob | null> {
+  const local = localFrameUrl(url, { available: true, source: 'camera' }, window.location.origin);
+  if (!local || !new URL(local).pathname.endsWith('/cache/fableshot-vision/' + sessionId + '/capture.jpg')) return null;
+  try {
+    const response = await fetch(local, { redirect: 'error', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(2000) });
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    if (blob.size < 4 || blob.size > DIAGNOSTIC_LIMITS.frameBytes) return null;
+    const magic = new Uint8Array(await blob.slice(0, 3).arrayBuffer());
+    if (magic[0] !== 255 || magic[1] !== 216 || magic[2] !== 255) return null;
+    // The native capture is a generated YUV-to-JPEG image, not a gallery file with EXIF.
+    return new Blob([blob], { type: 'image/jpeg' });
+  } catch { return null; }
+}
+
+export async function collectVisionDiagnostics(snapshot: VisionSnapshot, result: VisionResult, expectedCount: number) {
+  const link = links.get(snapshot);
+  if (!link || !permitted(link)) return;
+  try {
+    const frames: SavedFrame[] = [];
+    for (const frame of result.frames.slice(0, DIAGNOSTIC_LIMITS.frames)) {
+      if (!permitted(link)) return;
+      const jpeg = await copyFrame(frame.url, result.sessionId);
+      if (jpeg) frames.push({ frameId: frame.frameId, jpeg });
+    }
+    const attempt: AttemptData = { sessionId: result.sessionId, expectedCount,
+      observations: result.observations.map(observationCopy), tracks: result.tracks.map(trackCopy),
+      frames, missingFrames: result.frames.length - frames.length };
+    await serial(() => updateCases(previous => {
+      if (!permitted(link)) return { next: previous, value: undefined };
+      const old = previous.find(item => item.id === link.caseId);
+      const attempts = [...(old?.attempts ?? []).filter(a => a.sessionId !== attempt.sessionId), attempt];
+      let discarded = old?.discardedAttempts ?? 0;
+      while (attempts.length > DIAGNOSTIC_LIMITS.frames ||
+          attempts.reduce((n, a) => n + a.frames.length, 0) > DIAGNOSTIC_LIMITS.frames) {
+        attempts.shift(); discarded++;
+      }
+      const spec = { profileId: snapshot.spec.profileId, diameterMm: snapshot.spec.diameterMm, shaftDiameterMm: snapshot.spec.shaftDiameterMm };
+      const item = measured({ id: link.caseId, createdAt: old?.createdAt ?? Date.now(), spec, attempts,
+        discardedAttempts: discarded, review: old?.review ?? null, bytes: 0 });
+      if (item.bytes > DIAGNOSTIC_LIMITS.caseBytes) throw new Error('Серия превысила лимит диагностики.');
+      return { next: retainDiagnosticCases([...previous.filter(p => p.id !== item.id), item]), value: undefined };
+    }));
+    failure = '';
+  } catch { failure = 'Не удалось сохранить часть диагностических данных.'; }
+}
+export async function confirmVisionDiagnostics(snapshot: VisionSnapshot, marks: readonly DraftMark[]) {
+  const link = links.get(snapshot);
+  if (!link || !permitted(link)) return;
+  try {
+    await serial(() => updateCases(previous => {
+      if (!permitted(link)) return { next: previous, value: undefined };
+      const next = previous.map(item => item.id === link.caseId ? measured({ ...item, review: diagnosticReview(marks, snapshot.spec) }) : item);
+      return { next: retainDiagnosticCases(next), value: undefined };
+    }));
+  } catch { failure = 'Не удалось сохранить подтверждение диагностики.'; }
+}
+export async function readDiagnosticCases() {
+  return serial(() => updateCases(previous => {
+    const next = retainDiagnosticCases(previous);
+    return { next, value: next };
+  }));
+}
+export async function diagnosticSummary() {
+  const cases = await readDiagnosticCases();
+  return { cases: cases.length, frames: cases.reduce((n, item) => n + item.attempts.reduce((m, a) => m + a.frames.length, 0), 0),
+    bytes: cases.reduce((n, item) => n + item.bytes, 0), parts: diagnosticParts(cases).length, error: failure };
+}
+export async function clearVisionDiagnostics() {
+  // Rotate consent even if collection is enabled, so an in-flight capture cannot resurrect deleted data.
+  setDiagnosticConsent(diagnosticConsent().enabled);
+  await serial(() => updateCases(() => ({ next: [], value: undefined })));
+  failure = '';
+}
+export function diagnosticParts(cases: readonly DiagnosticCase[]): DiagnosticCase[][] {
+  const parts: DiagnosticCase[][] = [];
+  let group: DiagnosticCase[] = [], size = 0;
+  for (const item of cases) {
+    // Reserve room for manifest, paths and ZIP headers.
+    const estimated = item.bytes + 8192;
+    if (group.length && size + estimated > DIAGNOSTIC_LIMITS.zipBytes) { parts.push(group); group = []; size = 0; }
+    group.push(item); size += estimated;
+  }
+  if (group.length) parts.push(group);
+  return parts;
+}
+export async function diagnosticZip(cases: readonly DiagnosticCase[], part: number, parts: number): Promise<Uint8Array> {
+  const files: Record<string, Uint8Array> = {};
+  const safe = (value: string) => encodeURIComponent(value).replace(/\./g, '%2E');
+  for (const item of cases) {
+    const folder = 'cases/' + safe(item.id);
+    files[folder + '/case.json'] = strToU8(JSON.stringify(caseMetadata(item)));
+    for (const attempt of item.attempts) {
+      for (const frame of attempt.frames) {
+        const name = folder + '/' + safe(attempt.sessionId) + '/' + safe(frame.frameId) + '.jpg';
+        files[name] = new Uint8Array(await frame.jpeg.arrayBuffer());
+      }
+    }
+  }
+  files['manifest.json'] = strToU8(JSON.stringify({ schemaVersion: 1, product: 'FableShot Vision',
+    part, parts, cases: cases.map(item => item.id),
+    truth: 'User review is not independently measured ground truth; accepted predictions may be biased.',
+    units: 'Paper coordinates: x right, y down, nominal radius = 1. Images are upright cropped JPEGs; observation geometry maps original raster.',
+    privacy: 'Local opt-in capture. No diary/account identifiers, physical arrow numbers or file URLs.' }, null, 2));
+  return zipSync(files, { level: 0 });
+}

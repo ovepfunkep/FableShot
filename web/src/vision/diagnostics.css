@@ -1,0 +1,8 @@
+.vision-diagnostic-settings { padding-block: 12px; border-block: 1px solid var(--edge); gap: 8px; }
+.vision-diagnostic-settings p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.vision-diagnostic-settings .preference-subtitle { display: block; font-size: 12px; line-height: 1.4; color: var(--muted); font-weight: 400; }
+.vision-diagnostic-settings .vision-diagnostic-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.vision-diagnostic-settings button:not(.preference-switch) { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 44px; }
+.vision-diagnostic-settings dialog .preference-row { margin-top: 16px; }
+.vision-diagnostic-settings dialog .preference-row button { flex: 1; }
+.vision-diagnostic-settings select { min-height: 36px; margin-inline-start: 8px; }

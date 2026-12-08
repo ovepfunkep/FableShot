@@ -140,6 +140,18 @@ export function appendShot(practice: Practice, shot: Shot): Practice {
   return updateSeries(practice, current, [...current.series.shots, shot]);
 }
 
+/** Stage the complete batch before exposing any change to the caller. */
+export function appendShotBatch(practice: Practice, shots: readonly Shot[]): Practice | null {
+  if (!shots.length || isRoundFull(practice)) return null;
+  let next = practice;
+  for (const shot of shots) {
+    const appended = appendShot(next, shot);
+    if (appended === next) return null;
+    next = appended;
+  }
+  return next;
+}
+
 export function replaceShot(practice: Practice, seriesId: number, index: number, shot: Shot): Practice {
   const target = findSeries(practice, seriesId);
   if (!target?.series.shots[index] || target.series.shots[index] === shot) return practice;

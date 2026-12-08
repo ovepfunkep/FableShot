@@ -89,7 +89,7 @@ test('dragging a report block persists its order in the report', async ({ page }
   await expect(page.locator('[data-report-block]').nth(1)).toHaveAttribute('data-report-block', 'result');
 });
 
-test('whole exercise uses two rounds and display switches persist without rewriting the diary', async ({ page }) => {
+test('confirmed exercise uses two rounds and display switches persist without rewriting the diary', async ({ page }) => {
   const practice = emptyPractice();
   const conditions = { ...DEFAULT_CONDITIONS, equipment: {
     id: 'kit', name: 'Комплект', bow: { name: 'Баребоу', category: 'barebow' as const },
@@ -118,34 +118,49 @@ test('whole exercise uses two rounds and display switches persist without rewrit
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto('./');
   await openHistoryEntry(page, 'stats');
-  await expect(page.getByTestId('exercise-rank-level')).toHaveText('МС по очкам');
+  const norms = page.getByTestId('report-exercise-rank');
+  await expect(page.getByTestId('exercise-rank-level')).toHaveText('Уровень по среднему · МС');
   await expect(page.getByTestId('report-result-rank')).toHaveText('МС');
+  await expect(norms.getByTestId('confirmed-exercise-result')).toHaveText('Подтверждённое упражнение · МС · 540 очков');
   await page.getByTestId('report-result').screenshot({ path: '../artifacts/ivan-result-redesign.png' });
-  const rankTable = page.getByRole('table', { name: 'Пороги нормативов за 60 стрел' });
+  const rankTable = norms.getByRole('table', { name: 'Пороги за стрелу · сетка на 60 стрел' });
   await expect(rankTable.getByRole('button', { name: 'МС', exact: true }).locator('..')).toHaveAttribute('data-rank-state', 'reached');
   await expect(rankTable.getByRole('button', { name: 'МСМК', exact: true }).locator('..')).toHaveAttribute('data-rank-state', 'next');
-  await expect(page.getByTestId('exercise-rank-next')).toHaveText('До МСМК · 13 очков');
+  await expect(norms.getByTestId('exercise-rank-next')).toHaveText('До МСМК · 0,22 балла за стрелу');
   expect(await rankTable.evaluate(table => table.clientWidth <= table.parentElement!.clientWidth)).toBe(true);
   await rankTable.getByRole('button', { name: 'КМС', exact: true }).click();
-  await expect(page.getByTestId('exercise-rank-next')).toHaveText('КМС · на 38 очков выше порога');
+  await expect(norms.getByTestId('exercise-rank-next')).toHaveText('КМС · выше порога на 0,63 балла за стрелу');
   await rankTable.getByRole('button', { name: 'КМС', exact: true }).click();
   await page.getByTestId('report-exercise-rank').screenshot({ path: '../artifacts/web-0.13.0-exercise-rank.png' });
-  await page.getByRole('button', { name: /Разряд по зачётным стрелам · 60 стрел/ }).click();
-  await expect(page.getByTestId('rank-details').getByRole('table')).toBeVisible();
-  await expect(page.getByTestId('rank-details').locator('.rank-scale')).toHaveCount(0);
-  await expect(page.getByTestId('rank-progress')).toContainText('540 очков');
-  await expect(page.getByTestId('rank-progress')).toContainText('60 из 60 стрел');
+  await page.getByRole('button', { name: 'Уровень по среднему · МС' }).click();
+  const dialog = page.getByTestId('rank-details');
+  await expect(dialog.getByRole('table', { name: 'Пороги за стрелу · сетка на 60 стрел' })).toBeVisible();
+  await expect(dialog.locator('.rank-scale')).toHaveCount(0);
+  await expect(dialog.getByTestId('rank-progress')).toContainText('540 очков');
+  await expect(dialog.getByTestId('rank-progress')).toContainText('60 стрел');
+  await expect(dialog.getByTestId('rank-coverage')).toHaveText('60 стрел · раунды 1 и 2');
+  await dialog.getByText('Пороги подтверждённого упражнения', { exact: true }).click();
+  const exerciseTable = dialog.getByRole('table', { name: 'Пороги нормативов за 60 стрел' });
+  await expect(exerciseTable).toBeVisible();
+  await expect(dialog.getByText('До МСМК · 13 очков', { exact: true })).toBeVisible();
+  await exerciseTable.getByRole('button', { name: 'КМС', exact: true }).click();
+  await expect(dialog.getByText('КМС · на 38 очков выше порога', { exact: true })).toBeVisible();
   await page.getByTestId('rank-details').screenshot({ path: '../artifacts/ivan-rank-details-redesign.png' });
   await page.getByTestId('rank-open-reference').click();
   await expect(page.getByTestId('rank-reference')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await openHistoryEntry(page, 'partial');
-  await expect(page.getByTestId('exercise-rank-level')).toHaveText('Темп МС');
+  await expect(page.getByTestId('exercise-rank-level')).toHaveText('Уровень по среднему · МС');
   await expect(page.getByTestId('report-result-rank')).toHaveText('МС');
-  await expect(page.locator('.report-result-rank')).toHaveAttribute('data-forecast', 'true');
-  await expect(page.getByTestId('report-result-rank-coverage')).toHaveText('30 стрел · раунд 1');
-  await expect(page.getByRole('table', { name: 'Пороги нормативов за 30 стрел' })).toBeVisible();
+  await expect(page.locator('.report-result-rank')).toHaveAttribute('data-training-pace', 'true');
+  await expect(norms.getByTestId('confirmed-exercise-result')).toHaveText('Подтверждённое упражнение · I · 270 очков');
+  await expect(norms.getByTestId('rank-coverage')).toHaveText('30 стрел · раунд 1');
+  await expect(norms.getByTestId('exercise-rank-progress')).toHaveText('57 стрел');
+  await page.getByRole('button', { name: 'Уровень по среднему · МС' }).click();
+  await dialog.getByText('Пороги подтверждённого упражнения', { exact: true }).click();
+  await expect(dialog.getByRole('table', { name: 'Пороги нормативов за 30 стрел' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await page.getByTestId('open-settings').click();
   await page.getByTestId('settings-statistics').click();
@@ -172,6 +187,54 @@ test('whole exercise uses two rounds and display switches persist without rewrit
   await openHistoryEntry(page, 'stats');
   await expect(page.getByTestId('report-exercise-rank')).toBeVisible();
   await expect(page.getByTestId('report-result-average')).toHaveText('9,0');
+});
+
+test('history and report show the pace of all arrows alongside a different confirmed exercise result', async ({ page }) => {
+  const practice = emptyPractice();
+  const conditions = { ...DEFAULT_CONDITIONS, equipment: {
+    id: 'rank-kit', name: 'Комплект', bow: { name: 'Баребоу', category: 'barebow' as const },
+    arrows: { name: 'Стрелы', diameterMm: null },
+  } };
+  practice.roundRule = { unit: 'arrows', limit: 30 };
+  practice.rounds = [9, 9, 7].map((points, round) => ({ id: round * 100 + 1,
+    series: Array.from({ length: 10 }, (_, index) => ({ id: round * 100 + index + 2, conditions, plannedCount: 3,
+      shots: Array.from({ length: 3 }, () => ({ code: String(points), points, point: null, imported: true })),
+    })),
+  }));
+  practice.rounds.push({ id: 301, series: [{ id: 302, conditions, plannedCount: 3,
+    shots: [{ code: 'M', points: 0, point: null }, { code: '10', points: 10, point: null, imported: true }] }] });
+  practice.nextId = 303;
+  practice.savedAt = '2026-11-10T12:00:00Z';
+  await page.addInitScript(({ practice, preferences }) => {
+    localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+    localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries: [
+      { id: 'all-arrows', startedAt: '2026-11-10T11:00:00Z', practice },
+    ] }));
+  }, { practice, preferences: { ...DEFAULT_PREFERENCES, rankCategory: 'male', averageHundredths: true } });
+  await page.goto('./');
+  await page.getByTestId('nav-history').click();
+  await expect(page.getByTestId('history-rank-all-arrows')).toHaveText('I');
+  await expect(page.getByTestId('history-rank-all-arrows')).toHaveAttribute('aria-label', 'Уровень по среднему I');
+  await page.getByTestId('session-all-arrows').click();
+  await expect(page.getByTestId('report-result-rank')).toHaveText('I');
+  await expect(page.getByTestId('report-result-average')).toHaveText('8,26');
+  await expect(page.getByTestId('report-result-volume')).toHaveText('92');
+  const norms = page.getByTestId('report-exercise-rank');
+  await expect(norms.getByTestId('exercise-rank-level')).toHaveText('Уровень по среднему · I');
+  await expect(norms.locator('.exercise-rank__summary .exercise-rank__score')).toContainText('8,26');
+  await expect(norms.getByTestId('exercise-rank-next')).toHaveText('До КМС · 0,11 балла за стрелу');
+  await expect(norms.getByTestId('exercise-rank-progress')).toHaveText('92 стрел');
+  await expect(norms.getByTestId('confirmed-exercise-result')).toHaveText('Подтверждённое упражнение · МС · 540 очков');
+  await expect(norms.getByTestId('rank-coverage')).toHaveText('60 стрел · раунды 1 и 2');
+
+  await page.getByRole('button', { name: 'Уровень по среднему · I' }).click();
+  const dialog = page.getByTestId('rank-details');
+  await expect(dialog.getByTestId('rank-headline')).toHaveText('I');
+  await expect(dialog.getByTestId('rank-average')).toHaveText('8,26');
+  await expect(dialog.getByTestId('rank-progress')).toContainText('760 очков');
+  await expect(dialog.getByTestId('rank-progress')).toContainText('92 стрел');
+  await expect(dialog.getByRole('progressbar')).toHaveCount(0);
+  await expect(dialog.getByTestId('rank-coverage')).toHaveText('60 стрел · раунды 1 и 2');
 });
 
 test('individual switches hide readings without preventing target input or changing CG3', async ({ page }) => {

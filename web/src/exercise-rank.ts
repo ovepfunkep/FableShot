@@ -1,8 +1,8 @@
 import { conditionsKey } from './composite-scoring.ts';
 import type { Conditions } from './conditions.ts';
 import type { Practice, Series } from './practice.ts';
-import { evaluateRank, matchingRankExercises, rankDisplayLabel, sameRankConditions } from './sport-ranks.ts';
-import type { RankCategory, RankEvaluation, RankExercise, StageRank } from './sport-ranks.ts';
+import { evaluateRank, evaluateRankPace, matchingRankExercises, rankDisplayLabel, sameRankConditions } from './sport-ranks.ts';
+import type { RankCategory, RankEvaluation, RankExercise, RankPaceEvaluation, StageRank } from './sport-ranks.ts';
 
 const bowClasses = { recurve: 'КЛ', barebow: 'КЛб', compound: 'БЛ' } as const;
 
@@ -11,11 +11,45 @@ type RankRound = RoundReference & { conditions: Conditions | null; entered: numb
 type Exclusion = RoundReference & { reason: 'mixed' | 'incomplete' | 'conditions' | 'extra' };
 type Coverage = { arrows: number; rounds: RoundReference[]; excluded: Exclusion[] };
 export type ExerciseRank = StageRank & { forecast: RankEvaluation | null; coverage: Coverage | null };
-type ConfirmedExerciseRank = ExerciseRank & {
+export type ConfirmedExerciseRank = ExerciseRank & {
   evaluation: RankEvaluation; coverage: Coverage; finalResult: true;
   classLabel: string; bow: NonNullable<StageRank['bow']>; conditions: Conditions;
 };
 export const EXERCISE_RANK_VERSION = 1;
+
+export type TrainingRankPace = Omit<StageRank, 'evaluation' | 'finalResult'> & {
+  mode: 'training-pace'; evaluation: RankPaceEvaluation | null;
+};
+
+export function trainingRankPace(practice: Practice, category: RankCategory | null): TrainingRankPace {
+  return seriesSampleRankPace(practice.rounds.flatMap(round => round.series), category);
+}
+
+// Timeline filters can select only part of a training. Compare exactly the series in the point.
+export function seriesSampleRankPace(series: readonly Series[], category: RankCategory | null): TrainingRankPace {
+  const scored = series.filter(item => item.shots.length > 0);
+  const first = scored[0]?.conditions;
+  const conditions = first && scored.every(item => sameRankConditions(first, item.conditions)) ? first : null;
+  const bowCategory = conditions?.equipment?.bow.category;
+  const bow: StageRank['bow'] = bowCategory === 'recurve' || bowCategory === 'barebow' || bowCategory === 'compound' ? bowCategory : null;
+  const selectedCategory = category === 'male' || category === 'female' ? category : null;
+  const classLabel = bow && selectedCategory ? `${bowClasses[bow]}(${selectedCategory === 'male' ? 'М' : 'Ж'})` : null;
+  const base = { mode: 'training-pace' as const, scopeLabel: 'Тренировка', classLabel, bow, category: selectedCategory, conditions };
+  const unavailable = (reason: string): TrainingRankPace => ({ ...base, reason, evaluation: null, label: null });
+  if (!first) return unavailable('Нет зачётных стрел');
+  if (!conditions) return unavailable('Стрелы записаны в разных условиях. Общий уровень по среднему недоступен.');
+  if (!bowCategory) return unavailable('Укажи тип лука в снаряжении тренировки');
+  if (!selectedCategory) return unavailable('Выбери категорию сравнения');
+  const candidates = matchingRankExercises(conditions, selectedCategory);
+  // Use the full 18 m line regardless of the volume of the sample.
+  const exercise = candidates.find(item => item.arrows === 60) ?? candidates[0];
+  if (!exercise) return unavailable('Для этих условий пока нет поддерживаемого норматива');
+
+  const entered = scored.reduce((count, item) => count + item.shots.length, 0);
+  const points = scored.reduce((total, item) => item.shots.reduce((sum, shot) => sum + shot.points, total), 0);
+  const evaluation = evaluateRankPace(exercise, points, entered);
+  return { ...base, reason: null, evaluation, label: evaluation.pace?.label ?? 'ниже порога' };
+}
 
 function seriesFull(item: Series): boolean {
   return item.shots.length === (item.plannedCount ?? Math.max(3, item.shots.length));
