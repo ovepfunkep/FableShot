@@ -85,7 +85,21 @@ html[data-motion="off"] :is(.condition-sheet, [data-gesture-sheet])::backdrop { 
 .conditions-advanced > summary > svg:last-child { width: 18px; color: var(--muted); }
 .conditions-advanced[open] > summary > svg:last-child { transform: rotate(90deg); }
 .conditions-advanced-content { display: grid; gap: 12px; padding-top: 12px; }
-.conditions-display-options { display: grid; gap: 10px; padding: 8px 14px; border: 1px solid var(--edge); border-radius: 16px; background: var(--surface); }
+.conditions-advanced-group {
+  display: grid; gap: 6px; min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--edge); border-radius: 16px; background: var(--surface);
+}
+.conditions-advanced-group > h2 { margin: 0 0 2px; color: var(--muted); font-size: .8125rem; }
+.conditions-advanced-group > .technique-condition-link { min-height: 44px; padding: 4px 0; border: 0; background: transparent; }
+.conditions-guide-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; align-items: center; gap: 6px;
+  min-height: 44px; width: 100%; padding: 0; border: 0; background: transparent;
+  color: var(--ink); text-align: left; font: inherit; font-size: .875rem; font-weight: 650;
+}
+.conditions-guide-row > small, .conditions-guide-row > svg { color: var(--muted); }
+.conditions-guide-row > small { max-width: 7rem; overflow-wrap: anywhere; text-align: right; }
+.conditions-guide-row > svg { width: 16px; }
+
 .inline-heading { display: flex; align-items: center; gap: 8px; }
 .help-icon { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--muted); color: var(--muted); background: none; }
 .condition-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -94,8 +108,6 @@ html[data-motion="off"] :is(.condition-sheet, [data-gesture-sheet])::backdrop { 
 .round-help { margin: 0; font-size: 14px; line-height: 1.7; }
 .preset-editor { display: grid; gap: 12px; }
 .saved-preset { display: flex; align-items: center; justify-content: space-between; }
-.conditions-tournament { display: grid; grid-template-columns: 20px auto minmax(0, 1fr); align-items: center; gap: 8px; padding-inline: 8px; color: var(--muted); font-size: 13px; }
-.conditions-tournament svg { width: 18px; height: 18px; color: light-dark(#795210, #e8c577); }
 .correction-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; color: var(--muted); font-size: .875rem; }
 .correction-scope .text-action { padding: 8px 0; }
 .correction-review { display: grid; gap: 8px; margin-block: 10px; }
@@ -104,8 +116,5 @@ html[data-motion="off"] :is(.condition-sheet, [data-gesture-sheet])::backdrop { 
 .training-title-field input { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; }
 .training-title-suggestions { display: flex; flex-wrap: wrap; gap: 5px; }
 .training-title-suggestions button { max-width: 100%; min-height: 36px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 20px; background: var(--surface); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; font-size: 12px; }
-.triple-settings { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--edge); border-radius: 12px; }
-.triple-toggle { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; }
-.triple-toggle input { accent-color: var(--accent); }
 .triple-order { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .triple-order > div { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted); }

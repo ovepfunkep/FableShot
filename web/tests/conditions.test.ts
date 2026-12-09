@@ -4,6 +4,9 @@ import {
   DEFAULT_CONDITIONS, DEFAULT_ROUND_RULE, isConditions, isRoundRule, loadPresets, removePreset, savePreset,
 } from '../src/conditions.ts';
 
+import { DEFAULT_PRACTICE_UI } from '../src/practice-ui-settings.ts';
+import { DEFAULT_LENS_SHAFT_GUIDE } from '../src/preferences.ts';
+
 function useStorage(t: TestContext, raw: string | null = null, failWrite = false) {
   let stored = raw;
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -68,4 +71,24 @@ test('a preset storage failure does not report success', t => {
   const raw = useStorage(t, null, true);
   assert.throws(() => savePreset('Клуб', DEFAULT_CONDITIONS, DEFAULT_ROUND_RULE), { name: 'QuotaExceededError' });
   assert.equal(raw(), null);
+});
+
+test('favorites round-trip numbered arrows, local display and calibration alongside older plain presets', t => {
+  const legacy = { id: 'legacy', name: 'Клуб', conditions: DEFAULT_CONDITIONS, rule: DEFAULT_ROUND_RULE };
+  const raw = useStorage(t, JSON.stringify({ version: 1, presets: [legacy] }));
+  const lensShaftGuide = { ...DEFAULT_LENS_SHAFT_GUIDE, enabled: true };
+  const saved = savePreset('Дома', DEFAULT_CONDITIONS, DEFAULT_ROUND_RULE, false, {
+    uiSettings: { ...DEFAULT_PRACTICE_UI, hideScores: true, showFocus: false, tripleAutoAdvance: true, tripleOrder: [2, 0, 1] },
+    lensShaftGuide,
+  });
+  assert.deepEqual(loadPresets(), saved);
+  assert.deepEqual(loadPresets()[0], legacy);
+  assert.equal(loadPresets()[1].numberedArrows, false);
+  lensShaftGuide.enabled = false;
+  assert.equal(loadPresets()[1].lensShaftGuide?.enabled, true);
+  const before = raw();
+  assert.throws(() => savePreset('Повреждённый', DEFAULT_CONDITIONS, DEFAULT_ROUND_RULE, null, {
+    uiSettings: { ...DEFAULT_PRACTICE_UI, tripleOrder: [0, 0, 2] },
+  }), /Проверь условия/);
+  assert.equal(raw(), before);
 });

@@ -3,6 +3,7 @@ import type { Diary, DiaryEntry } from '../persistence.ts';
 import { appendShotBatch, currentSeries, isRoundFull, roundShots } from '../practice.ts';
 import { DEFAULT_TARGET } from '../target.ts';
 import type { Shot, TargetSpec } from '../target.ts';
+import { recordTrainingShot } from '../training-time.ts';
 import { needsReview, reviewShot } from './review.ts';
 import type { DraftMark } from './review.ts';
 
@@ -57,6 +58,7 @@ export async function commitVisionReview(snapshot: VisionSnapshot, marks: readon
     shots.push(shot);
   }
   let applied = false;
+  const markedAt = Date.now();
   try {
     const saved = await write(diary => {
       if (!active()) return diary;
@@ -65,7 +67,7 @@ export async function commitVisionReview(snapshot: VisionSnapshot, marks: readon
       const next = appendShotBatch(entry.practice, shots);
       if (!next) return diary;
       applied = true;
-      return { ...diary, entries: diary.entries.map(item => item === entry ? { ...entry, practice: next } : item) };
+      return { ...diary, entries: diary.entries.map(item => item === entry ? recordTrainingShot(entry, next, markedAt) : item) };
     }, snapshot.entryId);
     if (!saved) return 'failed';
     if (!applied) return 'conflict';

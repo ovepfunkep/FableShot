@@ -2,18 +2,22 @@ import type { ComponentProps, ReactNode } from 'react';
 import { Icon } from './TrainingChrome.tsx';
 import './settings-screen.css';
 
-const sections = [
-  { id: 'appearance', title: 'Оформление', icon: 'spark' },
-  { id: 'motion', title: 'Движение и отклик', icon: 'motion' },
-  { id: 'training', title: 'Тренировка', icon: 'target' },
+export const settingsSections = [
+  { id: 'appearance', title: 'Внешний вид', icon: 'spark' },
+  { id: 'training', title: 'Ввод попаданий', icon: 'target' },
+  { id: 'motion', title: 'Анимации и отклик', icon: 'motion' },
+  { id: 'notifications', title: 'Уведомления и подсказки', icon: 'bell' },
   { id: 'statistics', title: 'Статистика', icon: 'stats' },
-  { id: 'data', title: 'Данные и перенос', icon: 'download' },
-  { id: 'notifications', title: 'Уведомления', icon: 'bell' },
+  { id: 'behavior', title: 'Поведение приложения', icon: 'settings' },
+  { id: 'data', title: 'Данные и резервные копии', icon: 'download' },
   { id: 'help', title: 'Помощь', icon: 'help' },
-  { id: 'about', title: 'О приложении', icon: 'about' },
 ] as const;
 
-export type SettingsSection = typeof sections[number]['id'];
+export type SettingsSection = typeof settingsSections[number]['id'] | 'about';
+
+export function settingsParent(section: SettingsSection | null): SettingsSection | null {
+  return section === 'about' ? 'help' : null;
+}
 const paths = {
   spark: 'm12 2 2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Z',
   motion: 'M2 12h4l3-7 5 14 3-7h5',
@@ -52,7 +56,7 @@ export function SettingsAction({ icon, children, tone, ...props }: {
   return <button type="button" className="settings-entry" data-tone={tone} {...props}>{content}</button>;
 }
 
-export function SettingsScreen({ section, onSection, onBack, appearance, motion, training, statistics, data, notifications, help, about, children }: {
+export function SettingsScreen({ section, onSection, onBack, appearance, motion, training, statistics, behavior, data, notifications, help, about, children }: {
   section: SettingsSection | null;
   onSection: (section: SettingsSection | null) => void;
   onBack: () => void;
@@ -61,21 +65,22 @@ export function SettingsScreen({ section, onSection, onBack, appearance, motion,
   training: ReactNode;
   statistics: ReactNode;
   data: ReactNode;
-  notifications?: ReactNode;
+  notifications: ReactNode;
+  behavior: ReactNode;
   help: ReactNode;
   about?: ReactNode;
   children?: ReactNode;
 }) {
-  const selected = sections.find(item => item.id === section);
-  const content = { appearance, motion, training, statistics, data, notifications, help, about };
+  const title = section === 'about' ? 'О приложении' : settingsSections.find(item => item.id === section)?.title;
+  const content = { appearance, motion, training, statistics, behavior, data, notifications, help, about };
   return <main className="conditions-page settings-page" data-testid="settings-screen" data-section={section ?? 'root'}>
     <header className="topbar">
-      <button type="button" className="icon-button" aria-label="Назад" onClick={() => section ? onSection(null) : onBack()}><Icon name="back" /></button>
-      <h1>{selected?.title ?? 'Настройки'}</h1>
+      <button type="button" className="icon-button" aria-label="Назад" onClick={() => section ? onSection(settingsParent(section)) : onBack()}><Icon name="back" /></button>
+      <h1>{title ?? 'Настройки'}</h1>
     </header>
     <div className="conditions-content settings-content" key={section ?? 'root'}>
       {section ? content[section] : <nav className="settings-entries" aria-label="Разделы настроек">
-        {sections.filter(item => content[item.id] != null).map(item => <SettingsAction key={item.id} icon={item.icon} data-testid={`settings-${item.id}`}
+        {settingsSections.map(item => <SettingsAction key={item.id} icon={item.icon} data-testid={`settings-${item.id}`}
           onClick={() => onSection(item.id)}>{item.title}</SettingsAction>)}
       </nav>}
     </div>

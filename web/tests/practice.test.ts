@@ -9,6 +9,11 @@ import type { Practice } from '../src/practice.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 import { scoreOutline } from '../src/score-appearance.ts';
 
+import { DEFAULT_LENS_SHAFT_GUIDE, DEFAULT_PREFERENCES } from '../src/preferences.ts';
+import { DEFAULT_PRACTICE_UI, practiceUiSettings, withPracticeDisplay } from '../src/practice-ui-settings.ts';
+import { isDiary } from '../src/persistence.ts';
+import { progressConditionKey } from '../src/progress-scoring.ts';
+
 const nine = { point: { x: .17, y: 0 }, points: 9, code: '9' };
 const ten = { point: { x: 0, y: 0 }, points: 10, code: '10' };
 const miss = { point: null, points: 0, code: 'M' };
@@ -216,4 +221,31 @@ test('applying new conditions at the arrow boundary opens a round and changing a
   assert.equal(currentSeries(edited)!.series.id, id);
   assert.equal(edited.rounds.length, 2);
   assert.equal(currentSeries(edited)!.series.conditions.distanceMeters, 10);
+});
+
+test('practice display overrides legacy defaults and survives persistence without touching shots or condition keys', () => {
+  const legacy = { ...DEFAULT_PREFERENCES, hideScores: true, tripleAutoAdvance: true, tripleOrder: [2, 1, 0] as const };
+  const practice = appendShot(emptyPractice(), nine);
+  assert.deepEqual(practiceUiSettings(practice, legacy, false), {
+    hideScores: true, showFocus: false, tripleAutoAdvance: true, tripleOrder: [2, 1, 0],
+  });
+  const newPractice = withPracticeDisplay(emptyPractice(), { uiSettings: DEFAULT_PRACTICE_UI });
+  assert.deepEqual(practiceUiSettings(newPractice, legacy, false), DEFAULT_PRACTICE_UI);
+
+  const changed = withPracticeDisplay(practice, {
+    uiSettings: { ...DEFAULT_PRACTICE_UI, hideScores: true, showFocus: false },
+    lensShaftGuide: { ...DEFAULT_LENS_SHAFT_GUIDE, enabled: true },
+  });
+  const series = currentSeries(practice)!.series;
+  const edited = currentSeries(changed)!.series;
+  assert.equal(changed.rounds, practice.rounds);
+  assert.equal(edited.shots[0], nine);
+  assert.equal(progressConditionKey(edited.conditions), progressConditionKey(series.conditions));
+  const envelope = (practice: unknown) => ({ version: 1, entries: [{ id: 'settings-test', startedAt: savedAt, practice }] });
+  const reloaded = JSON.parse(JSON.stringify(envelope(changed)));
+  assert(isDiary(reloaded));
+  assert.deepEqual(reloaded.entries[0].practice, changed);
+  assert(isDiary(envelope(practice)));
+  assert(!isDiary(envelope({ ...changed, uiSettings: { ...changed.uiSettings, showFocus: 'off' } })));
+  assert(!isDiary(envelope({ ...changed, lensShaftGuide: { ...changed.lensShaftGuide, actualDistanceMeters: 0 } })));
 });

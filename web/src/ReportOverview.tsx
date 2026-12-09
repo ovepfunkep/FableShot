@@ -69,10 +69,10 @@ function ReportIcon({ name }: { name: 'back' | 'target' | 'distance' | 'bow' }) 
 function ReportDuration({ time }: { time: TrainingTime }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (time.activeSinceMs === null) return;
+    if (time.activeSinceMs === null || time.endedAt !== undefined) return;
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
-  }, [time.activeSinceMs]);
+  }, [time.activeSinceMs, time.endedAt]);
   const elapsed = elapsedTrainingTime(time, now);
   if (elapsed === null) return null;
   const value = formatTrainingTime(elapsed);
@@ -175,7 +175,7 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
         <button type="button" className="report-back" aria-label="Назад" onClick={onBack}><ReportIcon name="back" /></button>
         <h1 title={tournamentName ?? entry?.title}>{tournament && <span className="report-tournament-mark" aria-label="Турнир"><Icon name="trophy" /></span>}{entry?.title || tournamentName || 'Тренировка'}</h1>
         <div className="report-heading-actions">
-          {preferences.showAchievementNotices !== false && <SessionAchievements grants={grants} />}
+          <SessionAchievements grants={grants} />
           {onRoomLeaderboard && <button type="button" className="icon-button report-room-action" aria-haspopup="dialog"
             aria-label={roomFinalized ? 'Итоги комнаты' : 'Таблица комнаты'} onClick={onRoomLeaderboard}><Icon name="group" /></button>}
           {canResume && <button type="button" className="icon-button" aria-label="Продолжить тренировку" data-testid="session-resume" onClick={() => setResumeOpen(true)}>

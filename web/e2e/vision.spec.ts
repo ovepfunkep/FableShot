@@ -37,11 +37,16 @@ async function enableVision(page: Page, query: string, hideScores = false) {
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  if (hideScores) await page.getByTestId('setting-hide-scores').click();
   const back = page.getByRole('button', { name: 'Назад', exact: true });
   await back.click();
   await back.click();
   await openTraining(page);
+  if (hideScores) {
+    await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
+    await page.getByTestId('conditions-advanced').click();
+    await page.getByTestId('setting-hide-scores').click();
+    await page.getByTestId('start-training').click();
+  }
 }
 
 const enableReplay = (page: Page, hideScores = false) => enableVision(page, '?visionReplay=1', hideScores);

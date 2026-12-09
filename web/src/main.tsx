@@ -13,18 +13,16 @@ import { FatigueNotice, recordFatigueClose, rememberFatigueBreak, useFatigueSess
 import { fatigueWarningsEnabled } from './fatigue-analysis.ts';
 import { usePracticeTimer } from './usePracticeTimer.ts';
 import { performTrainingHaptic } from './native-training-window.ts';
-import { LensControls, TrainingPreferenceControls, TrainingPreferencesProvider, useTrainingPreferences, useKeepScreenOn } from './TrainingPreferences.tsx';
+import { AchievementNoticePreference, LensControls, PracticeHideScores, settingsPreferenceKeys, TrainingPreferenceControls, TrainingPreferencesProvider, useTrainingPreferences, useKeepScreenOn } from './TrainingPreferences.tsx';
 import type { CleanSeriesMotion, ShotMotionEvent } from './ShotMotion.tsx';
 import { SHOT_FEEDBACK_MS } from './ShotMotion.tsx';
-import { supportsAppScale } from './native-app-scale.ts';
 import { TechniqueWindow } from './TechniqueWindow.tsx';
 import { TechniqueFocusOverlay } from './TechniqueFocusOverlay.tsx';
 import type { TechniqueSelection } from './technique.ts';
-import { TechniqueSettingsProvider } from './TechniqueSettings.tsx';
+import { TechniqueSettingsProvider, useTechniqueSettings } from './TechniqueSettings.tsx';
 import { StagePicker } from './StagePicker.tsx';
 import { LensTestTarget, TargetBoard } from './TargetBoard.tsx';
 import { TargetGuide } from './TargetGuide.tsx';
-import { TripleTargetControls } from './TripleTargetControls.tsx';
 import { Icon, shotStripCapacity, TrainingFooter, TrainingShotStrip, TrainingSummary } from './TrainingChrome.tsx';
 import { JournalHome, JournalShell } from './JournalShell.tsx';
 import type { JournalTab } from './JournalShell.tsx';
@@ -41,7 +39,7 @@ import { releasePush, releasePushSupported } from './release-push.ts';
 import { WebOnboarding } from './WebOnboarding.tsx';
 import type { OnboardingChapter } from './WebOnboarding.tsx';
 import { WebThemeSettings } from './WebThemeSettings.tsx';
-import { SettingsAction, SettingsScreen } from './SettingsScreen.tsx';
+import { SettingsAction, settingsParent, SettingsScreen } from './SettingsScreen.tsx';
 import type { SettingsSection } from './SettingsScreen.tsx';
 import { AchievementGallery } from './AchievementGallery.tsx';
 import { AchievementNotice } from './AchievementNotices.tsx';
@@ -65,7 +63,7 @@ import { DiaryNotesSheet } from './DiaryNotesSheet.tsx';
 import { NotebookScreen } from './NotebookScreen.tsx';
 import type { DiaryNoteScope } from './diary-notes.ts';
 import { compareDiaryDate, DEFAULT_HISTORY_FILTERS, frequentTrainingTitles, renameDiaryEntry, setDiaryDeleted } from './diary-history.ts';
-import { startTrainingTime, stopTrainingTime } from './training-time.ts';
+import { finishTrainingTime, hasTrainingShots, recordTrainingShot, resetEmptyTrainingTime, startTrainingTime, stopTrainingTime } from './training-time.ts';
 import { equipmentSnapshot, loadEquipment } from './equipment.ts';
 import { PhysicalArrowPicker } from './PhysicalArrowPicker.tsx';
 import { RankDetails, RankReference, RankTag } from './SportRanks.tsx';
@@ -97,7 +95,9 @@ import type { Practice } from './practice.ts';
 import type { Shot } from './target.ts';
 import { getTargetProfile } from './target.ts';
 import type { TargetSpot } from './target.ts';
-import { DEFAULT_TRIPLE_ORDER } from './preferences.ts';
+import { achievementNoticeMode, achievementNoticePatch, achievementNoticesVisible } from './preferences.ts';
+import { DEFAULT_PRACTICE_UI, practiceUiSettings, withPracticeDisplay } from './practice-ui-settings.ts';
+import type { PracticeDisplay } from './practice-ui-settings.ts';
 import type { Conditions, RoundRule } from './conditions.ts';
 import { targetSpecForConditions } from './conditions.ts';
 import { commitVisionReview, visionSnapshot } from './vision/commit.ts';
@@ -143,7 +143,8 @@ function App() {
       document.removeEventListener('visibilitychange', retry);
     };
   }, []);
-  const { preferences, readable: preferencesReadable, themeMode, setThemeMode, patch: patchPreferences, update: updatePreferences } = useTrainingPreferences();
+  const { preferences, legacyHideScores, readable: preferencesReadable, themeMode, setThemeMode, patch: patchPreferences, update: updatePreferences } = useTrainingPreferences();
+  const { settings: techniqueSettings } = useTechniqueSettings();
   const visionAccess = useVisionAccess();
   const [visionReview, setVisionReview] = useState<VisionSnapshot | null>(null);
   const googleAccount = useSyncExternalStore(subscribeDriveBackup, driveBackupState).account;
@@ -173,11 +174,13 @@ function App() {
   const [tutorialChapter, setTutorialChapter] = useState<Exclude<OnboardingChapter, 'welcome'> | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const onboardingBack = useRef<(() => void) | null>(null);
+  const completedWizardThisLaunch = useRef(false);
   const [achievementResetOpen, setAchievementResetOpen] = useState(false);
   const [achievementQueue, setAchievementQueue] = useState<AchievementMoment[]>(() =>
     preferences.showAchievementNotices === false ? [] : recentAchievementNotices(state.diary?.achievementLedger));
   const [recordQueue, setRecordQueue] = useState<PersonalRecordEvent[]>(() => {
-    if (preferences.showAchievementNotices === false || preferences.hideScores) return [];
+    if (preferences.showAchievementNotices === false) return [];
     const now = Date.now();
     return state.diary?.entries.filter(entry => !entry.deletedAt && !entry.nativeArchiveSession).flatMap(entry =>
       entry.personalRecords?.filter(record => record.notifiedAtMs === null &&
@@ -196,7 +199,7 @@ function App() {
   const syncingRoom = useRef(false);
   const syncRoomNow = useRef<(() => Promise<void>) | null>(null);
   const announcedRooms = useRef(new Map<string, string | null>());
-  const [repeatSetup, setRepeatSetup] = useState<NonNullable<Diary['lastSetup']> | null>(null);
+  const [repeatSetup, setRepeatSetup] = useState<(NonNullable<Diary['lastSetup']> & PracticeDisplay) | null>(null);
   const [setupMemo, setSetupMemo] = useState<TechniqueSelection | null>(null);
   const [historyFilters, setHistoryFilters] = useState(DEFAULT_HISTORY_FILTERS);
   const [notesScope, setNotesScope] = useState<DiaryNoteScope | null>(null);
@@ -248,13 +251,15 @@ function App() {
     return () => pending.abort();
   }, []);
 
-  function writeDiary(change: (previous: Diary) => Diary, trainingId?: string, removingEvidence = false, correctingConditions = false): Promise<boolean> {
-    const operation = diaryWrites.current.then(() => persistDiary(change, trainingId, removingEvidence, correctingConditions));
+  function writeDiary(change: (previous: Diary) => Diary, trainingId?: string, removingEvidence = false, correctingConditions = false,
+    showAchievementNotices = preferences.showAchievementNotices !== false): Promise<boolean> {
+    const operation = diaryWrites.current.then(() => persistDiary(change, trainingId, removingEvidence, correctingConditions, showAchievementNotices));
     diaryWrites.current = operation.then(() => {}, () => {});
     return operation;
   }
 
-  async function persistDiary(change: (previous: Diary) => Diary, trainingId?: string, removingEvidence = false, correctingConditions = false): Promise<boolean> {
+  async function persistDiary(change: (previous: Diary) => Diary, trainingId: string | undefined, removingEvidence: boolean,
+    correctingConditions: boolean, showAchievementNotices: boolean): Promise<boolean> {
     const previous = diaryRef.current;
     if (!previous) return false;
     try {
@@ -274,9 +279,9 @@ function App() {
         const current = next.entries.find(entry => entry.id === trainingId);
         if (before && current && !before.practice.savedAt && current.practice.savedAt && current.personalRecords === undefined) {
           newRecords = calculatePersonalRecordEvents(current, previous.entries, preferences.rankCategory ?? null, Date.parse(current.practice.savedAt));
-          if (!preferences.hideScores) moment = trainingMoment(current, previous.entries, preferences.rankCategory ?? null, newRecords,
+          moment = trainingMoment(current, previous.entries, preferences.rankCategory ?? null, newRecords,
             preferences.showAchievementNotices === false ? [] : next.achievementLedger?.grants);
-          if (preferences.showAchievementNotices === false || preferences.hideScores) {
+          if (preferences.showAchievementNotices === false) {
             newRecords = newRecords.map(record => ({ ...record, notifiedAtMs: record.recordedAtMs }));
           }
           next = { ...next, entries: next.entries.map(entry => entry.id === trainingId ? { ...entry, personalRecords: newRecords } : entry) };
@@ -288,7 +293,7 @@ function App() {
       if (noticeMoment && next.achievementLedger) next = { ...next,
         achievementLedger: { ...next.achievementLedger, grants: next.achievementLedger.grants.map(grant =>
           known.has(`${grant.id}:${grant.scope}`) ? grant : { ...grant, noticeMoment,
-            ...(preferences.showAchievementNotices === false ? { notifiedAt: new Date().toISOString() } : {}) }) } };
+            ...(!showAchievementNotices ? { notifiedAt: new Date().toISOString() } : {}) }) } };
       await saveDiary(next, previous);
       diaryRef.current = next;
       setState({ diary: next, error: '' });
@@ -312,10 +317,10 @@ function App() {
         setFinishHighlighting(preferences.animations && preferences.celebrationEffects !== false
           && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       }
-      if (noticeMoment && preferences.showAchievementNotices !== false) {
+      if (noticeMoment && showAchievementNotices) {
         setAchievementQueue(queue => [...queue, { id: noticeMoment, grants: next.achievementLedger!.grants.filter(grant => grant.noticeMoment === noticeMoment) }]);
       }
-      if (newRecords.length && preferences.showAchievementNotices !== false && !preferences.hideScores) {
+      if (newRecords.length && preferences.showAchievementNotices !== false) {
         setRecordQueue(queue => [...queue, ...newRecords]);
       }
       return true;
@@ -326,8 +331,8 @@ function App() {
     }
   }
 
-  function recordServiceAchievement(id: AchievementActionId, trainingId?: string) {
-    writeDiary(previous => awardServiceAction(previous, id, new Date().toISOString(), trainingId));
+  function recordServiceAchievement(id: AchievementActionId, trainingId?: string, showNotice?: boolean) {
+    writeDiary(previous => awardServiceAction(previous, id, new Date().toISOString(), trainingId), undefined, false, false, showNotice);
   }
 
   async function refreshRoomHistory(trainingId: string, membership: RoomMembership, manual = false) {
@@ -444,7 +449,8 @@ function App() {
     } catch (cause) { setState(previous => ({ ...previous, error: cause instanceof Error ? cause.message : 'Не удалось сохранить достижение памятки.' })); }
   }
 
-  function update(change: (previous: Practice) => Practice, rememberSetup = false, removingEvidence = false, correctingConditions = false): Promise<boolean> {
+  function update(change: (previous: Practice) => Practice, rememberSetup = false, removingEvidence = false,
+    correctingConditions = false, shotAt?: number): Promise<boolean> {
     return writeDiary(previous => {
       const entry = previous.entries.find(item => item.id === sessionId);
       if (!entry) return previous;
@@ -466,11 +472,15 @@ function App() {
       const trainingTime = entry.practice.savedAt !== null && practice.savedAt === null
         ? startTrainingTime(Date.now(), entry.trainingTime, true)
         : practice.savedAt !== null && entry.practice.savedAt === null && entry.trainingTime
-          ? stopTrainingTime(entry.trainingTime, Date.parse(practice.savedAt)) : entry.trainingTime;
-      return { ...updateGroupSeriesInDiary(previous, entry.id, practice), ...(rememberSetup && { lastSetup: trainingSetup(practice) }), entries: previous.entries.flatMap(item => item.id !== entry.id ? [item]
-        : remove && !notes?.length ? [] : [{ ...item, practice,
+          ? finishTrainingTime(entry.trainingTime, Date.parse(practice.savedAt)) : entry.trainingTime;
+      return { ...updateGroupSeriesInDiary(previous, entry.id, practice), ...(rememberSetup && { lastSetup: trainingSetup(practice) }), entries: previous.entries.flatMap(item => {
+        if (item.id !== entry.id) return [item];
+        if (remove && !notes?.length) return [];
+        const updated = shotAt === undefined ? { ...item, practice } : recordTrainingShot(item, practice, shotAt);
+        return [resetEmptyTrainingTime({ ...updated,
           ...(entry.practice.savedAt !== null && practice.savedAt === null && item.personalRecords === undefined ? { personalRecords: [] } : {}),
-          ...(notes ? { notes } : {}), ...(trainingTime ? { trainingTime } : {}) }]) };
+          ...(notes ? { notes } : {}), ...(shotAt === undefined && trainingTime ? { trainingTime } : {}) })];
+      }) };
     }, sessionId ?? undefined, removingEvidence, correctingConditions);
   }
 
@@ -563,18 +573,23 @@ function App() {
     setPage(next);
   }
 
-  async function startPractice(conditions?: Conditions, rule = suggested.rule, numberedArrows = suggested.numberedArrows, tournament?: TournamentChoice, title?: string) {
+  async function startPractice(conditions?: Conditions, rule = suggested.rule, numberedArrows = suggested.numberedArrows,
+    tournament?: TournamentChoice, title?: string, display?: PracticeDisplay) {
     if (ongoing && !roomSetup && !tournamentSetup) { selectEntry(ongoing, 'training'); return true; }
     if (!conditions && paused) return resumeEntry(paused);
     const chosen = refreshConditions(conditions ?? suggested.conditions);
     if (!chosen) return false;
-    let next = applyConditions(emptyPractice(), chosen, rule, numberedArrows);
+    const practice = applyConditions(emptyPractice(), chosen, rule, numberedArrows);
+    let next = withPracticeDisplay(practice, {
+      uiSettings: display?.uiSettings ?? DEFAULT_PRACTICE_UI,
+      lensShaftGuide: display?.lensShaftGuide,
+    });
     if (setupMemo) next = bindTechnique(next, setupMemo);
     const id = crypto.randomUUID();
     const startedAt = new Date().toISOString();
     const baseline = freezeProgressBaseline(diaryRef.current?.entries ?? [], id, startedAt, chosen, startedAt);
     const achievementLedger = diaryRef.current?.achievementLedger ?? { epoch: crypto.randomUUID(), grants: [] };
-    const item: DiaryEntry = { id, startedAt, createdAt: startedAt, practice: attachProgressBaseline(next, baseline), trainingTime: startTrainingTime(Date.parse(startedAt)),
+    const item: DiaryEntry = { id, startedAt, createdAt: startedAt, practice: attachProgressBaseline(next, baseline),
       ...(title ? { title } : {}),
       ...(roomSetup ? { groupRoomName: roomSetup.roomName ?? 'Групповая тренировка' } : {}),
       achievementEnrollment: { epoch: achievementLedger.epoch, rankCategory: preferences.rankCategory ?? null,
@@ -669,7 +684,8 @@ function App() {
     if (!await writeDiary(previous => ({ ...previous, entries: previous.entries.map(entry => entry.id === item.id ? {
       ...entry, paused: false, practice: resumePractice(entry.practice),
       personalRecords: entry.personalRecords ?? (entry.practice.savedAt !== null || entry.nativeArchiveSession ? [] : undefined),
-      trainingTime: startTrainingTime(Date.now(), entry.trainingTime, true),
+      ...(entry.trainingTime || hasTrainingShots(entry.practice)
+        ? { trainingTime: startTrainingTime(Date.now(), entry.trainingTime, true) } : {}),
     } : entry) }))) return false;
     setSelection(null);
     setReportTrail([]);
@@ -714,6 +730,8 @@ function App() {
   const round = visible.round;
   const past = series.id !== active.series.id;
   const completed = practice.savedAt !== null;
+  const practiceUi = practiceUiSettings(practice, { ...preferences, hideScores: legacyHideScores }, techniqueSettings.techniqueFocus);
+  const hideInputScores = page === 'training' && !completed && practiceUi.hideScores;
   const timer = usePracticeTimer(!!ongoing, preferences.haptics);
   useEffect(() => { if (!ongoing) setTimerOpen(false); }, [ongoing]);
   const screenError = useKeepScreenOn(!completed && !!entry && page === 'training');
@@ -732,16 +750,16 @@ function App() {
   const projectedPractice = useMemo(() => editing ? replaceShot(practice, editing.seriesId, editing.index, editing.shot)
     : practice, [practice, editing]);
   const showNorms = statisticVisible(preferences, 'norms');
-  const currentRanks = useMemo(() => page === 'training' && !preferences.hideScores && showNorms ? {
+  const currentRanks = useMemo(() => page === 'training' && !hideInputScores && showNorms ? {
     round: roundRank(projectedPractice, round.id, rankCategory),
     series: seriesRank(projectedPractice, series.id, rankCategory),
-  } : null, [page, preferences.hideScores, showNorms, projectedPractice, round.id, series.id, rankCategory]);
+  } : null, [page, hideInputScores, showNorms, projectedPractice, round.id, series.id, rankCategory]);
   const shownRank = rankScope ? (rankScope.kind === 'round' ? roundRank : seriesRank)(projectedPractice, rankScope.id, rankCategory) : null;
   const targetSpec = useMemo(() => targetSpecForConditions(series.conditions), [series.conditions]);
   const isTripleTarget = getTargetProfile(targetSpec.profileId)?.vertical === true;
   const guideKind = isTripleTarget ? 'triple' : 'standard';
-  const tripleOrder = preferences.tripleOrder ?? DEFAULT_TRIPLE_ORDER;
-  const autoSpot = isTripleTarget && preferences.tripleAutoAdvance && !past && !completed && !seriesEditor;
+  const tripleOrder = practiceUi.tripleOrder;
+  const autoSpot = page === 'training' && isTripleTarget && practiceUi.tripleAutoAdvance && !past && !completed;
   const nextSpot = (spot: TargetSpot) => tripleOrder[(tripleOrder.indexOf(spot) + 1) % tripleOrder.length];
   const focusedSpot = spotFocus?.session === sessionId && spotFocus.series === series.id ? spotFocus.spot
     : autoSpot ? series.shots.reduce<TargetSpot>((spot, shot) => nextSpot(shot.spot ?? spot), tripleOrder[0]) : null;
@@ -760,8 +778,8 @@ function App() {
 
   useEffect(() => {
     if (page !== 'training' || newRoundMotion?.round !== round.id) setNewRoundMotion(undefined);
-    if (page !== 'training' || !preferences.tripleAutoAdvance) setSpotFocus(undefined);
-  }, [page, round.id, newRoundMotion?.round, preferences.tripleAutoAdvance, preferences.tripleOrder]);
+    if (page !== 'training') setSpotFocus(undefined);
+  }, [page, round.id, newRoundMotion?.round]);
   const roundFull = isRoundFull(practice);
   const canAppend = !seriesEditor && !!entry && !past && !completed && !(practice.roundRule.unit === 'arrows' && roundFull);
   const canInput = !pendingShot && (editing !== null || canAppend);
@@ -787,7 +805,7 @@ function App() {
       pulse.current = null;
     }
   }, [suggestRound]);
-  const showTrainingMotion = page === 'training' && preferences.animations && !preferences.hideScores && !editing;
+  const showTrainingMotion = page === 'training' && preferences.animations && !hideInputScores && !editing;
   useLayoutEffect(() => {
     // The diary write can finish before React commits the saved shot and expands its row.
     // Start only once both the destination and its hidden score are in the committed strip.
@@ -865,7 +883,8 @@ function App() {
       if (!shot.point && !shot.missPoint) delete updated.spot;
       setEdit({ ...editing, shot: updated });
     }
-    else if (canAppend) {
+    else if (canAppend && entry) {
+      const shotAt = Date.now();
       const animate = !!screenPoint && !!flightLayer && canPlayTrainingMotion();
       if (animate) {
         pendingFlights.current.set(shot, { layer: flightLayer, origin: screenPoint });
@@ -879,7 +898,7 @@ function App() {
         if (latest?.id !== series.id || numbering && latest.shots.length !== shots.length) return previous;
         index = latest.shots.length;
         return appendShot(previous, shot);
-      });
+      }, false, false, false, shotAt);
       const stored = diaryRef.current?.entries.find(item => item.id === sessionId)?.practice;
       const savedShots = stored && findSeries(stored, series.id)?.series.shots;
       if (index < 0 || !saved || !savedShots || savedShots[index] !== shot) {
@@ -1123,8 +1142,7 @@ function App() {
   const activeNoticeIndex = pendingNotices.findIndex(moment => moment.groups.some(group =>
     [group.leading, ...group.additional].some(grant => !grant.notifiedAt)));
   const activeNotice = pendingNotices[activeNoticeIndex];
-  const inputNoticesHidden = page === 'training' && preferences.showAchievementsDuringInput === false;
-  const achievementNotice = activeNotice && preferences.showAchievementNotices !== false && !inputNoticesHidden && !(page === 'training' && preferences.hideScores) &&
+  const achievementNotice = activeNotice && achievementNoticesVisible(achievementNoticeMode(preferences), page) && !hideInputScores &&
     <AchievementNotice key={activeNotice.id} groups={activeNotice.groups} compact={page === 'training'}
       onShown={(shown: AchievementGrant[]) => writeDiary(previous => {
         if (!previous.achievementLedger) return previous;
@@ -1138,7 +1156,7 @@ function App() {
   const nextRecord = recordQueue[0];
   // The series editor's shot selector occupies the same space as the banners.
   const notice = page === 'editor' || (page === 'report' && finishHighlighting && finishMoment?.sessionId === sessionId) ? null
-    : achievementNotice || (nextRecord && preferences.showAchievementNotices !== false && !preferences.hideScores &&
+    : achievementNotice || (nextRecord && preferences.showAchievementNotices !== false && !hideInputScores &&
     <PersonalRecordNotice key={nextRecord.id} record={nextRecord}
       onShown={() => writeDiary(previous => ({
         ...previous,
@@ -1152,18 +1170,30 @@ function App() {
   const firstOnboarding = page === 'journal' && tab === 'home' && state.diary !== null && entries.length === 0 &&
     preferencesReadable && !preferences.onboardingSeen && !onboardingDismissed;
   const showingOnboarding = firstOnboarding || onboardingRequested || tutorialChapter !== null;
-  const offerDefaultPush = !demoMode && !showingOnboarding && state.diary !== null && (
+  const offerDefaultPush = !demoMode && !showingOnboarding && !completedWizardThisLaunch.current && state.diary !== null && (
     page === 'journal' && tab === 'home' || page === 'conditions' && !entry && conditionsBack === 'journal');
   useEffect(() => {
     if (offerDefaultPush && releasePushSupported()) void releasePush.requestDefaultPermission()
       .catch(() => console.warn('Не удалось открыть системный запрос уведомлений.'));
   }, [offerDefaultPush]);
   const androidUpdates = useAndroidUpdates(!demoMode && !showingOnboarding && page === 'journal' && tab === 'home');
-  async function leaveOnboarding() {
-    if (preferencesReadable && !preferences.onboardingSeen) await updatePreferences({ ...preferences, onboardingSeen: true });
+  async function leaveOnboarding(markSeen = true) {
+    if (markSeen && preferencesReadable && !preferences.onboardingSeen) await patchPreferences({ onboardingSeen: true });
     setOnboardingDismissed(true);
     setOnboardingRequested(false);
     setTutorialChapter(null);
+  }
+  async function startFromOnboarding(wizardFinished = false) {
+    if (wizardFinished) completedWizardThisLaunch.current = true;
+    await leaveOnboarding(!wizardFinished);
+    setSetupMemo(null);
+    setConditionsBack('journal');
+    if (ongoing) selectEntry(ongoing, 'conditions');
+    else { setSessionId(null); setPage('conditions'); }
+  }
+  function clearNoticeQueues() {
+    setAchievementQueue([]);
+    setRecordQueue([]);
   }
   function leaveConditions() {
     setFutureConditions(false);
@@ -1179,7 +1209,11 @@ function App() {
   }
   useAppBack(showingOnboarding || page !== 'journal' || tab !== 'home', () => {
     if (targetGuide) { setTargetGuide(null); return; }
-    if (showingOnboarding) { leaveOnboarding(); return; }
+    if (showingOnboarding) {
+      if (onboardingBack.current) onboardingBack.current();
+      else void leaveOnboarding();
+      return;
+    }
     switch (page) {
       case 'journal': setTab('home'); break;
       case 'group-room': setPage('journal'); break;
@@ -1200,7 +1234,7 @@ function App() {
       case 'statistics':
       case 'settings':
         if (settingsSection || page === 'statistics') {
-          setSettingsSection(null);
+          setSettingsSection(settingsParent(settingsSection));
           setPage('settings');
         } else setPage('journal');
         break;
@@ -1214,13 +1248,22 @@ function App() {
   });
   if (showingOnboarding) {
     return <>{offlineLabel}<WebOnboarding initialChapter={tutorialChapter ?? 'welcome'} offerPreferences={!preferences.onboardingSeen}
-      onEnableHundredths={() => recordServiceAchievement('APP11')}
+      backHandler={onboardingBack} onFinishWizard={() => void startFromOnboarding(true)}
+      onSaved={changes => {
+        if (changes.showAchievementNotices === false) clearNoticeQueues();
+        if (changes.averageHundredths === true && !preferences.averageHundredths) {
+          recordServiceAchievement('APP11', undefined, (changes.showAchievementNotices ?? preferences.showAchievementNotices) !== false);
+        }
+      }}
+      onOpenSettings={async section => {
+        await leaveOnboarding(tutorialChapter !== 'preferences');
+        setSettingsSection(section);
+        setPage('settings');
+      }}
       onOpenTargetGuide={() => setTargetGuide('standard')}
-      onClose={leaveOnboarding} onStart={async () => {
-      await leaveOnboarding(); setSetupMemo(null); setConditionsBack('journal');
-      if (ongoing) selectEntry(ongoing, 'conditions');
-      else { setSessionId(null); setPage('conditions'); }
-    }} onImport={async () => { await leaveOnboarding(); setPage('settings'); setMyTargetsOpen(true); }}
+      onClose={() => void leaveOnboarding(tutorialChapter !== 'preferences')}
+      onStart={() => void startFromOnboarding()}
+      onImport={async () => { await leaveOnboarding(); setPage('settings'); setMyTargetsOpen(true); }}
       onRestore={demoMode ? undefined : async () => { await leaveOnboarding(); setArchiveBack('journal'); setPage('archive'); }} />
       {targetGuide && <TargetGuide kind={targetGuide} onClose={() => setTargetGuide(null)} />}</>;
   }
@@ -1338,31 +1381,35 @@ function App() {
   </main>;
   const themeSettings = <WebThemeSettings value={preferences} disabled={!preferencesReadable} mode={themeMode} onModeChange={setThemeMode}
     onChange={patchPreferences} />;
-  const achievementPreference = <div className="preference-row"><span className="preference-title">Показывать достижения</span>
-    <button type="button" role="switch" className="preference-switch" aria-label="Показывать достижения" aria-checked={preferences.showAchievementNotices !== false}
-      disabled={!preferencesReadable} onClick={async () => {
-        const enabled = preferences.showAchievementNotices === false;
-        if (await updatePreferences({ ...preferences, showAchievementNotices: enabled }) && !enabled) {
-          setAchievementQueue([]);
-          setRecordQueue([]);
-        }
-      }}><span /></button></div>;
   if (page === 'settings' || page === 'statistics') return <SettingsScreen
     section={page === 'statistics' ? 'statistics' : settingsSection}
     onSection={section => { setSettingsSection(section); setPage('settings'); }}
     onBack={() => { setSettingsSection(null); setPage('journal'); }}
     appearance={<>
       {themeSettings}
-      <div className="settings-panel"><TrainingPreferenceControls keys={['colorTrainingBorders']} /></div>
-      {supportsAppScale() && <div className="settings-panel"><TrainingPreferenceControls keys={['useSystemScale']} /></div>}
+      <div className="settings-panel"><TrainingPreferenceControls keys={settingsPreferenceKeys.appearance} /></div>
     </>}
-    motion={<div className="settings-panel">
-      <TrainingPreferenceControls keys={['animations', 'scoreFlight', 'celebrationEffects', 'haptics']} />
-      {achievementPreference}
+    training={<div className="settings-panel">
+      <LensControls controls={<TrainingPreferenceControls keys={settingsPreferenceKeys.aim} />}
+        preview={<LensTestTarget onAchievement={recordServiceAchievement} />} />
+      {visionAccess && <TrainingPreferenceControls keys={['visionExperiment']} />}
+      {(visionAccess?.capabilities.source === 'camera' || diagnosticConsent().enabled || import.meta.env.VITE_FABLESHOT_VISION === '1') && <VisionDiagnosticsSettings />}
     </div>}
-    training={<div className="settings-panel"><LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} />} /><TrainingPreferenceControls keys={['keepAwake', 'trainingOnLockScreen', 'hideScores', 'showAchievementsDuringInput', 'fatigueWarnings', ...(visionAccess ? ['visionExperiment' as const] : [])]} />{(visionAccess?.capabilities.source === 'camera' || diagnosticConsent().enabled || import.meta.env.VITE_FABLESHOT_VISION === '1') && <VisionDiagnosticsSettings />}<TripleTargetControls /></div>}
+    motion={<div className="settings-panel"><TrainingPreferenceControls keys={settingsPreferenceKeys.motion} /></div>}
+    notifications={<>
+      <div className="settings-panel">
+        <AchievementNoticePreference onChange={async mode => {
+          if (await patchPreferences(achievementNoticePatch(mode)) && mode === 'off') {
+            clearNoticeQueues();
+          }
+        }} />
+        <TrainingPreferenceControls keys={settingsPreferenceKeys.notices} />
+      </div>
+      {!demoMode && releasePushSupported() && <ReleasePushSettings />}
+    </>}
+    behavior={<div className="settings-panel"><TrainingPreferenceControls keys={settingsPreferenceKeys.behavior} /></div>}
     statistics={<>
-      <div className="settings-panel"><TrainingPreferenceControls keys={['averageHundredths', 'maximumSpread']} onEnableHundredths={() => recordServiceAchievement('APP11')} /></div>
+      <div className="settings-panel"><TrainingPreferenceControls keys={settingsPreferenceKeys.statistics} onEnableHundredths={() => recordServiceAchievement('APP11')} /></div>
       <SettingsAction icon="podium" aria-haspopup="dialog" onClick={() => setRankReference(true)}>Разрядная сетка</SettingsAction>
       <StatisticsSettings />
     </>}
@@ -1376,13 +1423,13 @@ function App() {
     </>}
     help={<div className="settings-actions">
       <SettingsAction icon="book" data-testid="settings-onboarding" onClick={() => setOnboardingRequested(true)}>Знакомство с FableShot</SettingsAction>
-      <SettingsAction icon="spark" data-testid="help-quick-preferences" onClick={() => setTutorialChapter('preferences')}>Быстрые настройки</SettingsAction>
+      <SettingsAction icon="spark" data-testid="help-onboarding-wizard" onClick={() => setTutorialChapter('preferences')}>Мастер настройки</SettingsAction>
       <SettingsAction icon="help" data-testid="help-tutorial" onClick={() => setTutorialChapter('target')}>Как отмечать попадания</SettingsAction>
       <SettingsAction icon="help" data-testid="help-standard-target" onClick={() => setTargetGuide('standard')}>Одинарная мишень</SettingsAction>
       <SettingsAction icon="help" data-testid="help-triple-target" onClick={() => setTargetGuide('triple')}>Мишень «Светофор»</SettingsAction>
       <SettingsAction icon="stats" data-testid="help-report-tutorial" onClick={() => setTutorialChapter('report')}>Как читать статистику</SettingsAction>
+      {!demoMode && <SettingsAction icon="about" data-testid="settings-about" onClick={() => setSettingsSection('about')}>О приложении</SettingsAction>}
     </div>}
-    notifications={!demoMode && releasePushSupported() ? <ReleasePushSettings /> : undefined}
     about={demoMode ? undefined : <AboutScreen onReleaseNotes={() => setReleaseHistoryOpen(true)} updates={androidUpdates} />}>
     {offlineLabel}
     {rankWindow}
@@ -1401,9 +1448,18 @@ function App() {
     </BottomSheet>}
   </SettingsScreen>;
 
+  function savePracticeDisplay(display: PracticeDisplay) {
+    return writeDiary(previous => {
+      const current = previous.entries.find(item => item.id === sessionId && !item.deletedAt);
+      if (!current || current.practice.savedAt !== null) throw new Error('Тренировка уже завершена или недоступна.');
+      return { ...previous, entries: previous.entries.map(item => item === current
+        ? { ...item, practice: withPracticeDisplay(item.practice, display) } : item) };
+    });
+  }
+
   if (page === 'conditions') return <>
     {offlineLabel}
-    <ConditionsScreen key={setup ? 'setup' : !hasHits || futureConditions ? 'future' : 'correction'}
+    <ConditionsScreen key={setup ? 'setup' : sessionId}
       initial={setup ? newConditions : active.series.conditions} rule={setup ? setupDefaults.rule : practice.roundRule} editableRule={setup || !hasHits && practice.savedAt === null}
       correction={!setup && hasHits && !futureConditions ? practice : undefined}
       onFuture={!setup && !futureConditions && conditionsBack === 'training' && hasHits ? () => setFutureConditions(true) : undefined}
@@ -1421,19 +1477,27 @@ function App() {
         }
         return success;
       }}
-      achievementPreference={achievementPreference}
       initialNumbering={setup ? setupDefaults.numberedArrows : practice.numberedArrows ?? null}
+      initialDisplay={setup ? repeatSetup ?? {} : { uiSettings: practiceUi, lensShaftGuide: practice.lensShaftGuide }}
+      onDisplaySave={savePracticeDisplay}
       onTechnique={() => setTechniqueOpen(true)} techniqueTitle={technique?.title ?? 'Не выбрана'}
       tournaments={setup ? tournaments : undefined}
       tournamentSetup={setup ? tournamentSetup : undefined}
       trainingTitles={setup ? frequentTrainingTitles(recent) : undefined}
-      onBack={leaveConditions} onApply={async (conditions, rule, numberedArrows, tournament, title) => {
+      onBack={leaveConditions} onApply={async (conditions, rule, numberedArrows, display, tournament, title) => {
         if (setup) {
-          return startPractice(conditions, rule, numberedArrows, tournament, title);
+          return startPractice(conditions, rule, numberedArrows, tournament, title, display ?? repeatSetup ?? undefined);
+        }
+        const apply = (previous: Practice) => applyConditions(previous, conditions, hasHits ? undefined : rule, numberedArrows);
+        if (apply(practice) === practice) {
+          if (display && !await savePracticeDisplay(display)) return false;
+          leaveConditions();
+          return true;
         }
         let fatigueBoundary: number | undefined;
         const success = await update(previous => {
-          const next = applyConditions(previous, conditions, hasHits ? undefined : rule, numberedArrows);
+          const appliedConditions = apply(previous);
+          const next = display ? withPracticeDisplay(appliedConditions, display) : appliedConditions;
           const nextSeries = currentSeries(next)?.series;
           const priorSeries = currentSeries(previous)?.series;
           const applied = nextSeries?.conditions;
@@ -1508,7 +1572,7 @@ function App() {
       onPause={pauseEntry}
       onRepeat={!ongoing && entry && !entry.deletedAt ? () => {
         setSetupMemo(null);
-        setRepeatSetup(trainingSetup(entry.practice));
+        setRepeatSetup({ ...trainingSetup(entry.practice), uiSettings: entry.practice.uiSettings, lensShaftGuide: entry.practice.lensShaftGuide });
         setConditionsBack('report');
         setPage('conditions');
       } : undefined}
@@ -1542,7 +1606,7 @@ function App() {
 
   const numberTarget = pendingShot ?? (numberEditOpen ? editing : null);
 
-  return <main className="practice" data-testid={seriesEditor ? 'history-shot-editor' : 'training-screen'}>
+  return <PracticeHideScores.Provider value={hideInputScores}><main className="practice" data-testid={seriesEditor ? 'history-shot-editor' : 'training-screen'}>
     {showTrainingMotion && preferences.scoreFlight !== false && <div key={`${sessionId}:${series.id}`} ref={scoreFlightLayer} className="score-flight-layer" aria-hidden="true" />}
     {offlineLabel}
     <header className="topbar">
@@ -1598,11 +1662,11 @@ function App() {
       feedback={activeShotFeedback} direction={seriesTransition?.id === series.id ? seriesTransition.direction : undefined}
       removing={activeRemovedMarker?.index} />
     {lensSettingsOpen && <BottomSheet title="Лупа" onClose={() => setLensSettingsOpen(false)} tag="training-lens-settings">
-      <LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} />} />
+      <LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} lensShaftGuide={practice.lensShaftGuide} />} />
     </BottomSheet>}
     <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
       onOpenLensSettings={() => setLensSettingsOpen(true)}
-      realArrowDiameter={targetSpec.shaftDiameterMm}
+      realArrowDiameter={targetSpec.shaftDiameterMm} lensShaftGuide={practice.lensShaftGuide}
       zoomScope={seriesEditor ? 'editor' : 'training'}
       spotNavigation={isTripleTarget && !seriesEditor ? { spot: focusedSpot, onSpot: focusSpot, disabled: !!pendingShot } : undefined}
       onOpenGuide={!seriesEditor && !pendingShot ? () => { acknowledgeTargetGuide(); setTargetGuide(guideKind); } : undefined}
@@ -1610,7 +1674,7 @@ function App() {
       inputEnabled={canInput} panOnly={seriesEditor && !editing} onShot={mark}
       feedback={activeShotFeedback}
       removed={activeRemovedMarker}
-      accessory={!seriesEditor && !completed && !past && entry && <TechniqueFocusOverlay selection={technique}
+      accessory={!seriesEditor && !completed && !past && entry && <TechniqueFocusOverlay selection={technique} showFocus={practiceUi.showFocus}
         onOpen={async () => { if (await saveEdit()) { setFocusDirect(true); setTechniqueOpen(true); } }}
         onNote={async () => { if (await saveEdit()) { setQuickNote(true); setNotesScope({ seriesId: series.id }); } }} />}
       onBlockedTap={suggestRound ? pulseNextRound : undefined} />
@@ -1669,7 +1733,7 @@ function App() {
         </div>
       </form>
     </dialog>
-  </main>;
+  </main></PracticeHideScores.Provider>;
 }
 
 const root = createRoot(document.getElementById('root')!);

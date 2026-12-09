@@ -19,6 +19,7 @@ test('important changes from skipped releases appear once and remain available i
   await page.reload();
   await expect(notes).toHaveCount(0);
   await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-help').click();
   await page.getByTestId('settings-about').click();
   await page.getByTestId('settings-version').click();
   const history = page.getByTestId('release-history');

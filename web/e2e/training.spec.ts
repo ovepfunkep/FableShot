@@ -58,10 +58,18 @@ test('score flies from the marked point to its slot while the next hit can be en
   await expect(digits).toHaveCount(0);
   await expect(firstSlot.locator('.arrow-score')).toBeVisible();
   await expect(page.getByTestId('shot-2').locator('.arrow-score')).toBeVisible();
-  await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
-  await page.getByTestId('conditions-advanced').click();
-  await page.getByTestId('setting-score-flight').click();
+  await expect.poll(async () => (await readDiary(page)).entries[0]?.practice.rounds[0].series[0].shots.length).toBe(2);
+  await page.reload();
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-motion').click();
+  const flight = page.getByTestId('setting-score-flight');
+  await expect(flight).toBeChecked();
+  await flight.click();
+  await expect(flight).not.toBeChecked();
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await openTraining(page);
+  await expect(page.getByTestId('series-score')).toHaveText('20/20');
   await target.click();
   await expect(page.getByTestId('series-score')).toHaveText('30/30');
   await expect(page.locator('.score-flight-layer')).toHaveCount(0);
@@ -786,11 +794,10 @@ test('a sustained ring contact slows the lens until one second after leaving', a
   await client.detach();
 });
 
-test('advanced conditions can turn off lens slowdown across reloads', async ({ page, context }) => {
+test('global input settings can turn off lens slowdown across reloads', async ({ page, context }) => {
   await page.goto('./');
-  await openTraining(page);
-  await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
-  await page.getByTestId('conditions-advanced').click();
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-training').click();
   const slowdown = page.getByRole('switch', { name: 'Замедлять лупу у линии' });
   await expect(slowdown).toBeChecked();
   await slowdown.click();

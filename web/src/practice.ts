@@ -5,13 +5,14 @@ import type { Conditions, RoundRule } from './conditions.ts';
 import type { TechniqueSelection } from './technique.ts';
 import type { TechniqueReflections } from './technique-reflection.ts';
 import { validNumberedCount } from './equipment.ts';
+import type { PracticeDisplay } from './practice-ui-settings.ts';
 import type { ProgressBaseline } from './progress-scoring.ts';
 import { progressConditionKey } from './progress-scoring.ts';
 
 export type Series = { id: number; shots: Shot[]; conditions: Conditions; plannedCount?: number; progressBaselineId?: number };
 export type Round = { id: number; series: Series[] };
 export type TechniqueUse = { seriesId: number; arrowsBefore: number | null; selection: TechniqueSelection };
-export type Practice = { rounds: Round[]; savedAt: string | null; nextId: number; roundRule: RoundRule; numberedArrows?: boolean | null; techniqueUses?: TechniqueUse[]; techniqueReflections?: TechniqueReflections; progressBaselines?: Record<string, ProgressBaseline> };
+export type Practice = { rounds: Round[]; savedAt: string | null; nextId: number; roundRule: RoundRule; numberedArrows?: boolean | null; techniqueUses?: TechniqueUse[]; techniqueReflections?: TechniqueReflections; progressBaselines?: Record<string, ProgressBaseline> } & PracticeDisplay;
 
 export function attachProgressBaseline(practice: Practice, baseline: ProgressBaseline): Practice {
   const current = currentSeries(practice);
@@ -157,7 +158,7 @@ export function replaceShot(practice: Practice, seriesId: number, index: number,
   if (!target?.series.shots[index] || target.series.shots[index] === shot) return practice;
   validateArrowNumber(target.series, index, shot.physicalArrowNumber);
   const shots = [...target.series.shots];
-  const originalMark = shots[index].originalMark;
+  const { originalMark } = shots[index];
   shots[index] = originalMark && !shot.originalMark ? { ...shot, originalMark } : shot;
   return updateSeries(practice, target, shots);
 }
@@ -188,7 +189,10 @@ export function applyConditions(practice: Practice, conditions: Conditions, rule
     (rule.unit !== practice.roundRule.unit || rule.limit !== practice.roundRule.limit)) return practice;
   const current = currentSeries(practice);
   if (!current) return practice;
-  const sameConditions = JSON.stringify(current.series.conditions) === JSON.stringify(conditions);
+  const prior = current.series.conditions;
+  const sameConditions = prior.distanceMeters === conditions.distanceMeters &&
+    prior.targetProfileId === conditions.targetProfileId && prior.targetDiameterMm === conditions.targetDiameterMm &&
+    JSON.stringify(prior.equipment) === JSON.stringify(conditions.equipment);
   const sameRule = rule === undefined || (rule.unit === practice.roundRule.unit && rule.limit === practice.roundRule.limit);
   const sameNumbering = numberedArrows === undefined || (practice.numberedArrows ?? null) === numberedArrows;
   if (sameConditions && sameRule && sameNumbering) return practice;

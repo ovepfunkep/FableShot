@@ -60,3 +60,5 @@
 .recent-practice-stepper button { width: 36px; color: var(--accent); font-size: 1rem; }
 .recent-practice-stepper input { appearance: textfield; width: 30px; padding: 0; color: inherit; font-weight: 800; }
 .recent-practice-stepper input::-webkit-inner-spin-button, .recent-practice-stepper input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+
+.settings-notice-choice { display: grid; gap: 6px; margin-bottom: 10px; }

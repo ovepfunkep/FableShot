@@ -1,7 +1,5 @@
 import { ChoicePicker } from './ChoicePicker.tsx';
-import { ConditionsFocusControl } from './TechniqueSettings.tsx';
 import { useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import { EquipmentPicker } from './EquipmentPicker.tsx';
 import { BottomSheet } from './BottomSheet.tsx';
 import { equipmentSnapshot, loadEquipment } from './equipment.ts';
@@ -10,7 +8,10 @@ import { TargetPreview } from './TargetBoard.tsx';
 import { getTargetProfile, acceptsDiameter, TARGET_PROFILES } from './target.ts';
 import { isConditions, isRoundRule, loadPresets, savePreset, removePreset } from './conditions.ts';
 import type { Conditions, RoundRule, TrainingPreset } from './conditions.ts';
-import { TrainingPreferenceControls } from './TrainingPreferences.tsx';
+import { LensShaftGuideControls, PracticeSwitch } from './TrainingPreferences.tsx';
+import { lensShaftGuideScale } from './preferences.ts';
+import { DEFAULT_PRACTICE_UI, samePracticeUi, withPracticeDisplay } from './practice-ui-settings.ts';
+import type { PracticeDisplay, PracticeUiSettings } from './practice-ui-settings.ts';
 import { tournamentTitle } from './tournaments.ts';
 import type { Tournament, TournamentChoice } from './tournaments.ts';
 import { ConditionsCorrectionReview, preparePracticeConditionsCorrection } from './practice.ts';
@@ -70,15 +71,18 @@ function readPresets() {
   catch (error) { return { presets: [] as TrainingPreset[], error: error instanceof Error ? error.message : 'Не удалось прочитать избранное.' }; }
 }
 
-export function ConditionsScreen({ initial, rule, editableRule, initialNumbering, onApply, onBack, onTechnique, techniqueTitle, tournaments, tournamentSetup, achievementPreference,
-  correction, onFuture, onCorrection, trainingTitles }: {
+export function ConditionsScreen({ initial, rule, editableRule, initialNumbering, onApply, onBack, onTechnique, techniqueTitle, tournaments, tournamentSetup,
+  correction, onFuture, onCorrection, trainingTitles, initialDisplay, onDisplaySave }: {
   initial: Conditions; rule: RoundRule; editableRule: boolean;
   initialNumbering: boolean | null;
-  onApply: (conditions: Conditions, rule: RoundRule, numberedArrows: boolean | null, tournament?: TournamentChoice, title?: string) => Promise<boolean>; onBack: () => void;
+  initialDisplay: PracticeDisplay;
+  onDisplaySave: (display: PracticeDisplay) => Promise<boolean>;
+  onApply: (conditions: Conditions, rule: RoundRule, numberedArrows: boolean | null, display: PracticeDisplay | undefined,
+    tournament?: TournamentChoice, title?: string) => Promise<boolean>;
+  onBack: () => void;
   trainingTitles?: readonly string[];
   tournaments?: readonly Tournament[];
   tournamentSetup?: { tournamentId: string; startId?: string };
-  achievementPreference?: ReactNode;
   onTechnique: () => void; techniqueTitle: string;
   correction?: Practice;
   onFuture?: () => void;
@@ -89,6 +93,17 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
   const [profileId, setProfileId] = useState(initial.targetProfileId);
   const [equipment, setEquipment] = useState(initial.equipment);
   const [numberedArrows, setNumberedArrows] = useState(initialNumbering);
+  const [uiSettings, setUiSettings] = useState(initialDisplay.uiSettings ?? DEFAULT_PRACTICE_UI);
+  const [lensShaftGuide, setLensShaftGuide] = useState(initialDisplay.lensShaftGuide);
+  const display = { uiSettings, lensShaftGuide };
+  const displayChanged = !samePracticeUi(uiSettings, initialDisplay.uiSettings ?? DEFAULT_PRACTICE_UI) ||
+    JSON.stringify(lensShaftGuide) !== JSON.stringify(initialDisplay.lensShaftGuide);
+  const guideStatus = !lensShaftGuide?.enabled ? 'Выключена' : lensShaftGuide.mode === 'distance'
+    ? [lensShaftGuide.actualDistanceMeters, lensShaftGuide.simulatedDistanceMeters].map(value => value.toLocaleString('ru-RU')).join(' → ') + ' м'
+    : (lensShaftGuideScale(lensShaftGuide) * 100).toLocaleString('ru-RU') + '%';
+  function patchDisplay(patch: Partial<PracticeUiSettings>) {
+    setUiSettings(previous => ({ ...previous, ...patch }));
+  }
   const [tournamentKey, setTournamentKey] = useState(() => tournamentSetup?.startId
     ? JSON.stringify({ tournamentId: tournamentSetup.tournamentId, startId: tournamentSetup.startId }) : '');
   const [trainingTitle, setTrainingTitle] = useState('');
@@ -102,7 +117,7 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
   const hasNumberedSet = equipment?.arrows.numberedCount !== undefined;
   const [roundUnit, setRoundUnit] = useState(rule.unit);
   const [roundLimit, setRoundLimit] = useState(String(rule.limit ?? 30));
-  const [sheet, setSheet] = useState<'target' | 'equipment' | 'round' | 'presets' | 'preset' | null>(null);
+  const [sheet, setSheet] = useState<'target' | 'equipment' | 'round' | 'presets' | 'preset' | 'guide' | null>(null);
   const [editEquipment, setEditEquipment] = useState(false);
   const [presetState, setPresetState] = useState(readPresets);
   const [presetName, setPresetName] = useState('');
@@ -113,6 +128,7 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
   const [touched, setTouched] = useState<ReadonlySet<keyof Conditions>>(() => new Set());
   const [preview, setPreview] = useState<{ source: Practice; result: ReturnType<typeof preparePracticeConditionsCorrection> } | null>(null);
   const [savingCorrection, setSavingCorrection] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [review, setReview] = useState<ConditionsCorrectionReview | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const correctionSeries = correction?.rounds.flatMap(round => round.series) ?? [];
@@ -133,11 +149,25 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
     JSON.stringify(series.conditions[field]) !== JSON.stringify(nextConditions[field]))) ||
     correction.savedAt === null && (numberedArrows !== initialNumbering || nextRule.unit !== rule.unit || nextRule.limit !== rule.limit));
 
+  function beginFutureChange() {
+    setDistance(String(initial.distanceMeters));
+    setDiameter(String(initial.targetDiameterMm / 10));
+    setProfileId(initial.targetProfileId);
+    setEquipment(initial.equipment);
+    setNumberedArrows(initialNumbering);
+    setRoundUnit(rule.unit);
+    setRoundLimit(String(rule.limit ?? 30));
+    setTouched(new Set());
+    setError('');
+    onFuture?.();
+  }
+
   function showCorrectionPreview(choices: Readonly<Record<string, string>> = {}) {
     if (!correction) return;
     try {
       const patch = Object.fromEntries([...touched].map(field => [field, nextConditions[field]])) as Partial<Conditions>;
       const result = preparePracticeConditionsCorrection(correction, patch, choices);
+      if (displayChanged) result.practice = withPracticeDisplay(result.practice, display);
       if (correction.savedAt === null && editableRule && (nextRule.unit !== rule.unit || nextRule.limit !== rule.limit)) {
         result.practice = { ...result.practice, roundRule: nextRule };
       }
@@ -173,7 +203,9 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
     setDiameter(String(preset.conditions.targetDiameterMm / 10));
     setProfileId(preset.conditions.targetProfileId);
     setEquipment(selectedEquipment);
-    if (editableRule) setNumberedArrows(preset.numberedArrows ?? null);
+    setNumberedArrows(selectedEquipment?.arrows.numberedCount === undefined ? null : preset.numberedArrows ?? null);
+    setUiSettings(preset.uiSettings ?? DEFAULT_PRACTICE_UI);
+    setLensShaftGuide(preset.lensShaftGuide);
     if (editableRule) {
       setRoundUnit(preset.rule.unit);
       setRoundLimit(String(preset.rule.limit ?? 30));
@@ -183,7 +215,7 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
 
   async function writePreset() {
     try {
-      const presets = await savePreset(presetName.trim(), nextConditions, nextRule, numberedArrows);
+      const presets = await savePreset(presetName.trim(), nextConditions, nextRule, hasNumberedSet ? numberedArrows : null, display);
       setPresetState({ presets, error: '' });
       setPresetName('');
       setError('');
@@ -211,7 +243,7 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
       </div>}
       {correction ? <div className="correction-scope">
         <span>Вся тренировка · серий {correctionSeries.length}</span>
-        {onFuture && <button type="button" className="text-action" data-testid="conditions-future" onClick={onFuture}>Сменить со следующей серии</button>}
+        {onFuture && <button type="button" className="text-action" data-testid="conditions-future" onClick={beginFutureChange}>Сменить со следующей серии</button>}
       </div> : <div className="preset-strip" aria-label="Избранные условия">
         <button type="button" className="preset-open" data-testid="training-presets" onClick={() => { setError(''); setSheet('presets'); }}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z" /></svg>
@@ -236,42 +268,64 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
       {(!correction || correction.savedAt === null) && <details className="conditions-advanced" open={tournamentSetup ? true : undefined}>
         <summary data-testid="conditions-advanced"><Icon name="settings" /><span>Дополнительно</span><Icon name="right" /></summary>
         <div className="conditions-advanced-content">
-          {profile.vertical && <TripleTargetControls />}
-          <button type="button" className="technique-condition-link" data-testid="conditions-technique" onClick={onTechnique}>
-            <Icon name="notes" /><span><strong>Памятка и фокус</strong><small>{techniqueTitle}</small></span><Icon name="right" />
-          </button>
-          {tournamentOptions.length > 0 && <div className="conditions-tournament">
-            <Icon name="trophy" /><span>Турнир</span>
+          <section className="conditions-advanced-group" aria-labelledby="conditions-technique-title">
+            <h2 id="conditions-technique-title">Техника</h2>
+            <button type="button" className="technique-condition-link" data-testid="conditions-technique" onClick={onTechnique}>
+              <Icon name="notes" /><span><strong>Памятка и фокус</strong><small>{techniqueTitle}</small></span><Icon name="right" />
+            </button>
+            <PracticeSwitch title="Отображать фокус тренировки" checked={uiSettings.showFocus}
+              testId="practice-show-focus" onChange={showFocus => patchDisplay({ showFocus })} />
+          </section>
+          <section className="conditions-advanced-group" aria-labelledby="conditions-input-title">
+            <h2 id="conditions-input-title">Ввод попаданий</h2>
+            {hasNumberedSet && <PracticeSwitch title="Нумерация стрел" checked={numberedArrows ?? true}
+              testId="numbered-arrows-toggle" onChange={setNumberedArrows} />}
+            <PracticeSwitch title="Скрывать очки" checked={uiSettings.hideScores}
+              testId="setting-hide-scores" onChange={hideScores => patchDisplay({ hideScores })} />
+            <button type="button" className="conditions-guide-row" data-testid="conditions-reduced-target"
+              aria-haspopup="dialog" onClick={() => setSheet('guide')}>
+              <span>Уменьшенная мишень</span><small>{guideStatus}</small><Icon name="right" />
+            </button>
+          </section>
+          {profile.vertical && <section className="conditions-advanced-group" aria-labelledby="conditions-triple-title">
+            <h2 id="conditions-triple-title">Светофор</h2>
+            <TripleTargetControls value={uiSettings} onChange={patchDisplay} />
+          </section>}
+          {tournamentOptions.length > 0 && <section className="conditions-advanced-group" aria-labelledby="conditions-tournament-title">
+            <h2 id="conditions-tournament-title">Турнир</h2>
             <ChoicePicker label="Турнирный старт" value={tournamentKey} onChange={setTournamentKey} placeholder="Выбрать старт"
               options={[...(!tournamentSetup ? [{ value: '', label: 'Обычная тренировка' }] : []),
                 ...tournamentOptions.map(option => ({ value: option.key, label: option.label }))]} />
-          </div>}
-          <div className="conditions-display-options">
-            <ConditionsFocusControl />
-            {hasNumberedSet && <div className="preference-row">
-              <span className="preference-title">Нумерация стрел</span>
-              <button type="button" role="switch" aria-label="Нумерация стрел" aria-checked={numberedArrows ?? true}
-                data-testid="numbered-arrows-toggle" className="preference-switch" onClick={() => setNumberedArrows(!(numberedArrows ?? true))}><span /></button>
-            </div>}
-            <TrainingPreferenceControls keys={['slowAimOnRing', 'hideScores', 'averageHundredths', 'showAchievementsDuringInput', 'fatigueWarnings', 'animations', 'scoreFlight', 'celebrationEffects', 'haptics', 'keepAwake', 'trainingOnLockScreen']} />
-            {achievementPreference}
-          </div>
+          </section>}
         </div>
       </details>}
       {error && <p className="conditions-error" role="alert">{error}</p>}
     </div>
     <footer className="conditions-footer">
-      <button type="button" className="primary" data-testid="start-training" disabled={!valid} onClick={async () => {
-        if (correction) {
-          if (correctionChanged) showCorrectionPreview();
-          else onBack();
-          return;
-        }
+      <button type="button" className="primary" data-testid="start-training" disabled={!valid || applying} onClick={async () => {
+        if (correction && correctionChanged) { showCorrectionPreview(); return; }
         if (tournamentSetup && !tournamentKey) { setError('Выбери турнирный старт в разделе «Дополнительно».'); return; }
         if (tournamentKey && !tournamentChoice) { setError('Этот турнирный старт больше недоступен. Выбери другой.'); return; }
-        if (!await onApply(nextConditions, nextRule, numberedArrows, tournamentChoice, trainingTitle.trim() || undefined)) setError('Не удалось применить условия. Повтори действие.');
+        setApplying(true);
+        try {
+          if (correction) {
+            if (!displayChanged || await onDisplaySave(display)) onBack();
+            else setError('Не удалось сохранить параметры отображения.');
+          } else if (!await onApply(nextConditions, nextRule, numberedArrows,
+            displayChanged ? display : undefined, tournamentChoice, trainingTitle.trim() || undefined)) {
+            setError('Не удалось применить условия. Повтори действие.');
+          }
+        } finally { setApplying(false); }
       }}>{correction ? correctionChanged ? 'Проверить изменения' : 'Готово' : editableRule ? 'Начать тренировку' : 'Применить условия'}</button>
     </footer>
+    {sheet === 'guide' && <BottomSheet title="Уменьшенная мишень" tag="conditions-guide-sheet"
+      onClose={() => setSheet(null)} startAtTop headerAction={<button type="button" className="icon-button"
+        aria-label="Закрыть калибровку" onClick={() => setSheet(null)}><Icon name="close" /></button>}>
+      <LensShaftGuideControls initial={lensShaftGuide} onApply={guide => {
+        setLensShaftGuide(guide);
+        setSheet(null);
+      }} />
+    </BottomSheet>}
     {review && <BottomSheet title="Сопоставить попадания" tag="conditions-correction-review" onClose={() => setReview(null)}>
       {review.choices.some(choice => choice.inOrder !== undefined) && <button type="button" className="text-action" onClick={() => setAnswers(previous => ({ ...previous,
         ...Object.fromEntries(review.choices.filter(choice => choice.inOrder !== undefined).map(choice => [choice.key, String(choice.inOrder! + 1)])) }))}>Пятна 1–2–3 по порядку стрел</button>}

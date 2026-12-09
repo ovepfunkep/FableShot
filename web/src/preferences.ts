@@ -11,9 +11,46 @@ import type { ReportComposition } from './report-composition.ts';
 const RECENT_PRACTICE_LIMIT = { min: 5, max: 20 };
 export const AIM_SPEED_SETTING = { min: 20, max: 150, default: 40 };
 export const LENS_ZOOM_SETTING = { min: 150, max: 600, default: 375 };
+export const LENS_SHAFT_GUIDE_SETTING = { min: 100, max: 500, default: 180 } as const;
+export type LensShaftGuide = {
+  enabled: boolean;
+  mode: 'distance' | 'manual';
+  actualDistanceMeters: number;
+  simulatedDistanceMeters: number;
+  manualPercent: number;
+};
+export const DEFAULT_LENS_SHAFT_GUIDE: LensShaftGuide = {
+  enabled: false, mode: 'distance', actualDistanceMeters: 10, simulatedDistanceMeters: 18,
+  manualPercent: LENS_SHAFT_GUIDE_SETTING.default,
+};
+
+export function validLensShaftGuide(value: unknown): value is LensShaftGuide {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const guide = value as Partial<LensShaftGuide>;
+  const actual = guide.actualDistanceMeters;
+  const simulated = guide.simulatedDistanceMeters;
+  const percent = guide.manualPercent;
+  return typeof guide.enabled === 'boolean' && (guide.mode === 'distance' || guide.mode === 'manual') &&
+    typeof actual === 'number' && Number.isFinite(actual) && actual > 0 &&
+    typeof simulated === 'number' && Number.isFinite(simulated) && simulated > 0 &&
+    simulated / actual >= 1 && simulated / actual <= LENS_SHAFT_GUIDE_SETTING.max / 100 &&
+    typeof percent === 'number' && Number.isInteger(percent) &&
+    percent >= LENS_SHAFT_GUIDE_SETTING.min && percent <= LENS_SHAFT_GUIDE_SETTING.max;
+}
+
+/** Only a visual multiplier for the secondary aiming outline; never use for scoring. */
+export function lensShaftGuideScale(guide?: LensShaftGuide): number {
+  if (!validLensShaftGuide(guide) || !guide.enabled) return 1;
+  return guide.mode === 'distance' ? guide.simulatedDistanceMeters / guide.actualDistanceMeters : guide.manualPercent / 100;
+}
+
 export type ShotMotionStyle = 'cards' | 'pulse';
 export const DEFAULT_SHOT_MOTION_STYLE: ShotMotionStyle = 'pulse';
 export const DEFAULT_TRIPLE_ORDER = [0, 1, 2] as const;
+export function validTripleOrder(order: unknown): order is readonly TargetSpot[] {
+  return Array.isArray(order) && order.length === 3 && DEFAULT_TRIPLE_ORDER.every(spot => order.includes(spot));
+}
+
 export type TargetGuideKind = 'standard' | 'triple';
 
 export type TrainingPreferences = {
@@ -71,8 +108,7 @@ export function valid(value: unknown): value is TrainingPreferences {
   return Object.keys(DEFAULT_PREFERENCES).every(key => typeof record[key] === 'boolean') &&
     (record.rankCategory === undefined || record.rankCategory === 'male' || record.rankCategory === 'female') &&
     (record.tripleAutoAdvance === undefined || typeof record.tripleAutoAdvance === 'boolean') &&
-    (record.tripleOrder === undefined || Array.isArray(record.tripleOrder) && record.tripleOrder.length === 3 &&
-      DEFAULT_TRIPLE_ORDER.every(spot => record.tripleOrder instanceof Array && record.tripleOrder.includes(spot))) &&
+    (record.tripleOrder === undefined || validTripleOrder(record.tripleOrder)) &&
     (record.seenTargetGuide === undefined || record.seenTargetGuide !== null && typeof record.seenTargetGuide === 'object' &&
       !Array.isArray(record.seenTargetGuide) && Object.entries(record.seenTargetGuide).every(([key, seen]) =>
         (key === 'standard' || key === 'triple') && seen === true)) &&
@@ -111,6 +147,23 @@ export function valid(value: unknown): value is TrainingPreferences {
     (record.webReleaseSeen === undefined || typeof record.webReleaseSeen === 'number' && Number.isSafeInteger(record.webReleaseSeen) && record.webReleaseSeen > 0) &&
     (record.shootingBaseMinutes === undefined || typeof record.shootingBaseMinutes === 'number' && Number.isInteger(record.shootingBaseMinutes) &&
       record.shootingBaseMinutes >= 0 && record.shootingBaseMinutes <= 59_999_999);
+}
+
+export type AchievementNoticeMode = 'immediate' | 'deferred' | 'off';
+type AchievementNoticePreferences = Pick<TrainingPreferences, 'showAchievementNotices' | 'showAchievementsDuringInput'>;
+
+export function achievementNoticeMode(preferences: AchievementNoticePreferences): AchievementNoticeMode {
+  if (preferences.showAchievementNotices === false) return 'off';
+  return preferences.showAchievementsDuringInput === false ? 'deferred' : 'immediate';
+}
+
+export function achievementNoticePatch(mode: AchievementNoticeMode): AchievementNoticePreferences {
+  if (mode === 'off') return { showAchievementNotices: false };
+  return { showAchievementNotices: true, showAchievementsDuringInput: mode === 'immediate' };
+}
+
+export function achievementNoticesVisible(mode: AchievementNoticeMode, page: string): boolean {
+  return mode !== 'off' && page !== 'editor' && (page !== 'training' || mode === 'immediate');
 }
 
 export function loadPreferences(): TrainingPreferences {

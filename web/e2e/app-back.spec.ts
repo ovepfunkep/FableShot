@@ -5,12 +5,15 @@ test('browser Back closes the active overlay, returns through settings and leave
   await page.goto('./?previous=1');
   await page.goto('./');
   await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-help').click();
   await page.getByTestId('settings-about').click();
   await page.getByTestId('settings-version').click();
   await expect(page.getByTestId('release-history')).toBeVisible();
   await page.goBack();
   await expect(page.getByTestId('release-history')).toHaveCount(0);
   await expect(page.getByTestId('settings-screen')).toHaveAttribute('data-section', 'about');
+  await page.goBack();
+  await expect(page.getByTestId('settings-screen')).toHaveAttribute('data-section', 'help');
   await page.goBack();
   await expect(page.getByTestId('settings-screen')).toHaveAttribute('data-section', 'root');
   await page.goBack();
@@ -56,6 +59,7 @@ test('Android Back handler protects edits and gives control to the system at Hom
 test('a bottom sheet follows the drag, returns after a short gesture and dismisses after a long one', async ({ page }) => {
   await page.goto('./');
   await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-help').click();
   await page.getByTestId('settings-about').click();
   const version = page.getByTestId('settings-version');
   const sheet = page.getByTestId('release-history');

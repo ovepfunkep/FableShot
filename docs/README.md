@@ -3,6 +3,7 @@
 Начни с нужного раздела. [Концепция](product.md) объясняет цель и сценарии лучника. [Рабочая очередь](work-queue.md) фиксирует состояние и проверки. [Дорожная карта](../PRODUCT_ROADMAP.md) хранит согласованные направления. [Правила работы с проектом](../AGENTS.md) помогают выбрать, что читать для конкретной задачи.
 
 - **UX/UI:** [предпочтения Ивана](design/ivan-ux-ui.md), [дизайн-система](design/design-system.md), [темы](design/theme-system.md), [движение значений](design/value-updates.md).
+- **Настройки:** [общие и локальные настройки, калибровка и совместимость](settings.md).
 - **Тренировка:** [ввод](training.md), [экран тренировки](design/active-training.md), [раунды и серии](rounds.md), [избранные условия](training-presets.md), [номерные стрелы](numbered-arrows.md).
 - **Статистика:** [аналитика](analytics.md), [показатели и отчёты](metrics-and-reports.md), [CG3/PG1](scoring-and-progress.md), [нормативы](sport-ranks.md), [постер тренировки](training-share-poster.md).
 - **Профиль и техника:** [достижения](achievements.md), [каталог наград](brainstorm/11-achievements-and-rarities.md), [рекорды](personal-records.md), [памятки](technique.md), [таймер](practice-timer.md).

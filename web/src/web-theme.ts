@@ -21,8 +21,6 @@ const legacyAccents: Record<ThemeStyle, string> = {
   sport: DEFAULT_THEME_ACCENT, pop: ACCENT_PRESETS[4].hex, minimal: ACCENT_PRESETS[3].hex,
 };
 
-// Keep in sync with the surface tokens in web-theme.css.
-const surfaces = { light: ['#f4f6f1', '#ffffff', '#e9eee3'], dark: ['#101610', '#1a231c', '#202c22'] } as const;
 type RGB = readonly [number, number, number];
 const black: RGB = [0, 0, 0];
 const white: RGB = [255, 255, 255];
@@ -75,8 +73,16 @@ export function accentForeground(fill: string): string {
 export function themeAccentProperties(value: string): Record<`--${string}`, string> {
   const action = resolveThemeAccent({ themeAccent: value });
   const base = rgb(action);
-  function textAccent(appearance: ThemeAppearance) {
-    const backgrounds = surfaces[appearance].map(rgb);
+  function palette(appearance: ThemeAppearance) {
+    // Keep the hierarchy in the neutral bases; the accent only supplies a tint.
+    const dark = appearance === 'dark';
+    const backgrounds = dark
+      ? [mix(rgb('#121212'), base, .055), mix(rgb('#1b1b1b'), base, .075), mix(rgb('#242424'), base, .10)]
+      : [mix(rgb('#e9e9e9'), base, .025), white, mix(rgb('#e1e1e1'), base, .05)];
+    const edge = dark ? mix(rgb('#363636'), base, .13) : mix(rgb('#cccccc'), base, .08);
+    return { backgrounds, edge };
+  }
+  function textAccent(appearance: ThemeAppearance, backgrounds: RGB[]) {
     const endpoint = appearance === 'light' ? black : white;
     for (let step = 0; step < 100; step++) {
       const candidate = mix(base, endpoint, step / 100);
@@ -86,11 +92,27 @@ export function themeAccentProperties(value: string): Record<`--${string}`, stri
     }
     return asHex(endpoint);
   }
-  const light = textAccent('light'), dark = textAccent('dark');
+  function tokens(appearance: ThemeAppearance): Record<`--${string}`, string> {
+    const { backgrounds, edge } = palette(appearance);
+    const [background, surface, raised] = backgrounds.map(asHex);
+    const accent = textAccent(appearance, backgrounds);
+    return {
+      [`--app-bg-${appearance}`]: background,
+      [`--surface-${appearance}`]: surface,
+      [`--raised-${appearance}`]: raised,
+      [`--edge-${appearance}`]: asHex(edge),
+      [`--accent-${appearance}`]: accent,
+      [`--on-accent-${appearance}`]: accentForeground(accent),
+    };
+  }
+  // Keep the original pairs for the old Sport and Pop colors; custom accents derive their own flare.
+  const legacyFlare = action === ACCENT_PRESETS[0].hex ? ['#c6f43d', '#26cb8b']
+    : action === ACCENT_PRESETS[4].hex ? ['#ceb1ff', '#ff91d3'] : undefined;
   return {
     '--action': action, '--on-action': accentForeground(action),
-    '--accent-light': light, '--accent-dark': dark,
-    '--on-accent-light': accentForeground(light), '--on-accent-dark': accentForeground(dark),
+    '--home-hero-flare': legacyFlare?.[0] ?? action,
+    '--home-hero-secondary': legacyFlare?.[1] ?? 'var(--home-hero-hue-shift, var(--action))',
+    ...tokens('light'), ...tokens('dark'),
   };
 }
 

@@ -1,0 +1,108 @@
+.web-onboard.onboarding-wizard {
+  height: calc(100 * var(--app-vh));
+  min-height: 0;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  align-content: stretch;
+  gap: 8px;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+
+.onboarding-wizard .web-onboard-header { justify-content: flex-start; gap: 6px; }
+.onboarding-wizard .web-onboard-header .web-onboard-link { margin-inline-start: auto; font-size: .82rem; padding-inline: 5px; }
+.onboarding-wizard .web-onboard-header .icon-button { margin-inline-start: -8px; }
+.onboard-wizard-title { font-size: .9rem; font-weight: 750; }
+.onboard-wizard-progress { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .78rem; }
+.onboard-wizard-progress progress { flex: 1; min-width: 0; height: 8px; accent-color: var(--accent); }
+.onboard-wizard-content { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: 6px 4px 8px; margin-inline: -4px; }
+.onboard-wizard-controls { display: grid; gap: 12px; min-inline-size: 0; margin: 12px 0 0; padding: 0; border: 0; }
+.onboard-wizard-controls .training-preferences { gap: 2px; }
+.onboard-wizard-controls .aim-speed-control { gap: 2px; margin: 0; padding: 0; border: 0; }
+.onboard-wizard-controls .aim-speed-control .preference-row { min-height: 30px; }
+.onboard-wizard-controls .aim-speed-control .lens-settings-preview { margin-top: 6px; }
+.onboard-rank-choice { flex-wrap: wrap; }
+.onboard-wizard-controls p { margin: 0; }
+.onboard-wizard-content p, .onboard-preview small { color: var(--muted); font-size: .83rem; line-height: 1.4; }
+.onboard-wizard-footer { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; border-top: 1px solid var(--edge); padding-top: 8px; }
+.onboard-wizard-footer p { grid-column: 1 / -1; margin: 0; font-size: .85rem; }
+.onboard-wizard-footer .primary { min-height: 46px; padding: 6px 10px; }
+
+.onboard-preview {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: var(--card-radius);
+  background: var(--surface);
+}
+.onboard-preview strong { font-size: .9rem; }
+.onboard-device-state { gap: 3px; border-inline-start-width: 4px; background: var(--raised); }
+.onboard-device-state[data-awake=true] { border-inline-start-color: var(--accent); background: var(--surface); }
+.onboard-training-card { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+.onboard-training-card div { display: grid; gap: 3px; }
+.onboard-training-score { padding: 5px 10px; border-radius: 12px; background: var(--action); color: var(--on-action); font-weight: 800; }
+.onboard-banner-example { display: grid; gap: 3px; padding: 8px 10px; border-radius: 10px; background: var(--raised); }
+.onboard-banner-example[data-mode="immediate"] { border-inline-start: 3px solid var(--accent); }
+.onboard-banner-example[data-mode="deferred"] { border-inline-start: 3px dashed var(--accent); }
+.onboard-fatigue-groups, .onboard-spread { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: center; }
+.onboard-fatigue-groups > div, .onboard-spread > div { display: grid; gap: 3px; }
+.onboard-fatigue-groups > div { justify-items: center; color: var(--muted); font-size: .78rem; text-align: center; }
+.onboard-group-plot { display: block; width: min(100%, 94px); justify-self: center; }
+.onboard-group-ring { fill: none; stroke: var(--edge); }
+.onboard-group-hit { fill: var(--ink); }
+.onboard-group-measure { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 2; }
+
+.onboard-motion-demo { display: grid; justify-items: center; gap: 10px; position: relative; }
+.onboard-motion-target {
+  width: 62px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, #f4ce44 0 25%, #e44c43 26% 50%, #3295c7 51% 75%, #242a2c 76%);
+}
+.onboard-motion-cells { display: flex; gap: 6px; }
+.onboard-motion-cells span, .onboard-motion-flight {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 34px;
+  border-radius: 10px;
+  background: #f4ce44;
+  color: #141810;
+  font-weight: 800;
+}
+.onboard-motion-flight { position: absolute; top: 14px; left: calc(50% - 18px); pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .onboard-motion-flight { animation: onboard-score-flight 1.5s cubic-bezier(.24,.12,.28,1) both; }
+  .onboard-motion-demo[data-flight="true"] .onboard-motion-cells span:last-child { animation: onboard-score-land 1.5s both; }
+  .onboard-motion-demo[data-celebration="true"] .onboard-motion-cells { animation: onboard-clean-series .42s ease-in-out; }
+  .onboard-motion-demo[data-flight="true"][data-celebration="true"] .onboard-motion-cells { animation-delay: 1.5s; }
+}
+@keyframes onboard-score-flight {
+  0% { transform: translate(0, 0); }
+  65% { transform: translate(56px, 30px); opacity: 1; }
+  99% { transform: translate(42px, 58px); opacity: 1; }
+  100% { transform: translate(42px, 58px); opacity: 0; }
+}
+@keyframes onboard-score-land { 0%, 99% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes onboard-clean-series {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); filter: brightness(1.13); }
+}
+@media (max-height: 400px) {
+  .web-onboard.onboarding-wizard { height: auto; grid-template-rows: auto; align-content: start; }
+  .onboard-wizard-content { overflow: visible; }
+}
+
+.onboard-wizard-progress .onboard-wizard-segments { gap: 4px; }
+.onboard-wizard-content .web-onboard-copy p { margin: 0; font-size: .84rem; }
+.onboard-wizard-controls { gap: 14px; }
+.onboard-wizard-controls .training-preferences {
+  padding: 4px 12px; border: 1px solid var(--edge); border-radius: var(--card-radius); background: var(--surface);
+}
+.onboard-wizard-controls .aim-speed-control .training-preferences { padding: 0; border: 0; background: none; }
+.onboard-training-card { display: grid; grid-template-columns: minmax(0,1fr) minmax(70px,.64fr); padding: 14px; }
+.onboard-training-card .onboard-face-illustration { width: min(100%, 108px); }
+.onboard-training-score { padding: 0; background: none; color: var(--ink); font-size: 1.95rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.onboard-training-score > small { font-size: .95rem; }
+.onboard-preview-heading { display: grid; gap: 4px; }
+.onboard-notice-example-name { font-size: .95rem; font-weight: 750; }
+.onboard-wizard-footer > .web-onboard-link { font-size: .82rem; color: var(--muted); }

@@ -5,7 +5,48 @@ import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 import { appendShot, applyConditions, completePractice, emptyPractice } from '../src/practice.ts';
 import { conditionsKey } from '../src/composite-scoring.ts';
 import { DEFAULT_PREFERENCES } from '../src/preferences.ts';
-import { ACCENT_PRESETS } from '../src/web-theme.ts';
+import { ACCENT_PRESETS, themeAccentProperties } from '../src/web-theme.ts';
+
+function rgbCss(hex: string) {
+  return `rgb(${hex.slice(1).match(/../g)!.map(part => Number.parseInt(part, 16)).join(', ')})`;
+}
+
+for (const state of ['usual', 'resume'] as const) {
+  test(`home card gradient follows lavender and lime in both appearances (${state})`, async ({ browser, baseURL }) => {
+    const gradients = new Set<string>();
+    for (const themeMode of ['dark', 'light'] as const) {
+      for (const themeAccent of [ACCENT_PRESETS[4].hex, ACCENT_PRESETS[0].hex]) {
+        const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 800 } });
+        try {
+          await page.addInitScript(({ preferences, practice, paused }) => {
+            localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+            if (paused) localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries: [
+              { id: 'gradient-paused', localDate: '2026-12-09', startedAt: '2026-12-09T01:00:00Z', paused: true, practice },
+            ] }));
+          }, { preferences: { ...DEFAULT_PREFERENCES, onboardingSeen: true, themeMode, themeAccent }, practice: emptyPractice(), paused: state === 'resume' });
+          await page.goto('./');
+          const hero = page.getByTestId('home-hero');
+          await expect(hero).toContainText(state === 'resume' ? 'Продолжим тренировку?' : 'Привычная тренировка');
+          await expect(hero).toHaveCSS('background-image', /^radial-gradient\(/);
+          const { backgroundImage, secondary } = await hero.evaluate(node => {
+            const css = getComputedStyle(node);
+            return { backgroundImage: css.backgroundImage, secondary: css.getPropertyValue('--home-hero-secondary').trim() };
+          });
+          expect(backgroundImage.match(/radial-gradient\(/g)).toHaveLength(3);
+          expect(secondary).toBe(themeAccent === ACCENT_PRESETS[4].hex ? '#ff91d3' : '#26cb8b');
+          gradients.add(backgroundImage);
+          const button = hero.getByTestId('home-start-training');
+          await expect(button).toHaveCSS('background-image', 'none');
+          await expect(button).toHaveCSS('background-color', rgbCss(themeMode === 'light'
+            ? themeAccentProperties(themeAccent)['--accent-light'] : themeAccent));
+        } finally {
+          await page.close();
+        }
+      }
+    }
+    expect(gradients.size).toBe(4);
+  });
+}
 
 test('appearance changes and reloads independently of score colors on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
@@ -28,7 +69,7 @@ test('appearance changes and reloads independently of score colors on a narrow s
 
   const root = page.locator('html');
   await expect(root).toHaveAttribute('data-theme-appearance', 'dark');
-  await expect(root).toHaveCSS('background-color', 'rgb(16, 22, 16)');
+  await expect(root).toHaveCSS('background-color', rgbCss(themeAccentProperties(ACCENT_PRESETS[4].hex)['--app-bg-dark']));
   const settings = page.getByTestId('open-settings');
   await expect(settings).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(settings).toHaveCSS('border-top-width', '0px');
@@ -108,7 +149,7 @@ test('appearance changes and reloads independently of score colors on a narrow s
   await expect(toggle).not.toBeChecked();
   await expect(system).toHaveCount(0);
   await expect(root).toHaveAttribute('data-theme-appearance', 'light');
-  await expect(root).toHaveCSS('background-color', 'rgb(244, 246, 241)');
+  await expect(root).toHaveCSS('background-color', rgbCss(themeAccentProperties('#026853')['--app-bg-light']));
   if (supportsTransition) await expect(root).toHaveAttribute('data-test-theme-reveals', '1');
   await expect.poll(() => root.evaluate(node => node.hasAttribute('data-theme-reveal'))).toBe(false);
   await toggle.click();
@@ -143,11 +184,13 @@ test('appearance changes and reloads independently of score colors on a narrow s
   const animations = page.getByRole('switch', { name: 'Анимации' });
   const flight = page.getByRole('switch', { name: 'Полёт оценки' });
   await expect(flight.locator('span')).toHaveCSS('transition-duration', '0.22s');
+  await flight.click();
+  await expect(flight).not.toBeChecked();
   await expect(animations).toBeChecked();
   await animations.click();
   await expect(animations).not.toBeChecked();
   await expect(flight.locator('span')).toHaveCSS('transition-duration', '0s');
-  await flight.click();
+  await expect(flight).toBeDisabled();
   await expect(flight).not.toBeChecked();
   await expect(flight.locator('span')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
@@ -477,12 +520,45 @@ test('training notes retain historical condition labels and new notes use traini
   expect(saved[1]).not.toHaveProperty('conditionKey');
 });
 
+test('training duration uses the first and last shot inputs, not opening or finishing', async ({ page }) => {
+  const opened = '2026-12-05T09:00:00.000Z';
+  await page.clock.setFixedTime(new Date(opened));
+  await page.goto('./');
+  await openTraining(page);
+  const diary = async () => (await readDiary(page)).entries[0];
+  const count = async () => (await diary()).practice.rounds.flatMap(round => round.series).flatMap(series => series.shots).length;
+  await page.clock.setFixedTime(new Date('2026-12-07T01:00:00Z'));
+  await page.getByRole('button', { name: 'Отметить промах' }).click();
+  await expect.poll(count).toBe(1);
+  await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+  await expect.poll(count).toBe(0);
+  const firstRetained = '2026-12-08T02:00:00.000Z';
+  await page.clock.setFixedTime(new Date(firstRetained));
+  await page.getByTestId('target').click();
+  await expect.poll(count).toBe(1);
+  await page.clock.setFixedTime(new Date('2026-12-08T02:02:00Z'));
+  await page.getByRole('button', { name: 'Отметить промах' }).click();
+  await expect.poll(count).toBe(2);
+  await page.clock.setFixedTime(new Date('2026-12-08T08:02:00Z'));
+  await page.getByRole('button', { name: 'Завершить тренировку' }).click();
+  await page.getByTestId('training-confirm').click();
+  await expect(page.getByTestId('report-training-time')).toHaveText('2 мин');
+  await expect(page.getByTestId('report-training-start')).toHaveAttribute('datetime', firstRetained);
+  const saved = await diary();
+  expect(saved).toMatchObject({ createdAt: opened, startedAt: firstRetained,
+    trainingTime: { endedAt: '2026-12-08T02:02:00.000Z', closedMs: 120_000 } });
+  for (const shot of saved.practice.rounds.flatMap(round => round.series).flatMap(series => series.shots)) {
+    expect(shot).not.toHaveProperty('timing');
+  }
+});
+
 test('training duration survives reload and continuation excludes the time after completion', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-11T10:00:00Z'));
   await page.goto('./');
   await openTraining(page);
   await page.getByTestId('target').click();
   await page.clock.setFixedTime(new Date('2026-11-11T10:01:00Z'));
+  await page.getByRole('button', { name: 'Отметить промах' }).click();
   await page.getByRole('button', { name: 'Завершить тренировку' }).click();
   await page.getByTestId('training-confirm').click();
   await expect(page.getByTestId('report-result').getByTestId('report-training-time')).toHaveText('1 мин');
@@ -494,8 +570,8 @@ test('training duration survives reload and continuation excludes the time after
   await page.getByTestId('session-resume').click();
   await expect(page.getByRole('dialog', { name: 'Продолжить тренировку?' })).toBeVisible();
   await page.getByTestId('session-resume-confirm').click();
-  await page.getByTestId('target').click();
   await page.clock.setFixedTime(new Date('2026-11-11T11:02:00Z'));
+  await page.getByTestId('target').click();
   await page.getByRole('button', { name: 'Завершить тренировку' }).click();
   await page.getByTestId('training-confirm').click();
   await expect(page.getByTestId('report-training-time')).toHaveText('3 мин');
@@ -547,4 +623,43 @@ test('series notes survive reload and are searchable in history', async ({ page 
   await page.locator('[data-testid^="report-end-"]').first().click();
   await page.getByRole('button', { name: 'Заметки серии' }).click();
   await expect(page.getByTestId('note-item')).toContainText('Плечо расслаблено');
+});
+
+
+test('light home separates cards from the page and month captions from days', async ({ browser, baseURL }) => {
+  const entries = [1, 2, 3].map((day, index) => {
+    const localDate = `2026-0${index === 0 ? 1 : 2}-0${day}`;
+    const date = localDate + 'T11:00:00Z';
+    const practice = completePractice(appendShot(emptyPractice(), { code: '10', points: 10, point: { x: 0, y: 0 } }), date);
+    return { id: 'light-surface-' + index, startedAt: date, localDate, practice };
+  });
+  for (const themeAccent of [ACCENT_PRESETS[2].hex, ACCENT_PRESETS[4].hex, ACCENT_PRESETS[0].hex, '#ffffff', '#112954']) {
+    const page = await browser.newPage({ baseURL, viewport: { width: 360, height: 800 } });
+    try {
+      await page.addInitScript(({ entries, preferences }) => {
+        localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries }));
+        localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+      }, { entries, preferences: { ...DEFAULT_PREFERENCES, onboardingSeen: true, themeMode: 'light', themeAccent } });
+      await page.goto('./');
+      const root = page.locator('html');
+      const palette = themeAccentProperties(themeAccent);
+      await expect(root).toHaveAttribute('data-theme-appearance', 'light');
+      const surface = page.getByTestId('home-week');
+      await expect(surface).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      await expect(surface).not.toHaveCSS('box-shadow', 'none');
+      await expect(root).toHaveCSS('background-color', rgbCss(palette['--app-bg-light']));
+      expect(Math.max(...palette['--app-bg-light'].slice(1).match(/../g)!.map(x => parseInt(x, 16)))).toBeLessThan(242);
+      await expect(page.getByTestId('home-start-training')).toHaveCSS('background-color', rgbCss(palette['--accent-light']));
+      await expect(page.getByTestId('home-start-training')).toHaveCSS('color', rgbCss(palette['--on-accent-light']));
+      await expect(page.getByTestId('home-hero')).toHaveCSS('background-image', /^radial-gradient/);
+      const geometry = await surface.evaluate(node => ({
+        monthBottom: Math.max(...Array.from(node.querySelectorAll('.journal-timeline-month > span'), n => n.getBoundingClientRect().bottom)),
+        dayTop: Math.min(...Array.from(node.querySelectorAll('.journal-timeline-point time'), n => n.getBoundingClientRect().top)),
+        innerOverflow: node.scrollWidth - node.clientWidth,
+      }));
+      expect(geometry.monthBottom).toBeLessThanOrEqual(geometry.dayTop);
+      expect(geometry.innerOverflow).toBeLessThanOrEqual(1);
+      if (themeAccent === ACCENT_PRESETS[2].hex) await page.screenshot({ path: '../.tools/light-home-polish.png' });
+    } finally { await page.close(); }
+  }
 });

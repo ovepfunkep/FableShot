@@ -36,7 +36,11 @@ test('demo smoke uses the real local UI, retains edits and makes no external req
   await page.getByTestId('nav-home').click();
   await expect(page.getByTestId('home-group-room')).toHaveCount(0);
   await page.getByTestId('open-settings').click();
-  await expect(page.getByTestId('settings-notifications')).toHaveCount(0);
+  await page.getByTestId('settings-notifications').click();
+  await expect(page.getByTestId('setting-achievement-notices')).toContainText('Выключены');
+  await expect(page.getByTestId('setting-fatigue-warnings')).toBeVisible();
+  await expect(page.getByTestId('settings-screen')).not.toContainText('Обновления приложения');
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await page.getByTestId('settings-data').click();
   await expect(page.getByTestId('settings-archive')).toHaveCount(0);
   const integrationState = await page.evaluate(async () => {

@@ -1,4 +1,5 @@
 import { appStorage } from './app-storage.ts';
+import { validPracticeDisplay } from './practice-ui-settings.ts';
 import { isImportSource, isLocalDate } from './import-source.ts';
 import { isTournamentList } from './tournaments.ts';
 import type { Tournament } from './tournaments.ts';
@@ -122,6 +123,7 @@ function isRound(value: unknown, legacy = false): value is Round {
 function isPractice(value: unknown, legacy = false): value is Practice {
   if (value === null || typeof value !== 'object') return false;
   const { rounds, savedAt, nextId, roundRule, techniqueUses, techniqueReflections, numberedArrows, progressBaselines } = value as Partial<Practice>;
+  if (!validPracticeDisplay(value as Partial<Practice>)) return false;
   if (numberedArrows != null && typeof numberedArrows !== 'boolean') return false;
   if (techniqueUses !== undefined && (!Array.isArray(techniqueUses) || techniqueUses.length > 10_000 ||
     !Array.from(techniqueUses).every(use => use && typeof use === 'object' && Number.isSafeInteger(use.seriesId) &&

@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { accentForeground, DEFAULT_THEME_ACCENT, isThemeAccent } from './web-theme.ts';
 import { appStorage } from './app-storage.ts';
 import type { CSSProperties, ReactNode, PointerEvent as ReactPointerEvent } from 'react';
 import { DEFAULT_TARGET, getTargetProfile, isOnTargetInput, lineCutScore, markTargetPoint, MISS_RING_WIDTH, outerRadius, scorePoint, shaftRadius, spotOffsets, spotPoint, targetInput, zoneColor } from './target.ts';
 import type { Point, Shot, TargetSpec, TargetSpot } from './target.ts';
 import { clampTargetZoom, MAX_TARGET_ZOOM, MovableTargetZoom, TargetZoom } from './TargetZoom.tsx';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
-import { AIM_SPEED_SETTING, DEFAULT_SHOT_MOTION_STYLE, LENS_ZOOM_SETTING } from './preferences.ts';
+import { AIM_SPEED_SETTING, DEFAULT_SHOT_MOTION_STYLE, LENS_ZOOM_SETTING, lensShaftGuideScale } from './preferences.ts';
+import type { LensShaftGuide, TrainingPreferences } from './preferences.ts';
 import type { ShotMotionEvent } from './ShotMotion.tsx';
 import { Icon } from './TrainingChrome.tsx';
 
@@ -90,8 +92,42 @@ function paintFace(ctx: CanvasRenderingContext2D, center: Point, radius: number,
   }
 }
 
+function paintWithSelection(selectedIndex: number | null | undefined, paint: (color: string) => void) {
+  if (selectedIndex == null) {
+    paint(DEFAULT_THEME_ACCENT);
+    return;
+  }
+  const root = document.documentElement;
+  const readColor = () => {
+    const value = root.style.getPropertyValue('--action').trim();
+    return isThemeAccent(value) ? value : DEFAULT_THEME_ACCENT;
+  };
+  let color = readColor();
+  paint(color);
+  // Canvas doesn't repaint itself when the CSS tokens change.
+  const observer = new MutationObserver(() => {
+    const next = readColor();
+    if (next !== color) {
+      color = next;
+      paint(color);
+    }
+  });
+  observer.observe(root, { attributes: true, attributeFilter: ['style'] });
+  return () => observer.disconnect();
+}
+
+function strokeSelection(ctx: CanvasRenderingContext2D, color: string) {
+  ctx.strokeStyle = accentForeground(color);
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+}
+
 function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: number, spec: TargetSpec,
-  shots: readonly (Shot | null)[], selectedIndex?: number | null, realArrowDiameter = spec.shaftDiameterMm, neutralMarks = false) {
+  shots: readonly (Shot | null)[], selectedIndex?: number | null, realArrowDiameter = spec.shaftDiameterMm,
+  neutralMarks = false, selectionColor: string = DEFAULT_THEME_ACCENT) {
   const profile = getTargetProfile(spec.profileId)!;
   for (const offset of spotOffsets(profile)) paintFace(ctx, { x: center.x, y: center.y + offset * radius }, radius, spec, true);
 
@@ -106,9 +142,7 @@ function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: numbe
       const footprint = radius * realArrowDiameter / spec.diameterMm;
       if (selected) {
         circle(ctx, x, y, Math.max(8, footprint + 3));
-        ctx.strokeStyle = '#c6f43d';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        strokeSelection(ctx, selectionColor);
       }
       circle(ctx, x, y, footprint);
       ctx.fillStyle = '#14200d';
@@ -130,9 +164,12 @@ function paintSeries(ctx: CanvasRenderingContext2D, center: Point, radius: numbe
     circle(ctx, x, y, 9);
     ctx.fillStyle = shot.missPoint ? '#536052' : '#14200d';
     ctx.fill();
-    ctx.lineWidth = selected ? 3 : 2;
-    ctx.strokeStyle = selected ? '#c6f43d' : '#fff';
-    ctx.stroke();
+    if (selected) strokeSelection(ctx, selectionColor);
+    else {
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+    }
     if (lineCut) paintShaftDiamond(ctx, x, y, 7, shot.points);
     ctx.fillStyle = lineCut && (shot.points <= 2 || shot.points >= 5) ? '#14200d' : '#fff';
     ctx.font = lineCut ? '700 9px system-ui' : '700 11px system-ui';
@@ -169,13 +206,15 @@ export function TargetPreview({ profileId }: { profileId: string }) {
   return <canvas ref={canvas} className="target-preview" aria-hidden="true" />;
 }
 
-function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter }: {
+type AimPreferences = Pick<TrainingPreferences, 'aimSpeedPercent' | 'lensZoomPercent' | 'slowAimOnRing'>;
+
+function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter, lensShaftGuide, preferences }: {
   aim: Aim; baseRadius: number; spec: TargetSpec; shots: readonly (Shot | null)[];
-  selectedIndex?: number | null; realArrowDiameter?: number;
+  selectedIndex?: number | null; realArrowDiameter?: number; lensShaftGuide?: LensShaftGuide;
+  preferences: Pick<TrainingPreferences, 'lensZoomPercent' | 'hideScores'>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const hit = isOnTargetInput(aim.point, spec) ? scorePoint(aim.point, spec) : { code: '—', points: 0 };
-  const { preferences } = useTrainingPreferences();
   const scale = Number(document.documentElement.style.getPropertyValue('--app-scale')) || 1;
   const fit = Math.max(.1, Math.min(1, (window.innerWidth / scale - 18) / LENS_WIDTH,
     (window.innerHeight / scale - 54) / LENS_HEIGHT));
@@ -183,12 +222,25 @@ function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter }
   const height = LENS_HEIGHT * fit;
   const radius = baseRadius * (preferences.lensZoomPercent ?? LENS_ZOOM_SETTING.default) / 100 / scale;
   const shaft = radius * shaftRadius(spec);
-  useLayoutEffect(() => {
+  const guideScale = lensShaftGuideScale(lensShaftGuide);
+  useLayoutEffect(() => paintWithSelection(selectedIndex, selectionColor => {
     const ctx = canvas.current && canvasContext(canvas.current, width, height);
     if (!ctx) return;
     const point = spotPoint(aim.point, aim.spot);
     const center = { x: width / 2 - point.x * radius, y: height / 2 - point.y * radius };
-    paintSeries(ctx, center, radius, spec, shots, selectedIndex, realArrowDiameter, preferences.hideScores);
+    paintSeries(ctx, center, radius, spec, shots, selectedIndex, realArrowDiameter, preferences.hideScores, selectionColor);
+    if (guideScale > 1) {
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      circle(ctx, width / 2, height / 2, shaft * guideScale);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#152016';
+      ctx.stroke();
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.restore();
+    }
     circle(ctx, width / 2, height / 2, shaft);
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#152016';
@@ -196,25 +248,27 @@ function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter }
     ctx.lineWidth = 1.3;
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-  }, [aim, radius, shaft, spec, shots, selectedIndex, realArrowDiameter, width, height, preferences.hideScores]);
+  }), [aim, radius, shaft, guideScale, spec, shots, selectedIndex, realArrowDiameter, width, height, preferences.hideScores]);
   const left = clamp(aim.screen.x / scale - width / 2 - 1, 8, Math.max(8, window.innerWidth / scale - width - 10));
   const top = Math.max(8, aim.screen.y / scale - height - 28);
   const zone = zoneColor(hit.points);
   const color = hit.points <= 4 ? '#edf5ed' : hit.points <= 6 ? '#76d2ff' : hit.points <= 8 ? '#ff8d7d' : zone;
   const scoreStyle = { '--lens-zone': zone, color, fontSize: width * .125 } as CSSProperties;
-  return <div className="lens" data-testid="lens" aria-hidden="true" style={{ left, top, width: width + 2 }}>
+  return <div className="lens" data-testid="lens" data-shaft-guide-scale={guideScale}
+    data-lens-zoom={preferences.lensZoomPercent ?? LENS_ZOOM_SETTING.default} aria-hidden="true" style={{ left, top, width: width + 2 }}>
     <canvas ref={canvas} className="lens-canvas" style={{ height }} />
     {!preferences.hideScores && <div className="lens-score" style={scoreStyle}><strong>{hit.code}</strong></div>}
   </div>;
 }
 
-export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBlockedTap, onOpenLensSettings, panOnly = false, spec = DEFAULT_TARGET, zoomScope, realArrowDiameter, feedback, removed, showZoom = true, spotNavigation, onOpenGuide, highlightGuide = false, accessory }: {
+export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBlockedTap, onOpenLensSettings, panOnly = false, spec = DEFAULT_TARGET, zoomScope, realArrowDiameter, lensShaftGuide, feedback, removed, showZoom = true, spotNavigation, onOpenGuide, highlightGuide = false, accessory, aimPreferences }: {
   shots: readonly (Shot | null)[]; inputEnabled: boolean; onShot: (shot: Shot, screenPoint: Point) => void;
   selectedIndex?: number | null; onBlockedTap?: () => void; onOpenLensSettings?: () => void;
   spec?: TargetSpec;
   panOnly?: boolean;
   zoomScope?: ZoomScope;
   realArrowDiameter?: number;
+  lensShaftGuide?: LensShaftGuide;
   feedback?: ShotMotionEvent;
   removed?: { id: number; shot: Shot };
   showZoom?: boolean;
@@ -222,8 +276,10 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
   onOpenGuide?: () => void;
   highlightGuide?: boolean;
   accessory?: ReactNode;
+  aimPreferences?: AimPreferences;
 }) {
-  const { preferences } = useTrainingPreferences();
+  const { preferences: storedPreferences } = useTrainingPreferences();
+  const preferences = { ...storedPreferences, ...aimPreferences };
   const aimSpeed = AIM_SPEED * (preferences.aimSpeedPercent ?? AIM_SPEED_SETTING.default) / 100;
   const surface = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -282,14 +338,14 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
     };
   }, []);
 
-  useLayoutEffect(() => {
+  useLayoutEffect(() => paintWithSelection(selectedIndex, selectionColor => {
     if (!size.width || !size.height || !canvas.current) return;
     const ctx = canvasContext(canvas.current, size.width, size.height);
     if (!ctx) return;
     const radius = baseRadius * view.zoom;
     const center = { x: size.width / 2 + view.x, y: size.height / 2 + view.y };
-    paintSeries(ctx, center, radius, spec, shots, selectedIndex, realArrowDiameter, preferences.hideScores);
-  }, [size, view, shots, selectedIndex, spec, realArrowDiameter, baseRadius, preferences.hideScores]);
+    paintSeries(ctx, center, radius, spec, shots, selectedIndex, realArrowDiameter, preferences.hideScores, selectionColor);
+  }), [size, view, shots, selectedIndex, spec, realArrowDiameter, baseRadius, preferences.hideScores]);
 
   function changeView(zoom: number, x: number, y: number) {
     const limit = baseRadius * (panOnly || movedManually.current || focusedView.current ? zoom : zoom - 1);
@@ -567,6 +623,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
   const goldFlash = feedback?.points === 10 && (feedback.firstTen || (preferences.shotMotionStyle ?? DEFAULT_SHOT_MOTION_STYLE) === 'cards');
   return <section className="target-stage" aria-label="Отметка попаданий">
     <div ref={surface} className="target-surface" data-testid="target" data-target-profile={spec.profileId} data-focused-spot={focusedSpot ?? undefined}
+      data-slow-aim={aimPreferences ? preferences.slowAimOnRing !== false : undefined}
       onPointerDown={start} onPointerMove={move} onPointerUp={event => end(event, true)}
       onPointerCancel={event => end(event, false)} onLostPointerCapture={event => end(event, false)}>
       <canvas ref={canvas} role="img" aria-label="Мишень для отметки попаданий" />
@@ -587,11 +644,13 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
     </div>}
     {accessory}
     {aim && inputEnabled && !panOnly && <Lens aim={aim} baseRadius={baseRadius * view.zoom} spec={spec} shots={shots}
-      selectedIndex={selectedIndex} realArrowDiameter={realArrowDiameter} />}
+      selectedIndex={selectedIndex} realArrowDiameter={realArrowDiameter} lensShaftGuide={lensShaftGuide} preferences={preferences} />}
   </section>;
 }
 
-export function LensTestTarget({ onAchievement }: { onAchievement?: (id: 'APP12' | 'APP14') => void } = {}) {
+export function LensTestTarget({ onAchievement, lensShaftGuide, aimPreferences }: {
+  onAchievement?: (id: 'APP12' | 'APP14') => void; lensShaftGuide?: LensShaftGuide; aimPreferences?: AimPreferences;
+} = {}) {
   const { preferences } = useTrainingPreferences();
   const initial = useRef({ speed: preferences.aimSpeedPercent, zoom: preferences.lensZoomPercent });
   const trail = useRef<number[]>([]);
@@ -599,11 +658,12 @@ export function LensTestTarget({ onAchievement }: { onAchievement?: (id: 'APP12'
   return <section className="lens-settings-preview" aria-label="Тестовая мишень" data-testid="lens-settings-preview">
     <h2>Тестовая мишень</h2>
     <p>Удерживай и веди палец, чтобы проверить лупу. Пробные попадания видны только здесь.</p>
-    <TargetBoard shots={shots} inputEnabled showZoom={false} onShot={shot => {
+    <TargetBoard shots={shots} inputEnabled showZoom={false} lensShaftGuide={lensShaftGuide} aimPreferences={aimPreferences} onShot={shot => {
       setShots([shot]);
-      if (initial.current.speed !== preferences.aimSpeedPercent || initial.current.zoom !== preferences.lensZoomPercent) onAchievement?.('APP12');
+      if (!onAchievement) return;
+      if (initial.current.speed !== preferences.aimSpeedPercent || initial.current.zoom !== preferences.lensZoomPercent) onAchievement('APP12');
       trail.current = [...trail.current.slice(-2), shot.points];
-      if (trail.current.join(',') === '10,9,10') onAchievement?.('APP14');
+      if (trail.current.join(',') === '10,9,10') onAchievement('APP14');
     }} />
   </section>;
 }

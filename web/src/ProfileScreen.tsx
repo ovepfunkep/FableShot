@@ -42,7 +42,6 @@ export function ProfileScreen({ entries, grants, onBack, onRanks, onAchievements
     categoryRow.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
   }, [focusRankCategory]);
   const base = preferences.shootingBaseMinutes ?? 0;
-  const showEarned = preferences.showAchievementNotices !== false;
   const recorded = entries.reduce((sum, item) => sum + (item.trainingTime?.closedMs ?? 0), 0);
   const arrows = entries.reduce((count, item) => count + item.practice.rounds.reduce((total, round) =>
     total + round.series.reduce((sum, series) => sum + series.shots.length, 0), 0), 0);
@@ -99,7 +98,7 @@ export function ProfileScreen({ entries, grants, onBack, onRanks, onAchievements
       </>}
       {statisticVisible(preferences, 'records') && <button type="button" className="primary profile-primary"
         data-testid="profile-personal-records" onClick={onRecords}><Icon name="stats" />Мои рекорды</button>}
-      <ProfileAchievements grants={grants} showEarned={showEarned} onOpen={onAchievements} />
+      <ProfileAchievements grants={grants} onOpen={onAchievements} />
       <button type="button" className="profile-panel profile-metric" onClick={onTournaments}>
         <Icon name="trophy" /><div><strong>{tournamentCount}</strong><span>Турниры</span></div><Icon name="right" />
       </button>

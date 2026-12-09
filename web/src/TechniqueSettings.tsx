@@ -58,7 +58,6 @@ export function useTechniqueSettings(): SettingsState {
 }
 
 const controls = [
-  { key: 'techniqueFocus', title: 'Фокус над мишенью', description: 'Показывать выбранные подсказки прямо во время стрельбы. Памятка и история сохраняются.', testId: 'setting-technique-focus' },
   { key: 'techniqueReflection', title: 'Заметки о технике в разборе', description: 'После тренировки можно записать, что получилось и что обсудить с тренером.', testId: 'setting-technique-reflection' },
 ] as const;
 
@@ -75,16 +74,4 @@ export function TechniqueDisplayControls() {
       <button type="button" onClick={retry}>Повторить чтение</button>
     </div>}
   </section>;
-}
-
-export function ConditionsFocusControl() {
-  const { settings, error, canUpdate, update, retry } = useTechniqueSettings();
-  return <>
-    <label className="technique-display-row">
-      <input type="checkbox" checked={settings.techniqueFocus} disabled={!canUpdate}
-        onChange={event => update({ ...settings, techniqueFocus: event.currentTarget.checked })} />
-      <span>Отображать фокус тренировки</span>
-    </label>
-    {error && <div role="alert">{error} <button type="button" onClick={retry}>Повторить чтение</button></div>}
-  </>;
 }

@@ -313,7 +313,7 @@ export function JournalHome({ active, paused, recent, notes, conditions, needsEq
   const tournament = upcomingTournament(tournaments, today, activeId);
 
   return <div className="journal-home" data-testid="home-screen">
-    <section className="journal-home-hero" data-testid="home-hero">
+    <section className="journal-home-hero" data-active={active} data-testid="home-hero">
       <p className="journal-home-eyebrow" hidden>{active ? 'В процессе' : 'Время для себя'}</p>
       <h2>{active ? 'Продолжим тренировку?' : 'Привычная тренировка'}</h2>
       <HomeConditions conditions={conditions} onEquipment={onEquipment} />

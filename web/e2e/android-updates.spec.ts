@@ -76,6 +76,7 @@ test('Android rechecks when Home becomes active and opens release notes or the A
   await expect.poll(() => checks).toBe(3);
 
   await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-help').click();
   await page.getByTestId('settings-about').click();
   const manual = page.getByRole('button', { name: 'Проверить обновления' });
   await expect(manual).toBeVisible();
@@ -159,10 +160,82 @@ test('release notifications are optional and open verified notes after returning
   await openSettingsCategory(page, 'help', 'settings-onboarding');
   await page.getByTestId('settings-onboarding').click();
   await page.getByTestId('onboard-open-preferences').click();
+  for (let step = 0; step < 5; step++) await page.getByTestId('onboard-next-step').click();
   const onboardPush = page.getByRole('switch', { name: 'Уведомления об обновлениях' });
   await expect(onboardPush).toHaveAttribute('aria-checked', 'false');
   await onboardPush.click();
   await page.getByTestId('onboard-save-preferences').click();
   await expect(page.getByTestId('onboarding-screen')).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('push-enabled'))).toBe('true');
+});
+
+test('wizard device controls use read-only status, defer writes and can retry a failed save', async ({ page }) => {
+  await page.addInitScript(() => {
+    const preferenceKey = 'app.fableshot.training-preferences.v1';
+    localStorage.removeItem(preferenceKey);
+    const methods = (names: string[]) => names.map(name => ({ name, rtype: 'promise' }));
+    Object.assign(window, { androidBridge: {}, Capacitor: {
+      PluginHeaders: [
+        { name: 'TrainingWindow', methods: methods(['setActive', 'longPressFeedback']) },
+        { name: 'AppScale', methods: [...methods(['apply', 'removeListener']), { name: 'addListener', rtype: 'callback' }] },
+        { name: 'DriveAuthorization', methods: methods(['authorize']) },
+        { name: 'ReleasePush', methods: methods(['getStatus', 'requestDefaultPermission', 'setEnabled', 'pendingRelease', 'acknowledge']) },
+      ],
+      nativeCallback: () => 'scale-listener',
+      nativePromise: async (_plugin: string, method: string, options: { enabled?: boolean; readOnly?: boolean; followSystem?: boolean }) => {
+        const storage = sessionStorage;
+        if (method === 'apply') return { layoutZoom: options.followSystem ? 1 : .8 };
+        if (method === 'authorize' || method === 'requestDefaultPermission' || method === 'longPressFeedback') storage.setItem(method, 'called');
+        if (method === 'getStatus') storage.setItem('status-read-only', String(options.readOnly));
+        if (method === 'setEnabled') {
+          if (!storage.getItem('push-save-attempt')) {
+            storage.setItem('push-save-attempt', 'failed');
+            throw new Error('Временная ошибка');
+          }
+          storage.setItem('push-enabled', String(options.enabled));
+        }
+        return { available: true, enabled: storage.getItem('push-enabled') === 'true', allowed: true };
+      },
+    } });
+  });
+  await page.goto('./');
+  await page.getByTestId('onboard-start').click();
+  const scale = () => page.locator('html').evaluate(root => getComputedStyle(root).zoom);
+  await expect.poll(scale).toBe('0.8');
+  await page.getByTestId('setting-system-scale').click();
+  await expect.poll(scale).toBe('0.8');
+  for (let step = 0; step < 2; step++) await page.getByTestId('onboard-next-step').click();
+  await page.getByTestId('setting-haptics').click();
+  expect(await page.evaluate(() => sessionStorage.getItem('longPressFeedback'))).toBeNull();
+  await page.getByRole('button', { name: 'Проверить вибрацию' }).click();
+  expect(await page.evaluate(() => sessionStorage.getItem('longPressFeedback'))).toBe('called');
+  for (let step = 2; step < 5; step++) await page.getByTestId('onboard-next-step').click();
+  await expect(page.getByTestId('setting-training-lock-screen')).toBeChecked();
+  const releases = page.getByRole('switch', { name: 'Уведомления об обновлениях' });
+  const backup = page.getByRole('switch', { name: 'Автобэкап на Google Диск' });
+  await expect(releases).not.toBeChecked();
+  await expect(backup).toBeChecked();
+  await releases.click();
+  await backup.click();
+  await page.getByTestId('onboard-skip-step').click();
+  await expect(releases).not.toBeChecked();
+  await expect(backup).toBeChecked();
+  await releases.click();
+  await backup.click();
+  const deviceState = () => page.evaluate(() => ({
+    readOnly: sessionStorage.getItem('status-read-only'),
+    pushEnabled: sessionStorage.getItem('push-enabled'),
+    autoBackup: localStorage.getItem('app.fableshot.drive-backup.enabled'),
+    defaultPermission: sessionStorage.getItem('requestDefaultPermission'),
+    authorized: sessionStorage.getItem('authorize'),
+  }));
+  expect(await deviceState()).toEqual({ readOnly: 'true', pushEnabled: null, autoBackup: null, defaultPermission: null, authorized: null });
+  const save = page.getByTestId('onboard-save-preferences');
+  await save.click();
+  await expect(page.getByTestId('onboard-preferences').getByRole('alert')).toContainText('Не удалось сохранить уведомления об обновлениях');
+  expect(await deviceState()).toEqual({ readOnly: 'true', pushEnabled: null, autoBackup: null, defaultPermission: null, authorized: null });
+  await save.click();
+  await expect(page.getByTestId('start-training')).toBeVisible();
+  await expect.poll(scale).toBe('1');
+  expect(await deviceState()).toEqual({ readOnly: 'true', pushEnabled: 'true', autoBackup: 'false', defaultPermission: null, authorized: null });
 });

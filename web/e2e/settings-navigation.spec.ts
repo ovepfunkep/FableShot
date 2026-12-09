@@ -6,6 +6,7 @@ test('About links to public privacy and offers a Sber transfer', async ({ page }
   const homePolicy = page.getByTestId('home-screen').getByRole('link', { name: 'Политика конфиденциальности' });
   await expect(homePolicy).toHaveCount(0);
   await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-help').click();
   await page.getByTestId('settings-about').click();
   const aboutPolicy = page.getByRole('link', { name: 'Политика конфиденциальности' });
   await expect(aboutPolicy).toHaveAttribute('href', /\/privacy\.html$/);
@@ -24,8 +25,29 @@ test('motion settings keep the global toggle and omit the individual shot style'
   await page.getByTestId('open-settings').click();
   await page.getByTestId('settings-motion').click();
   await expect(page.getByText('Анимация попаданий', { exact: true })).toHaveCount(0);
-  await page.getByTestId('setting-animations').click();
-  await expect(page.getByTestId('setting-animations')).toHaveAttribute('aria-checked','false');
+  const animations = page.getByTestId('setting-animations');
+  const flight = page.getByTestId('setting-score-flight');
+  const effects = page.getByTestId('setting-celebration-effects');
+  const vibration = page.getByTestId('setting-haptics');
+  await flight.click();
+  await expect(flight).not.toBeChecked();
+  await expect(effects).toBeChecked();
+  await animations.click();
+  await expect(animations).not.toBeChecked();
+  await expect(flight).toBeDisabled();
+  await expect(effects).toBeDisabled();
+  await vibration.click();
+  await expect(vibration).toBeChecked();
+  await page.reload();
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-motion').click();
+  await expect(vibration).toBeChecked();
+  await expect(effects).toBeDisabled();
+  await animations.click();
+  await expect(flight).toBeEnabled();
+  await expect(flight).not.toBeChecked();
+  await expect(effects).toBeEnabled();
+  await expect(effects).toBeChecked();
 });
 
 test('lens controls share saved defaults and overrides with training conditions', async ({ page }) => {
@@ -108,13 +130,17 @@ test('the settings target uses the selected lens magnification and aim speed wit
   expect((await readStoredJournal(page)).diary?.entries ?? []).toHaveLength(0);
 });
 
-test('settings use native categories and Back returns to the category list', async ({ page }) => {
+test('settings show eight categories and Back returns to the category list', async ({ page }) => {
   await page.goto('./');
   await page.getByTestId('open-settings').click();
   const settings = page.getByTestId('settings-screen');
   await expect(settings).toHaveAttribute('data-section', 'root');
-  await expect(settings.getByRole('navigation', { name: 'Разделы настроек' }).getByRole('button')).toHaveCount(7);
+  await expect(settings.getByRole('navigation', { name: 'Разделы настроек' }).getByRole('button')).toHaveText([
+    'Внешний вид', 'Ввод попаданий', 'Анимации и отклик', 'Уведомления и подсказки', 'Статистика',
+    'Поведение приложения', 'Данные и резервные копии', 'Помощь',
+  ]);
   await expect(page.getByTestId('settings-version')).toHaveCount(0);
+  await page.getByTestId('settings-help').click();
   await page.getByTestId('settings-about').click();
   await expect(page.getByTestId('settings-version')).toBeVisible();
   await expect(page.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/ovepfunkep/FableShot');
@@ -123,7 +149,9 @@ test('settings use native categories and Back returns to the category list', asy
   await expect(page.getByText(/Попова Алексея/)).toBeVisible();
   await expect(page.getByText(/Вольные Стрелки/)).toBeVisible();
   await settings.getByRole('button', { name: 'Назад', exact: true }).click();
-  for (const section of ['appearance', 'motion', 'training', 'statistics', 'data', 'help']) {
+  await expect(settings).toHaveAttribute('data-section', 'help');
+  await settings.getByRole('button', { name: 'Назад', exact: true }).click();
+  for (const section of ['appearance', 'motion', 'training', 'notifications', 'statistics', 'behavior', 'data', 'help']) {
     await page.getByTestId(`settings-${section}`).click();
     await expect(settings).toHaveAttribute('data-section', section);
     await expect(page.getByTestId('settings-version')).toHaveCount(0);
@@ -140,7 +168,7 @@ test('settings use native categories and Back returns to the category list', asy
   await expect(page.getByTestId('home-screen')).toBeVisible();
 });
 
-test('achievement visibility hides earned previews and the help section opens the target lesson directly', async ({ page }) => {
+test('turning off notices keeps earned previews and the help section opens the target lesson directly', async ({ page }) => {
   const diary = { version: 1, entries: [], achievementLedger: { epoch: 'settings-test', grants: [
     { id: 'APP08', scope: 'global', earnedAt: '2026-10-01T10:00:00Z', notifiedAt: '2026-10-01T10:00:00Z' },
   ] } };
@@ -150,12 +178,14 @@ test('achievement visibility hides earned previews and the help section opens th
   }, diary);
   await page.goto('./');
   await page.getByTestId('open-settings').click();
-  await page.getByTestId('settings-motion').click();
-  await page.getByRole('switch', { name: 'Показывать достижения', exact: true }).click();
+  await page.getByTestId('settings-notifications').click();
+  await page.getByTestId('setting-achievement-notices').click();
+  await page.getByRole('button', { name: 'Выключены', exact: true }).click();
+  await expect(page.getByTestId('setting-achievement-notices')).toContainText('Выключены');
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await page.getByTestId('open-profile').click();
-  await expect(page.getByTestId('profile-achievements')).not.toContainText('У героя есть имя');
+  await expect(page.getByTestId('profile-achievements')).toContainText('У героя есть имя');
   await page.getByRole('button', { name: 'Все достижения', exact: true }).click();
   await page.getByTestId('achievements-earned').click();
   await expect(page.getByText('У героя есть имя', { exact: true })).toBeVisible();
@@ -169,3 +199,104 @@ test('achievement visibility hides earned previews and the help section opens th
   await page.getByTestId('tutorial-exit').click();
   expect(await readDiary(page)).toEqual(diary);
 });
+
+test('secondary shaft guide is scoped to the current practice and does not change scoring', async ({ page }) => {
+  await page.goto('./');
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('settings-training').click();
+  await expect(page.getByTestId('setting-lens-shaft-guide')).toHaveCount(0);
+  const back = page.getByRole('button', { name: 'Назад', exact: true });
+  await back.click();
+  await back.click();
+  await page.getByTestId('home-start-training').click();
+  const training = page.getByTestId('training-screen');
+  const target = training.getByTestId('target');
+  const lens = training.getByTestId('lens');
+  async function aim(expectedScale: string) {
+    await target.scrollIntoViewIfNeeded();
+    const box = (await target.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2 + Math.min(box.width, box.height) * .055, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(lens).toHaveAttribute('data-shaft-guide-scale', expectedScale);
+    const score = await lens.locator('strong').innerText();
+    await page.mouse.up();
+    return score;
+  }
+  async function conditions() {
+    await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
+    await expect(page.getByTestId('conditions-reduced-target')).toBeHidden();
+    await page.getByTestId('conditions-advanced').click();
+    await page.getByTestId('conditions-reduced-target').click();
+    await expect(page.getByTestId('setting-lens-shaft-guide')).toBeVisible();
+  }
+  const baseline = await aim('1');
+  await conditions();
+  const toggle = page.getByTestId('setting-lens-shaft-guide');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.click();
+  await expect(page.getByTestId('lens-guide-scale')).toHaveText('180%');
+  await page.getByTestId('lens-guide-actual').fill('7,5');
+  await expect(page.getByTestId('lens-guide-scale')).toHaveText('240%');
+  await page.getByRole('button', { name: 'Вручную', exact: true }).click();
+  await page.getByTestId('lens-guide-slider').fill('325');
+  await expect(page.getByTestId('lens-guide-percent')).toHaveValue('325');
+  await page.getByTestId('lens-guide-percent').fill('280');
+  await expect(page.getByTestId('lens-guide-slider')).toHaveValue('280');
+  await page.getByTestId('lens-guide-apply').click();
+  await expect(page.getByTestId('conditions-reduced-target')).toContainText('280%');
+  await page.getByTestId('start-training').click();
+  await expect(training).toBeVisible();
+  expect(await aim('2.8')).toBe(baseline);
+  const diary = await readDiary(page);
+  expect(diary.entries[0].practice.lensShaftGuide?.manualPercent).toBe(280);
+  expect(diary.lastSetup?.conditions).not.toHaveProperty('lensShaftGuide');
+  await page.reload();
+  await page.getByTestId('home-start-training').click();
+  await conditions();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('lens-guide-percent')).toHaveValue('280');
+  await toggle.click();
+  await page.getByTestId('lens-guide-apply').click();
+  await page.getByTestId('start-training').click();
+  await expect(training).toBeVisible();
+  expect(await aim('1')).toBe(baseline);
+});
+
+for (const colorScheme of ['dark', 'light'] as const) {
+  test('field captions stay above conditions and memo text · ' + colorScheme, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.emulateMedia({ colorScheme });
+    await page.goto('./');
+    await expect(page.locator('html')).toHaveAttribute('data-theme-appearance', colorScheme);
+    await page.getByTestId('home-start-training').click();
+    await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
+    for (const field of ['distance-field', 'diameter-field']) {
+      const input = page.getByTestId(field);
+      await expect(input).toBeVisible();
+      const geometry = await input.evaluate(node => {
+        const caption = node.parentElement!.querySelector('span')!;
+        return { bottom: caption.getBoundingClientRect().bottom, middle: node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2 };
+      });
+      expect(geometry.bottom).toBeLessThan(geometry.middle);
+    }
+    await page.getByTestId('conditions-advanced').click();
+    await page.getByTestId('conditions-reduced-target').click();
+    const sheet = page.getByTestId('conditions-guide-sheet');
+    await sheet.getByTestId('setting-lens-shaft-guide').click();
+    await expect(sheet.getByRole('img')).toBeVisible();
+    expect(await sheet.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(360);
+    await sheet.getByTestId('lens-guide-apply').scrollIntoViewIfNeeded();
+    await expect(sheet.getByTestId('lens-guide-apply')).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await page.getByTestId('conditions-technique').click();
+    await page.getByTestId('technique-create').click();
+    const title = page.getByTestId('technique-title');
+    await expect(title).toBeVisible();
+    const geometry = await title.evaluate(node => {
+      const caption = node.parentElement!.querySelector('span')!;
+      return { bottom: caption.getBoundingClientRect().bottom, middle: node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2 };
+    });
+    expect(geometry.bottom).toBeLessThan(geometry.middle);
+  });
+}

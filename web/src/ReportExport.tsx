@@ -21,10 +21,10 @@ export function ReportExport({ entry, open, onClose, onAchievement, grants }: {
   const { preferences, update } = useTrainingPreferences();
   // Achievement notifications or opening another sheet must not invalidate files.
   const source = JSON.stringify([entry.id, entry.title, entry.startedAt, entry.localDate, entry.source?.kind, entry.practice, entry.trainingTime, entry.personalRecords,
-    preferences.rankCategory, preferences.averageHundredths, preferences.disabledStatistics, preferences.showAchievementNotices, preferences.maximumSpread,
+    preferences.rankCategory, preferences.averageHundredths, preferences.disabledStatistics, preferences.maximumSpread,
     preferences.statisticsView?.distributionView]);
   const snapshot = useMemo(() => reportSnapshot(entry, preferences.rankCategory ?? null, preferences.averageHundredths,
-    { grants: preferences.showAchievementNotices === false ? [] : grants, disabledStatistics: preferences.disabledStatistics,
+    { grants, disabledStatistics: preferences.disabledStatistics,
       maximumSpread: preferences.maximumSpread, distributionView: preferences.statisticsView?.distributionView }), [source]);
   const order = useMemo(() => reportBlockOrder(preferences), [preferences.reportOrder]);
   const [format, setFormat] = useState<ReportFormat>('png');

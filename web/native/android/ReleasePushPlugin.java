@@ -93,7 +93,7 @@ public class ReleasePushPlugin extends Plugin {
 
     @PluginMethod
     public void getStatus(PluginCall call) {
-        synchronizeSubscription();
+        if (!call.getBoolean("readOnly", false)) synchronizeSubscription();
         call.resolve(status());
     }
 

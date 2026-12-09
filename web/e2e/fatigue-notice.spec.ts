@@ -54,11 +54,17 @@ for (const scenario of ['widening', 'offset only', 'disabled'] as const) {
       localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
     }, { ...DEFAULT_PREFERENCES, onboardingSeen: true });
     await page.goto('./');
-    await page.getByTestId('home-change-conditions').click();
-    await page.getByTestId('conditions-advanced').click();
+    const back = page.getByRole('button', { name: 'Назад', exact: true });
+    const notifications = async () => {
+      await page.getByTestId('open-settings').click();
+      await page.getByTestId('settings-notifications').click();
+    };
+    await notifications();
     const warning = page.getByTestId('setting-fatigue-warnings');
     await expect(warning).toBeChecked();
-    await page.getByTestId('start-training').click();
+    await back.click();
+    await back.click();
+    await page.getByTestId('home-start-training').click();
 
     const target = page.getByTestId('target');
     await expect(target).toBeVisible();
@@ -77,15 +83,15 @@ for (const scenario of ['widening', 'offset only', 'disabled'] as const) {
         } });
         await expect(page.getByTestId('series-score')).toContainText(`/${(index + 1) * 10}`);
       }
-      if (series === 0) {
-        await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
-        await page.getByTestId('conditions-advanced').click();
-        await expect(warning).toBeChecked();
-        if (scenario === 'disabled') {
-          await warning.click();
-          await expect(warning).not.toBeChecked();
-        }
-        await page.getByRole('button', { name: 'Назад', exact: true }).click();
+      if (series === 0 && scenario === 'disabled') {
+        await page.getByRole('button', { name: 'Завершить тренировку', exact: true }).click();
+        await page.getByRole('button', { name: 'На главную', exact: true }).click();
+        await notifications();
+        await warning.click();
+        await expect(warning).not.toBeChecked();
+        await back.click();
+        await back.click();
+        await page.getByTestId('home-start-training').click();
       }
       if (series === 4) await expect(next).toHaveText('Следующий раунд');
       await next.click();
@@ -112,8 +118,7 @@ for (const scenario of ['widening', 'offset only', 'disabled'] as const) {
     }
     if (scenario === 'disabled') {
       await page.reload();
-      await page.getByTestId('open-settings').click();
-      await page.getByTestId('settings-training').click();
+      await notifications();
       await expect(warning).not.toBeChecked();
     }
   });

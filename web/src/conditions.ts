@@ -1,6 +1,8 @@
 import { appStorage } from './app-storage.ts';
 import { isEquipmentSnapshot } from './equipment.ts';
 import type { EquipmentSnapshot } from './equipment.ts';
+import { validPracticeDisplay } from './practice-ui-settings.ts';
+import type { PracticeDisplay } from './practice-ui-settings.ts';
 import { acceptsDiameter, getTargetProfile } from './target.ts';
 
 export type Conditions = {
@@ -14,7 +16,7 @@ export const targetSpecForConditions = (conditions: Conditions) => ({
   shaftDiameterMm: conditions.equipment?.arrows.diameterMm ?? 6,
 });
 export type RoundRule = { unit: 'arrows' | 'series' | 'unlimited'; limit: number | null };
-export type TrainingPreset = { id: string; name: string; conditions: Conditions; rule: RoundRule; numberedArrows?: boolean | null };
+export type TrainingPreset = { id: string; name: string; conditions: Conditions; rule: RoundRule; numberedArrows?: boolean | null } & PracticeDisplay;
 
 export const DEFAULT_CONDITIONS: Conditions = {
   distanceMeters: 18, targetProfileId: 'wa-indoor-outer-v1', targetDiameterMm: 400, equipment: null,
@@ -48,7 +50,7 @@ export function isPreset(value: unknown): value is TrainingPreset {
   if (value === null || typeof value !== 'object') return false;
   const { id, name, conditions, rule, numberedArrows } = value as Partial<TrainingPreset>;
   return typeof id === 'string' && id.length > 0 && validName(name) && isConditions(conditions) && isRoundRule(rule) &&
-    (numberedArrows == null || typeof numberedArrows === 'boolean');
+    (numberedArrows == null || typeof numberedArrows === 'boolean') && validPracticeDisplay(value as Partial<TrainingPreset>);
 }
 
 export function loadPresets(): TrainingPreset[] {
@@ -73,17 +75,18 @@ export function loadPresets(): TrainingPreset[] {
   return presets;
 }
 
-export function savePreset(name: string, conditions: Conditions, rule: RoundRule, numberedArrows?: boolean | null): TrainingPreset[] | Promise<TrainingPreset[]> {
+export function savePreset(name: string, conditions: Conditions, rule: RoundRule, numberedArrows?: boolean | null, display: PracticeDisplay = {}): TrainingPreset[] | Promise<TrainingPreset[]> {
   const cleanName = name.trim();
   if (!validName(cleanName)) throw new Error('Имя должно содержать от 1 до 60 символов.');
-  if (!isConditions(conditions) || !isRoundRule(rule)) throw new Error('Проверь условия тренировки.');
+  if (!isConditions(conditions) || !isRoundRule(rule) || !validPracticeDisplay(display) ||
+    (numberedArrows != null && typeof numberedArrows !== 'boolean')) throw new Error('Проверь условия тренировки.');
   const previous = loadPresets();
   if (previous.some(preset => preset.name.toLocaleLowerCase('ru-RU') === cleanName.toLocaleLowerCase('ru-RU'))) {
     throw new Error('Условия с таким именем уже существуют.');
   }
   if (previous.length >= 64) throw new Error('Можно сохранить не более 64 наборов условий.');
   const preset = { id: crypto.randomUUID(), name: cleanName, conditions: structuredClone(conditions), rule: { ...rule },
-    ...(numberedArrows == null ? {} : { numberedArrows }) };
+    ...(numberedArrows == null ? {} : { numberedArrows }), ...structuredClone(display) };
   const next = [...previous, preset];
   const saved = appStorage.setItem(presetsKey, JSON.stringify({ version: 1, presets: next }));
   return saved?.then(() => next) ?? next;

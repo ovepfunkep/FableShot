@@ -203,14 +203,14 @@ function FamilyDetails({ family, selected, onClose }: { family: Family; selected
   </BottomSheet>;
 }
 
-export function ProfileAchievements({ grants, showEarned, onOpen }: {
-  grants: readonly AchievementGalleryGrant[]; showEarned: boolean; onOpen: () => void;
+export function ProfileAchievements({ grants, onOpen }: {
+  grants: readonly AchievementGalleryGrant[]; onOpen: () => void;
 }) {
   const [opened, setOpened] = useState<AchievementGalleryGrant | null>(null);
-  const groups = showEarned ? groupAchievementGrants(grants).slice(0, 4) : [];
+  const groups = groupAchievementGrants(grants).slice(0, 4);
   return <section className="profile-panel profile-achievements" data-testid="profile-achievements">
-    <h2 className="profile-achievements-heading"><Icon name="trophy" />Достижения{showEarned && <span>{grants.length}</span>}</h2>
-    {showEarned && groups.length === 0 && <p>Пока нет полученных</p>}
+    <h2 className="profile-achievements-heading"><Icon name="trophy" />Достижения<span>{grants.length}</span></h2>
+    {groups.length === 0 && <p>Пока нет полученных</p>}
     {groups.map(group => <AchievementStack key={group.key} group={group} variant="profile" onOpen={setOpened} />)}
     <button className="profile-achievements-link" type="button" onClick={onOpen}>Все достижения</button>
     {opened && <AchievementGrantDetails grant={opened} additional={groups.find(group => group.leading.id === opened.id && group.leading.scope === opened.scope)?.additional} onClose={() => setOpened(null)} />}

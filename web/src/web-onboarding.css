@@ -68,62 +68,50 @@
 .web-onboard-report-distribution > p { display: flex; justify-content: space-between; gap: 8px; margin: 0; color: var(--muted); }
 .web-onboard-report-distribution > p strong { color: var(--ink); }
 
-.web-onboard-preferences { gap: 12px; }
-.web-onboard-preferences .web-theme-settings { gap: 0; }
-.web-onboard-preference-sample {
-  --sample-color: var(--ink);
-  --sample-muted: var(--muted);
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 14px;
-  padding: 14px 18px;
+/* Onboarding uses the same surface hierarchy as the journal. Keep the
+   welcome example compact and the secondary paths visibly subordinate. */
+.web-onboard-welcome { gap: 14px; padding-top: calc(10px + env(safe-area-inset-top)); }
+.web-onboard-welcome .web-onboard-header { min-height: 44px; }
+.web-onboard-welcome .web-onboard-header .web-onboard-link { color: var(--muted); font-size: .82rem; }
+.web-onboard-intro { gap: 8px; padding-top: 6px; }
+.web-onboard-kicker { color: var(--accent); font-size: .72rem; font-weight: 750; letter-spacing: .04em; }
+.web-onboard-intro h1 { font-size: clamp(1.65rem, calc(7 * var(--app-vw)), 2.4rem); line-height: 1.12; text-wrap: pretty; }
+.web-onboard-welcome .web-onboard-scene {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .95fr);
+  place-items: center stretch; gap: 12px; min-height: 0; padding: 18px;
+  background: radial-gradient(ellipse at 96% 0%, color-mix(in srgb, var(--action) 17%, transparent), transparent 80%), var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 25%, var(--edge));
   border-radius: var(--card-radius);
-  color: var(--sample-color);
-  background: var(--raised);
 }
-.web-onboard-preference-sample div { display: grid; gap: 3px; min-width: 0; }
-.web-onboard-preference-sample span { color: var(--sample-muted); font-size: .8rem; }
-.web-onboard-preference-sample strong { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
-.web-onboard-preference-options {
-  padding-inline: 12px;
-  border: 1px solid var(--edge);
-  border-radius: var(--card-radius);
-  background: var(--surface);
+.web-onboard-scene-copy { display: grid; gap: 8px; min-width: 0; }
+.web-onboard-scene-copy > small { color: var(--muted); font-size: .76rem; }
+.web-onboard-result { white-space: nowrap; color: var(--ink); line-height: 1; }
+.web-onboard-result strong { font-size: clamp(1.85rem, 8vw, 2.65rem); letter-spacing: -.04em; }
+.web-onboard-result > span { color: var(--muted); font-size: 1.05rem; }
+.web-onboard-example-scores { display: flex; flex-wrap: wrap; gap: 5px; }
+.web-onboard-example-scores > span { display: grid; place-items: center; background: #f4ce44; color: #24231b; border-radius: 7px; min-width: 26px; height: 27px; padding: 0 4px; font-size: .82rem; font-weight: 800; }
+.onboard-face-illustration { width: min(100%, 154px); height: auto; display: block; justify-self: center; }
+.web-onboard-main-actions .primary { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.web-onboard-main-actions .primary > svg { width: 18px; height: 18px; }
+.web-onboard-main-actions .web-onboard-outline { min-height: 48px; }
+.web-onboard-utility { display: grid; border: 1px solid var(--edge); border-radius: var(--card-radius); background: var(--surface); padding: 0 12px; }
+.web-onboard-utility-row { display: flex; align-items: center; text-align: start; gap: 10px; min-height: 62px; color: var(--ink); background: none; border: 0; padding: 8px 0; }
+.web-onboard-utility-row > span { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.web-onboard-utility-row strong { font-size: .9rem; }
+.web-onboard-utility-row small { font-size: .73rem; font-weight: 400; color: var(--muted); line-height: 1.35; }
+.web-onboard-utility-row > svg { flex: none; width: 18px; height: 18px; color: var(--accent); }
+.web-onboard-transfer { display: flex; flex-wrap: wrap; gap: 0 8px; border-top: 1px solid var(--edge); }
+.web-onboard-transfer > .web-onboard-link { flex: 1 1 120px; min-height: 44px; font-size: .76rem; padding: 6px 0; }
+.web-onboard-storage { font-size: .74rem; }
+.web-onboard-tutorial-progress { display: flex; align-items: center; gap: 10px; }
+.web-onboard-tutorial-progress > div, .onboard-wizard-segments { display: flex; gap: 4px; flex: 1; min-width: 0; }
+.web-onboard-tutorial-progress i, .onboard-wizard-segments i { display: block; flex: 1; height: 4px; border-radius: 4px; background: var(--edge); }
+.web-onboard-tutorial-progress i[data-complete=true], .onboard-wizard-segments i[data-complete=true] { background: var(--accent); }
+html[data-theme-appearance="light"] #root .web-onboard .primary { background: var(--accent); color: var(--on-accent); }
+html[data-theme-appearance="light"] #root .web-onboard :is(.web-onboard-scene, .web-onboard-utility, .onboard-preview) { box-shadow: 0 2px 6px rgba(22, 32, 38, .075); }
+html[data-theme-appearance="light"] #root .web-onboard .web-onboard-outline:not([aria-pressed=true]) { background-color: var(--surface); }
+@media (max-width: 359px) {
+  .web-onboard-welcome { gap: 10px; }
+  .web-onboard-welcome .web-onboard-scene { padding: 12px; gap: 8px; }
+  .web-onboard-intro h1 { font-size: 1.55rem; }
 }
-.web-onboard-option {
-  width: 100%;
-  min-height: 48px;
-  padding: 6px 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--ink);
-  text-align: start;
-  font-size: .9rem;
-}
-.web-onboard-option + .web-onboard-option { border-top: 1px solid var(--edge); }
-.web-onboard-option > small { max-width: 14ch; color: var(--muted); text-align: end; }
-.web-onboard-preferences .web-onboard-option[aria-checked="true"] .preference-switch {
-  justify-content: flex-end; padding: 2px; background: var(--accent); border-color: var(--accent);
-}
-.web-onboard-preferences .web-onboard-option[aria-checked="true"] .preference-switch span {
-  width: 24px; height: 24px; background: var(--on-accent);
-}
-.web-onboard-notice-example { min-height: 36px; display: flex; align-items: center; margin-block: 0 8px; color: var(--muted); }
-.web-onboard-notice-example > span {
-  display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px;
-  border: 1px solid var(--edge); border-radius: 12px; color: var(--accent); font-size: .82rem;
-}
-.web-onboard-notice-example svg { width: 18px; height: 18px; }
-.web-onboard-settings-guide {
-  display: grid; gap: 6px; padding-inline: 2px;
-  color: var(--muted); font-size: .76rem; line-height: 1.35;
-}
-.web-onboard-settings-guide strong { color: var(--ink); }
-.web-onboard-settings-guide dl { display: grid; gap: 4px; margin: 0; }
-.web-onboard-settings-guide dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.web-onboard-settings-guide dd { margin: 0; color: var(--ink); }

@@ -1,5 +1,5 @@
-import { ChoicePicker } from './ChoicePicker.tsx';
 import { useEffect, useRef, useState } from 'react';
+import type { ComponentProps } from 'react';
 import { TargetBoard } from './TargetBoard.tsx';
 import { DEFAULT_CONDITIONS } from './conditions.ts';
 import { ShotDistribution } from './ShotDistribution.tsx';
@@ -7,19 +7,13 @@ import { TrainingHitMap } from './TrainingHitMap.tsx';
 import { DEFAULT_TARGET, scorePoint, summarize } from './target.ts';
 import type { Shot } from './target.ts';
 import { Icon } from './TrainingChrome.tsx';
-import { useTrainingPreferences } from './TrainingPreferences.tsx';
-import { formatAverage } from './preferences.ts';
-import { WebThemeSettings } from './WebThemeSettings.tsx';
-import { resolveThemeAccent } from './web-theme.ts';
-import { RANK_CATEGORIES } from './sport-ranks.ts';
-import type { RankCategory } from './sport-ranks.ts';
-import { releasePush, releasePushSupported } from './release-push.ts';
-import { autoBackupEnabled, driveBackupAvailable, setAutoBackup } from './drive-backup.ts';
+import { OnboardingWizard } from './OnboardingWizard.tsx';
+import { OnboardingFace } from './OnboardingPreviews.tsx';
 import './web-onboarding.css';
 
 export type OnboardingChapter = 'welcome' | 'target' | 'report' | 'preferences';
 
-type OnboardingActions = { onStart: () => void; onImport: () => void; onRestore?: () => void; onClose: () => void; onEnableHundredths?: () => void; onOpenTargetGuide: () => void };
+type OnboardingActions = { onStart: () => void; onImport: () => void; onRestore?: () => void; onClose: () => void; onOpenTargetGuide: () => void };
 
 const tutorial = [
   { title: 'Поймай свою точку', hint: 'Удержи палец, уточни попадание в лупе и отпусти. Короткое касание тоже работает.' },
@@ -29,6 +23,9 @@ const tutorial = [
 const miss: Shot = { point: null, points: 0, code: 'M' };
 const examplePoint = { x: .08, y: .04 };
 const exampleShot: Shot = { point: examplePoint, ...scorePoint(examplePoint, DEFAULT_TARGET) };
+const welcomePoints = [{ x: -.045, y: -.035 }, { x: .145, y: .045 }, { x: -.10, y: .12 }];
+const welcomeShots = welcomePoints.map(point => ({ point, ...scorePoint(point, DEFAULT_TARGET) }));
+const welcomeResult = summarize(welcomeShots);
 
 function Brand() {
   return <span className="web-onboard-brand">
@@ -45,19 +42,32 @@ function Welcome({ onStart, onImport, onRestore, onClose, onExample, onPreferenc
       <Brand />
       <button type="button" className="web-onboard-link" data-testid="onboard-skip" onClick={onClose}>Пропустить</button>
     </header>
-    <div className="web-onboard-scene" aria-hidden="true">
-      <div className="web-onboard-face"><i /><i /><i /></div>
-    </div>
-    <div className="web-onboard-copy">
+    <div className="web-onboard-copy web-onboard-intro">
+      <span className="web-onboard-kicker">Твой дневник стрельбы из лука</span>
       <h1>Каждая тренировка — шаг вперёд</h1>
-      <p>Записывай попадания и следи за личным прогрессом.</p>
+      <p>Записывай попадания, замечай изменения и наблюдай за своим прогрессом.</p>
     </div>
-    <div className="web-onboard-actions">
-      <button type="button" className="primary" data-testid="onboard-start" onClick={onStart}>Начать тренировку</button>
+    <section className="web-onboard-scene" aria-label="Пример серии попаданий">
+      <div className="web-onboard-scene-copy">
+        <small>Пример серии</small>
+        <div className="web-onboard-result"><strong>{welcomeResult.points}</strong><span> / {welcomeResult.maximum}</span></div>
+        <div className="web-onboard-example-scores">{welcomeShots.map((shot, index) => <span key={index}>{shot.code}</span>)}</div>
+        <small>18 м · 40 см</small>
+      </div>
+      <OnboardingFace points={welcomePoints} />
+    </section>
+    <div className="web-onboard-actions web-onboard-main-actions">
+      <button type="button" className="primary" data-testid="onboard-start" onClick={onStart}>Начать тренировку <Icon name="right" /></button>
       <button type="button" className="web-onboard-outline" data-testid="onboard-example" onClick={onExample}>Попробовать на примере</button>
-      <button type="button" className="web-onboard-link" data-testid="onboard-open-preferences" onClick={onPreferences}>Быстрые настройки</button>
-      <button type="button" className="web-onboard-link" data-testid="onboard-import" onClick={onImport}>Перенести из MyTargets</button>
-      {onRestore && <button type="button" className="web-onboard-link" data-testid="onboard-restore" onClick={onRestore}>Восстановить из резервной копии</button>}
+    </div>
+    <div className="web-onboard-utility">
+      <button type="button" className="web-onboard-utility-row" data-testid="onboard-open-preferences" onClick={onPreferences}>
+        <span><strong>Настроить под себя</strong><small>Тема, лупа, анимации и другие параметры</small></span><Icon name="right" />
+      </button>
+      <div className="web-onboard-transfer">
+        <button type="button" className="web-onboard-link" data-testid="onboard-import" onClick={onImport}>Перенести из MyTargets</button>
+        {onRestore && <button type="button" className="web-onboard-link" data-testid="onboard-restore" onClick={onRestore}>Из резервной копии</button>}
+      </div>
     </div>
     <p className="web-onboard-storage">Дневник хранится на устройстве.{onRestore && ' Историю можно сохранить в резервную копию.'}</p>
   </main>;
@@ -105,7 +115,10 @@ function TargetTutorial({ onStart, onClose, onReport, onOpenTargetGuide }: Pick<
     </header>
     {instruction ? <>
       <div className="web-onboard-copy">
-        <span className="web-onboard-step" data-testid="tutorial-step">Шаг {step + 1} из 3</span>
+        <div className="web-onboard-tutorial-progress">
+          <div aria-hidden="true">{tutorial.map((_, index) => <i key={index} data-complete={index <= step} />)}</div>
+          <span className="web-onboard-step" data-testid="tutorial-step">Шаг {step + 1} из 3</span>
+        </div>
         <h1 ref={heading} tabIndex={-1}>{instruction.title}</h1>
         <p>{instruction.hint}</p>
       </div>
@@ -181,134 +194,11 @@ function TutorialReport({ onStart, onClose, onBack }: Pick<OnboardingActions, 'o
   </main>;
 }
 
-function QuickPreferences({ onDone, onBack, standalone, onEnableHundredths }: {
-  onDone: () => void; onBack: () => void; standalone: boolean; onEnableHundredths?: () => void;
-}) {
-  const { preferences, update, readable, error, themeMode, previewAppearance, clearAppearancePreview } = useTrainingPreferences();
-  const [themeAccent, setThemeAccent] = useState(() => resolveThemeAccent(preferences));
-  const [draftMode, setDraftMode] = useState(themeMode);
-  const [fatigueWarnings, setFatigueWarnings] = useState(preferences.fatigueWarnings !== false);
-  useEffect(() => () => clearAppearancePreview(), [clearAppearancePreview]);
-  const [hundredths, setHundredths] = useState(preferences.averageHundredths);
-  const [inputNotices, setInputNotices] = useState(preferences.showAchievementsDuringInput !== false);
-  const [rankCategory, setRankCategory] = useState<RankCategory | undefined>(preferences.rankCategory);
-  const [saving, setSaving] = useState(false);
-  const [savedUpdateNotices, setSavedUpdateNotices] = useState<boolean | null>(null);
-  const [updateNotices, setUpdateNotices] = useState(true);
-  const [noticeError, setNoticeError] = useState('');
-  const [autoBackup, setBackup] = useState(() => driveBackupAvailable && autoBackupEnabled());
-  const [colorTrainingBorders, setColorTrainingBorders] = useState(preferences.colorTrainingBorders !== false);
-  useEffect(() => {
-    if (!releasePushSupported()) return;
-    let live = true;
-    void releasePush.getStatus().then(status => {
-      if (!live || !status.available) return;
-      setSavedUpdateNotices(status.enabled);
-      setUpdateNotices(status.enabled);
-    }).catch(() => { if (live) setNoticeError('Не удалось проверить настройки уведомлений.'); });
-    return () => { live = false; };
-  }, []);
-  async function save() {
-    setSaving(true);
-    setNoticeError('');
-    if (driveBackupAvailable && autoBackup !== autoBackupEnabled()) {
-      try { setAutoBackup(autoBackup); }
-      catch {
-        setNoticeError('Не удалось сохранить настройку автобэкапа. Попробуй ещё раз.');
-        setSaving(false);
-        return;
-      }
-    }
-    if (savedUpdateNotices !== null && updateNotices !== savedUpdateNotices) {
-      try {
-        await releasePush.setEnabled({ enabled: updateNotices });
-        setSavedUpdateNotices(updateNotices);
-      }
-      catch {
-        setNoticeError('Не удалось сохранить настройку уведомлений. Попробуй ещё раз.');
-        setSaving(false);
-        return;
-      }
-    }
-    const success = await update({ ...preferences, themeAccent, themeMode: draftMode, fatigueWarnings, averageHundredths: hundredths, rankCategory,
-      showAchievementsDuringInput: inputNotices, colorTrainingBorders, ...(standalone ? {} : { onboardingSeen: true }) });
-    if (success) {
-      if (hundredths && !preferences.averageHundredths) onEnableHundredths?.();
-      onDone();
-    }
-    else setSaving(false);
-  }
-  return <main className="web-onboard web-onboard-preferences" data-testid="onboard-preferences">
-    <header className="web-onboard-header">
-      <button type="button" className="icon-button" aria-label="Назад" disabled={saving} onClick={onBack}><Icon name="back" /></button>
-      <Brand />
-    </header>
-    <div className="web-onboard-copy"><h1>Быстрые настройки</h1></div>
-    <WebThemeSettings value={{ themeAccent, themeMode: draftMode }} mode={draftMode} disabled={saving}
-      onModeChange={(mode, origin) => { setDraftMode(mode); previewAppearance({ themeMode: mode }, origin); }}
-      onChange={patch => { if (patch.themeAccent) { setThemeAccent(patch.themeAccent); previewAppearance(patch); } }} />
-    <div className="web-onboard-option"><span>Категория нормативов</span>
-      <ChoicePicker label="Категория нормативов" value={rankCategory ?? ''} disabled={saving}
-        options={[{ value: '', label: 'Выбрать позже' }, ...Object.entries(RANK_CATEGORIES).map(([value, label]) => ({ value, label }))]}
-        onChange={category => setRankCategory(category === 'male' || category === 'female' ? category : undefined)} />
-    </div>
-    <div className="web-onboard-preference-options">
-      <button type="button" className="web-onboard-option" role="switch" aria-checked={colorTrainingBorders}
-        disabled={saving} onClick={() => setColorTrainingBorders(!colorTrainingBorders)}>
-        <span>Цветные обводки тренировок</span><span className="preference-switch" aria-hidden="true"><span /></span>
-      </button>
-      {savedUpdateNotices !== null ? <button type="button" role="switch" aria-checked={updateNotices} className="web-onboard-option"
-        disabled={saving} onClick={() => setUpdateNotices(!updateNotices)}>
-        <span>Уведомления об обновлениях</span><span className="preference-switch" aria-hidden="true"><span /></span>
-      </button> : <div className="web-onboard-option">
-        <span>Уведомления об обновлениях</span><small>В основном приложении Android</small>
-      </div>}
-      {driveBackupAvailable && <button type="button" role="switch" aria-checked={autoBackup} className="web-onboard-option"
-        disabled={saving} onClick={() => setBackup(!autoBackup)}>
-        <span>Автобэкап на Google Диск</span><span className="preference-switch" aria-hidden="true"><span /></span>
-      </button>}
-      <button type="button" role="switch" aria-checked={hundredths} className="web-onboard-option" disabled={saving}
-        onClick={() => setHundredths(!hundredths)}>
-        <span>Средний до сотых <small data-testid="onboard-average-example">{formatAverage(192 / 23, hundredths)}</small></span>
-        <span className="preference-switch" aria-hidden="true"><span /></span>
-      </button>
-      <button type="button" role="switch" aria-checked={fatigueWarnings} className="web-onboard-option" disabled={saving}
-        onClick={() => setFatigueWarnings(!fatigueWarnings)}>
-        <span>Признаки утомления</span>
-        <span className="preference-switch" aria-hidden="true"><span /></span>
-      </button>
-      <button type="button" role="switch" aria-checked={inputNotices} className="web-onboard-option" disabled={saving}
-        onClick={() => setInputNotices(!inputNotices)}>
-        <span>Достижения при отметке попаданий</span>
-        <span className="preference-switch" aria-hidden="true"><span /></span>
-      </button>
-      <div className="web-onboard-notice-example">
-        {inputNotices && preferences.showAchievementNotices !== false ?
-          <span data-testid="onboard-achievement-example"><Icon name="trophy" /> Начало пути</span> :
-          <small>{preferences.showAchievementNotices === false ? 'Показ достижений можно включить в «Движение и отклик».' : 'Достижения появятся после выхода из ввода.'}</small>}
-      </div>
-    </div>
-    <aside className="web-onboard-settings-guide">
-      <strong>Остальное в настройках</strong>
-      <dl>
-        <div><dt>Лупа и экран блокировки</dt><dd>Тренировка</dd></div>
-        <div><dt>Анимации и вибрация</dt><dd>Движение и отклик</dd></div>
-        <div><dt>Графики и их порядок</dt><dd>Статистика</dd></div>
-      </dl>
-    </aside>
-    {error && <p className="preferences-error" role="alert">{error}</p>}
-    {noticeError && <p className="preferences-error" role="alert">{noticeError}</p>}
-    <div className="web-onboard-actions">
-      <button type="button" className="primary" data-testid="onboard-save-preferences" disabled={saving || !readable} onClick={save}>
-        {standalone ? 'Сохранить' : 'Сохранить и продолжить'}
-      </button>
-      {!standalone && <button type="button" className="web-onboard-link" data-testid="onboard-skip-preferences" disabled={saving}
-        onClick={onDone}>Пропустить настройки</button>}
-    </div>
-  </main>;
-}
-
-export function WebOnboarding(actions: OnboardingActions & { initialChapter: OnboardingChapter; offerPreferences: boolean }) {
+export function WebOnboarding(actions: OnboardingActions & {
+  initialChapter: OnboardingChapter;
+  offerPreferences: boolean;
+  onFinishWizard: () => void;
+} & Pick<ComponentProps<typeof OnboardingWizard>, 'onOpenSettings' | 'onSaved' | 'backHandler'>) {
   const [chapter, setChapter] = useState(actions.initialChapter);
   const [previousChapter, setPreviousChapter] = useState<OnboardingChapter>('welcome');
   const [preferencesOnly, setPreferencesOnly] = useState(false);
@@ -323,8 +213,9 @@ export function WebOnboarding(actions: OnboardingActions & { initialChapter: Onb
     setPreviousChapter(chapter);
     setChapter('preferences');
   }
-  if (chapter === 'preferences') return <QuickPreferences standalone={standalone} onEnableHundredths={actions.onEnableHundredths}
-    onDone={standalone ? back : actions.onStart} onBack={back} />;
+  if (chapter === 'preferences') return <OnboardingWizard standalone={standalone}
+    onDone={standalone ? back : actions.onFinishWizard} onBack={back}
+    onOpenSettings={actions.onOpenSettings} onSaved={actions.onSaved} backHandler={actions.backHandler} />;
   if (chapter === 'report') return <TutorialReport onStart={start} onClose={actions.onClose} onBack={() => setChapter('target')} />;
   if (chapter === 'target') return <TargetTutorial onStart={start} onClose={actions.onClose} onReport={() => setChapter('report')} onOpenTargetGuide={actions.onOpenTargetGuide} />;
   return <Welcome {...actions} onStart={start} onExample={() => setChapter('target')} onPreferences={() => {

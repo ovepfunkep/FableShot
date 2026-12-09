@@ -1,7 +1,14 @@
 import { isLocalDate } from './import-source.ts';
 import type { DiaryEntry } from './persistence.ts';
+import type { Practice } from './practice.ts';
 
-export type TrainingTime = { closedMs: number | null; activeSinceMs: number | null; partial: boolean };
+export type TrainingTime = {
+  closedMs: number | null; activeSinceMs: number | null; partial: boolean;
+  endedAt?: string;
+  elapsedAtEndMs?: number;
+  // Read older local data without changing its measured duration.
+  startOffsetMs?: number;
+};
 
 const reportDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short' });
 const reportClock = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' });
@@ -18,15 +25,20 @@ export function reportedTrainingStart(entry: Pick<DiaryEntry, 'startedAt' | 'loc
 
 const validMs = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
+// Timing is stored on the training, never on a shot.
+
 export function isTrainingTime(value: unknown, active: boolean): value is TrainingTime {
   if (!value || typeof value !== 'object') return false;
   const time = value as Partial<TrainingTime>;
   return (time.closedMs === null || validMs(time.closedMs)) &&
-    (time.activeSinceMs === null || active && validMs(time.activeSinceMs)) && typeof time.partial === 'boolean';
+    (time.activeSinceMs === null || active && validMs(time.activeSinceMs)) &&
+    (time.endedAt === undefined ? time.elapsedAtEndMs === undefined
+      : typeof time.endedAt === 'string' && Number.isFinite(Date.parse(time.endedAt)) && validMs(time.elapsedAtEndMs)) &&
+    (time.startOffsetMs === undefined || validMs(time.startOffsetMs)) && typeof time.partial === 'boolean';
 }
 
 export function startTrainingTime(now: number, previous?: TrainingTime, partial = false): TrainingTime {
-  return { closedMs: previous?.closedMs ?? null, activeSinceMs: now, partial: previous?.partial ?? partial };
+  return { ...previous, closedMs: previous?.closedMs ?? null, activeSinceMs: now, partial: previous?.partial ?? partial };
 }
 
 export function stopTrainingTime(time: TrainingTime, now: number): TrainingTime {
@@ -35,8 +47,34 @@ export function stopTrainingTime(time: TrainingTime, now: number): TrainingTime 
   return { ...time, closedMs: Math.min(Number.MAX_SAFE_INTEGER, (time.closedMs ?? 0) + now - time.activeSinceMs), activeSinceMs: null };
 }
 
+export function finishTrainingTime(time: TrainingTime, now: number): TrainingTime {
+  return time.elapsedAtEndMs === undefined ? stopTrainingTime(time, now)
+    : { ...time, closedMs: time.elapsedAtEndMs, activeSinceMs: null };
+}
+
 export function elapsedTrainingTime(time: TrainingTime, now: number): number | null {
-  return stopTrainingTime(time, now).closedMs;
+  const elapsed = time.elapsedAtEndMs ?? stopTrainingTime(time, now).closedMs;
+  return elapsed === null ? null : Math.max(0, elapsed - (time.startOffsetMs ?? 0));
+}
+
+export function hasTrainingShots(practice: Practice): boolean {
+  return practice.rounds.some(round => round.series.some(series => series.shots.length > 0));
+}
+
+export function recordTrainingShot(entry: DiaryEntry, practice: Practice, now: number): DiaryEntry {
+  if (entry.source || entry.nativeArchiveSession) return { ...entry, practice };
+  const at = new Date(now).toISOString();
+  const first = !hasTrainingShots(entry.practice);
+  const time = first ? startTrainingTime(now) : entry.trainingTime ?? startTrainingTime(now, undefined, true);
+  return { ...entry, practice, ...(first ? { startedAt: at, createdAt: entry.createdAt ?? entry.startedAt } : {}),
+    trainingTime: { ...time, endedAt: at, elapsedAtEndMs: stopTrainingTime(time, now).closedMs ?? 0 } };
+}
+
+export function resetEmptyTrainingTime(entry: DiaryEntry): DiaryEntry {
+  if (entry.source || entry.nativeArchiveSession || entry.practice.savedAt !== null || !entry.trainingTime ||
+      hasTrainingShots(entry.practice)) return entry;
+  const { trainingTime: _trainingTime, ...draft } = entry;
+  return { ...draft, startedAt: entry.createdAt ?? entry.startedAt };
 }
 
 export function formatTrainingTime(ms: number): string {

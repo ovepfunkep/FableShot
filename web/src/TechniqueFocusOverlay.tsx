@@ -3,7 +3,6 @@ import type { PointerEvent } from 'react';
 import { Icon } from './TrainingChrome.tsx';
 import { techniqueFocusItems } from './technique.ts';
 import type { TechniqueSelection } from './technique.ts';
-import { useTechniqueSettings } from './TechniqueSettings.tsx';
 
 type Point = { x: number; y: number };
 type Placement = Point & { scale: number };
@@ -12,10 +11,9 @@ const fraction = (offset: number, travel: number) => travel > 0 ? clamp(offset /
 const fallback: Placement = { x: .66, y: 1, scale: 1 };
 let lastPlacement = fallback;
 
-export function TechniqueFocusOverlay({ selection, onOpen, onNote }: {
-  selection: TechniqueSelection | null; onOpen: () => void; onNote: () => void;
+export function TechniqueFocusOverlay({ selection, showFocus, onOpen, onNote }: {
+  selection: TechniqueSelection | null; showFocus: boolean; onOpen: () => void; onNote: () => void;
 }) {
-  const { settings } = useTechniqueSettings();
   const [placement, setPlacement] = useState(lastPlacement);
   const position = useRef(placement);
   const layer = useRef<HTMLDivElement>(null);
@@ -82,7 +80,7 @@ export function TechniqueFocusOverlay({ selection, onOpen, onNote }: {
   }
   return <div ref={layer} className="technique-target-layer">
     <button type="button" className="technique-quick-note" aria-label="Новая заметка к серии" data-testid="training-quick-note" onClick={onNote}><Icon name="notes" /></button>
-    {settings.techniqueFocus && <button type="button" ref={panel} className="technique-target-focus" data-testid="technique-target-focus"
+    {showFocus && <button type="button" ref={panel} className="technique-target-focus" data-testid="technique-target-focus"
       aria-label="Выбрать фокус тренировки" title="Тап — выбор фокуса. Перетаскивание — переместить. Два пальца — изменить размер."
       style={{ left: (placement.x * 100) + '%', top: (placement.y * 100) + '%',
         transform: 'translate(' + (-placement.x * 100) + '%, ' + (-placement.y * 100) + '%)',

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { AIM_SPEED_SETTING, DEFAULT_PREFERENCES, formatAverage, loadPreferences, savePreferences } from '../src/preferences.ts';
+import { AIM_SPEED_SETTING, DEFAULT_PREFERENCES, DEFAULT_LENS_SHAFT_GUIDE, lensShaftGuideScale, validLensShaftGuide, formatAverage, loadPreferences, savePreferences } from '../src/preferences.ts';
+import { achievementNoticeMode, achievementNoticePatch, achievementNoticesVisible } from '../src/preferences.ts';
 import { statisticVisible } from '../src/statistics-visibility.ts';
 import { ACCENT_PRESETS, isThemeAccent, resolveThemeAccent, resolveThemeAppearance, themeAccentProperties } from '../src/web-theme.ts';
 
@@ -141,13 +142,40 @@ test('every preset and representative custom accents meet WCAG AA in both appear
     const properties = themeAccentProperties(accent);
     assert.equal(properties['--action'], accent.toLowerCase());
     assertContrast(properties['--on-action'], properties['--action']);
-    for (const surface of ['#f4f6f1', '#ffffff', '#e9eee3']) assertContrast(properties['--accent-light'], surface);
-    for (const surface of ['#101610', '#1a231c', '#202c22']) assertContrast(properties['--accent-dark'], surface);
+    for (const mode of ['light', 'dark']) {
+      const foreground = properties[`--accent-${mode}`];
+      const [bg, surface, raised, edge] = ['app-bg', 'surface', 'raised', 'edge'].map(key => properties[`--${key}-${mode}`]);
+      for (const background of [bg, surface, raised]) {
+        assertContrast(foreground, background);
+        const channels = (color: string) => color.slice(1).match(/../g)!.map(pair => Number.parseInt(pair, 16));
+        const wash = '#' + channels(background).map((channel, index) =>
+          Math.round(channel + (channels(foreground)[index] - channel) * .08).toString(16).padStart(2, '0')).join('');
+        assertContrast(foreground, wash);
+      }
+      if (mode === 'light') {
+        assert.equal(surface, '#ffffff');
+        assert.ok(luminance(surface) > luminance(bg) && luminance(bg) > luminance(raised) && luminance(raised) > luminance(edge));
+      } else {
+        assert.ok(luminance(bg) < luminance(surface) && luminance(surface) < luminance(raised) && luminance(raised) < luminance(edge));
+      }
+    }
     assertContrast(properties['--on-accent-light'], properties['--accent-light']);
     assertContrast(properties['--on-accent-dark'], properties['--accent-dark']);
   }
 });
 
+
+test('lavender backgrounds and borders replace the lime undertone in both appearances', () => {
+  const lime = themeAccentProperties(ACCENT_PRESETS[0].hex);
+  const lavender = themeAccentProperties(ACCENT_PRESETS[4].hex);
+  for (const mode of ['light', 'dark']) {
+    for (const role of ['app-bg', 'raised', 'edge']) {
+      assert.notEqual(lavender[`--${role}-${mode}`], lime[`--${role}-${mode}`]);
+      const [, red, green, blue] = lavender[`--${role}-${mode}`].match(/^#(..)(..)(..)$/)!;
+      assert.ok(blue > red && red > green, `${role} ${mode}: ${red}, ${green}, ${blue}`);
+    }
+  }
+});
 
 test('fatigue warning setting defaults to enabled and validates optional boolean', t => {
   const entries = storage(t);
@@ -158,4 +186,42 @@ test('fatigue warning setting defaults to enabled and validates optional boolean
   assert.equal(entries.get(key), raw);
   savePreferences({ ...DEFAULT_PREFERENCES });
   assert.equal(loadPreferences().fatigueWarnings, undefined);
+});
+
+test('visual shaft guide is optional and computes exact scale independently of scoring', () => {
+  assert.equal(lensShaftGuideScale(), 1);
+  const distance = { ...DEFAULT_LENS_SHAFT_GUIDE, enabled: true };
+  assert.equal(lensShaftGuideScale(distance), 1.8);
+  const manual = { ...distance, mode: 'manual' as const, manualPercent: 325 };
+  assert.equal(lensShaftGuideScale(manual), 3.25);
+  assert.equal(lensShaftGuideScale({ ...manual, enabled: false }), 1);
+  assert.equal(lensShaftGuideScale({ ...distance, actualDistanceMeters: 7.5, simulatedDistanceMeters: 18 }), 2.4);
+  for (const invalid of [null, {}, { ...distance, actualDistanceMeters: 0 },
+    { ...distance, simulatedDistanceMeters: Infinity }, { ...distance, simulatedDistanceMeters: 9 },
+    { ...distance, simulatedDistanceMeters: 51 }, { ...manual, manualPercent: 501 },
+    { ...manual, manualPercent: 99 }, { ...manual, manualPercent: 180.5 }]) {
+    assert.equal(validLensShaftGuide(invalid), false);
+    assert.equal(lensShaftGuideScale(invalid as never), 1);
+  }
+});
+
+test('achievement notice modes round-trip legacy storage and defer throughout training input', t => {
+  storage(t);
+  const old = { ...DEFAULT_PREFERENCES, showAchievementsDuringInput: false };
+  savePreferences(old);
+  assert.equal(achievementNoticeMode(loadPreferences()), 'deferred');
+  assert.equal(achievementNoticeMode(DEFAULT_PREFERENCES), 'immediate');
+  assert.equal(achievementNoticesVisible('deferred', 'training'), false);
+  assert.equal(achievementNoticesVisible('immediate', 'training'), true);
+  assert.equal(achievementNoticesVisible('immediate', 'editor'), false);
+  assert.equal(achievementNoticesVisible('deferred', 'report'), true);
+  assert.equal(achievementNoticesVisible('off', 'report'), false);
+
+  savePreferences({ ...loadPreferences(), ...achievementNoticePatch('off') });
+  assert.equal(achievementNoticeMode(loadPreferences()), 'off');
+  assert.equal(loadPreferences().showAchievementsDuringInput, false);
+  for (const mode of ['immediate', 'deferred'] as const) {
+    savePreferences({ ...loadPreferences(), ...achievementNoticePatch(mode) });
+    assert.equal(achievementNoticeMode(loadPreferences()), mode);
+  }
 });
