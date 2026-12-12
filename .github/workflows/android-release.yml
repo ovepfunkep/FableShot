@@ -65,6 +65,63 @@ jobs:
         working-directory: web
       - run: npm test
         working-directory: web
+      - name: Prepare and build verified CAM-05 native core
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ndkVersion = '30.0.16248370'
+          $sdk = $env:ANDROID_HOME
+          $root = Join-Path $env:RUNNER_TEMP 'fableshot-android-release'
+          $opencvSha256 = 'fd7f2332331b4eb8b67e55137281cfb16823c9399d90deb9cfa3476783b99e35'
+          $sdkManager = Join-Path $sdk 'cmdline-tools/latest/bin/sdkmanager.bat'
+          if (!(Test-Path -LiteralPath $sdkManager -PathType Leaf)) { throw 'Android SDK manager missing.' }
+          & $sdkManager "ndk;$ndkVersion" 'cmake;3.22.1' 'cmake;3.31.5'
+          if ($LASTEXITCODE -ne 0) { throw 'Android native toolchain provisioning failed.' }
+          $ndk = Join-Path $sdk "ndk/$ndkVersion"
+          if (!(Get-Content -LiteralPath (Join-Path $ndk 'source.properties') | Where-Object { $_ -match ('^\s*Pkg\.Revision\s*=\s*' + [regex]::Escape($ndkVersion) + '\s*$') })) { throw 'NDK version mismatch.' }
+          $openCvZip = Join-Path $root 'opencv-4.12.0-android-sdk.zip'
+          $gradleZip = Join-Path $root 'gradle-8.14.3-bin.zip'
+          function Get-VerifiedArchive($url, $path, $sha256) {
+            & curl.exe --fail --location --proto '=https' --proto-redir '=https' --retry 3 --output $path $url
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $sha256) { throw 'SDK archive digest or download failed.' }
+          }
+          Get-VerifiedArchive 'https://github.com/opencv/opencv/releases/download/4.12.0/opencv-4.12.0-android-sdk.zip' $openCvZip $opencvSha256
+          Get-VerifiedArchive 'https://services.gradle.org/distributions/gradle-8.14.3-bin.zip' $gradleZip 'bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531'
+          $openCv = Join-Path $root 'opencv'
+          Expand-Archive -LiteralPath $openCvZip -DestinationPath $openCv
+          $gradleCache = Join-Path $root 'gradle-user/wrapper/dists/gradle-8.14.3-bin/ci-verified'
+          Expand-Archive -LiteralPath $gradleZip -DestinationPath $gradleCache
+          $openCvDir = Join-Path $openCv 'OpenCV-android-sdk/sdk/native/jni'
+          if (!(Test-Path -LiteralPath (Join-Path $openCvDir 'OpenCVConfig.cmake'))) { throw 'Unexpected OpenCV Android SDK layout.' }
+          $nativeTools = Join-Path $sdk 'cmake/3.31.5/bin'
+          $jniTools = Join-Path $sdk 'cmake/3.22.1/bin'
+          $cmake = Join-Path $nativeTools 'cmake.exe'
+          $ninja = Join-Path $nativeTools 'ninja.exe'
+          foreach ($tool in @($cmake, $ninja, (Join-Path $jniTools 'cmake.exe'), (Join-Path $jniTools 'ninja.exe'))) {
+            if (!(Test-Path -LiteralPath $tool -PathType Leaf)) { throw 'Pinned Android CMake or Ninja is missing.' }
+          }
+          $build = Join-Path $root 'cam05-build'
+          $output = Join-Path $root 'cam05-output'
+          $toolchain = Join-Path $ndk 'build/cmake/android.toolchain.cmake'
+          & $cmake -S vision-lab/ports/cam05-core -B $build -G Ninja '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_MAKE_PROGRAM=$ninja" "-DOpenCV_DIR=$openCvDir" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_NDK=$ndk" '-DANDROID_ABI=arm64-v8a' '-DANDROID_PLATFORM=android-24' '-DANDROID_STL=c++_static' '-DBUILD_SHARED_LIBS=ON' '-DCAM05_WITH_OPENCV=ON' '-DOpenCV_STATIC=ON' '-DBUILD_TESTING=OFF' '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF' '-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF' '-DFETCHCONTENT_FULLY_DISCONNECTED=ON' "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=$output"
+          if ($LASTEXITCODE -ne 0) { throw 'CAM-05 CMake configuration failed.' }
+          & $cmake --build $build --parallel 2 --target cam05_core
+          if ($LASTEXITCODE -ne 0) { throw 'CAM-05 core compilation failed.' }
+          $core = Join-Path $output 'libcam05_core.so'
+          $readelf = Join-Path $ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-readelf.exe'
+          $elf = (& $readelf --file-header --dynamic --dyn-syms --wide $core) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $elf -notmatch 'Class:\s+ELF64' -or $elf -notmatch 'Machine:\s+AArch64' -or $elf -notmatch 'Type:\s+DYN' -or $elf -notmatch '\(SONAME\).*\[libcam05_core\.so\]' -or $elf -match '\((?:RPATH|RUNPATH)\)') { throw 'Invalid CAM-05 ARM64 ELF.' }
+          $exports = @([regex]::Matches($elf, '(?m)^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(?:GLOBAL|WEAK)\s+(?:DEFAULT|PROTECTED)\s+(?!UND\b)\d+\s+(\S+)\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+          $expected = @('cam05_analyze','cam05_cancel','cam05_create','cam05_destroy','cam05_release_reply')
+          if ($exports.Count -ne 5 -or (Compare-Object $expected $exports)) { throw 'CAM-05 public ABI mismatch.' }
+          foreach ($dependency in [regex]::Matches($elf, '\(NEEDED\).*?\[([^\]]+)\]')) {
+            if ($dependency.Groups[1].Value -notmatch '^lib(?:c|m|dl|log|z|android|jnigraphics)\.so$') { throw 'Unexpected dynamic dependency in CAM-05 core.' }
+          }
+          if ($elf -match '(?m)\bUND\s+(?:cam05|Java_|JNI_On)\S*') { throw 'Unresolved CAM-05 ABI import.' }
+          "CAM05_READELF=$readelf" >> $env:GITHUB_ENV
+          "CAM05_CORE=$core" >> $env:GITHUB_ENV
+          "CAM05_NDK=$ndkVersion" >> $env:GITHUB_ENV
+          "CAM-05 core SHA-256: $((Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash)" >> $env:GITHUB_STEP_SUMMARY
       - name: Build unsigned production APK
         id: apk
         shell: pwsh
@@ -74,7 +131,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $argsForBuild = @{ JdkHome = $env:JAVA_HOME; Release = $true; UnsignedRelease = $true; GoogleDriveBackup = $true }
+          if (!$env:CAM05_CORE -or !$env:CAM05_NDK) { throw 'CAM-05 core was not prepared.' }
+          $argsForBuild = @{ JdkHome = $env:JAVA_HOME; Release = $true; UnsignedRelease = $true; GoogleDriveBackup = $true; Cam05CoreLibrary = $env:CAM05_CORE; Cam05NdkVersion = $env:CAM05_NDK }
           $firebase = 'false'
           $firebasePath = Join-Path $env:RUNNER_TEMP 'fableshot-google-services.json'
           try {
@@ -92,8 +150,28 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $firebasePath -Force -ErrorAction SilentlyContinue
           }
+          $nativeApk = 'artifacts/FableShot-CAM05-unsigned.apk'
+          if (!(Test-Path -LiteralPath $nativeApk -PathType Leaf)) { throw 'Unsigned CAM-05 APK missing.' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $nativeApk).Path)
+          try {
+            $nativeCheck = Join-Path $env:RUNNER_TEMP 'cam05-apk-verification'
+            New-Item -ItemType Directory -Path $nativeCheck | Out-Null
+            foreach ($name in @('libcam05_core.so','libfableshot_cam05.so')) {
+              $entry = @($archive.Entries | Where-Object FullName -CEQ "lib/arm64-v8a/$name")
+              if ($entry.Count -ne 1 -or $entry[0].Length -lt 64) { throw "Expected one ARM64 $name in APK." }
+              $file = Join-Path $nativeCheck $name
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry[0], $file)
+              $headers = (& $env:CAM05_READELF --file-header --dynamic --wide $file) -join [Environment]::NewLine
+              if ($LASTEXITCODE -ne 0 -or $headers -notmatch 'Class:\s+ELF64' -or $headers -notmatch 'Machine:\s+AArch64' -or $headers -notmatch 'Type:\s+DYN' -or $headers -match '\((?:RPATH|RUNPATH)\)') { throw "Invalid packaged CAM-05 binary: $name" }
+              if ($name -eq 'libfableshot_cam05.so') {
+                if ($headers -notmatch '\(NEEDED\).*?\[libcam05_core\.so\]') { throw 'Packaged JNI does not link the real CAM-05 core.' }
+                if ($headers -match '\(NEEDED\).*?\[libc\+\+_shared\.so\]' -and !$archive.GetEntry('lib/arm64-v8a/libc++_shared.so')) { throw 'Packaged JNI requires libc++_shared.so.' }
+              }
+            }
+          } finally { $archive.Dispose() }
           $apk = 'artifacts/FableShot-unsigned.apk'
-          if (!(Test-Path -LiteralPath $apk -PathType Leaf)) { throw 'Unsigned APK missing.' }
+          Copy-Item -LiteralPath $nativeApk -Destination $apk -Force
           $package = Get-Content -Raw -LiteralPath 'web/package.json' | ConvertFrom-Json
           $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
           "version=$($package.version)" >> $env:GITHUB_OUTPUT
@@ -194,6 +272,13 @@ jobs:
             Remove-Item -LiteralPath $output -Force
             throw 'Signing certificate differs from current production APK.'
           }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $signedApk = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $output).Path)
+          try {
+            foreach ($name in @('libcam05_core.so','libfableshot_cam05.so')) {
+              if (!$signedApk.GetEntry("lib/arm64-v8a/$name")) { throw "Signed APK is missing $name" }
+            }
+          } finally { $signedApk.Dispose() }
           $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  FableShot-android-$env:APK_CODE.apk" | Set-Content -LiteralPath "$output.sha256" -Encoding ascii
           "sha256=$hash" >> $env:GITHUB_OUTPUT
@@ -255,19 +340,21 @@ jobs:
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/codex/initial-import" --jq '.object.sha')
           [[ "$head" == "$GITHUB_SHA" ]] || { echo 'Branch moved during build; prepare the current revision instead.'; exit 1; }
           notes=$(jq -er --arg version "$APK_VERSION" --argjson code "$APK_CODE" '[.[] | select(.version == $version and .code == $code)] | if length == 1 then .[0] else error("Missing or duplicate release history entry") end | if (.title | type) == "string" and (.title | length) > 0 and (.highlights | type) == "array" and (.highlights | length) > 0 and all(.highlights[]; type == "string" and length > 0) then "## " + .title + "\n\n" + (.highlights | map("- " + .) | join("\n")) else error("Invalid release notes") end' web/src/web-release-history.json)
+          title=$(jq -er --arg version "$APK_VERSION" --argjson code "$APK_CODE" '.[] | select(.version == $version and .code == $code) | .title' web/src/web-release-history.json)
           # Find drafts by tag in the authenticated release listing; never overwrite a release.
           matches=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -cs --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
           count=$(jq -r 'length' <<< "$matches")
           if [[ "$count" == 0 ]]; then
             refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
             jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' <<< "$refs" >/dev/null
-            draft=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="FableShot $APK_VERSION" -f body="$notes" -F draft=true -F prerelease=false)
+            draft=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="$title" -f body="$notes" -F draft=true -F prerelease=false)
           elif [[ "$count" == 1 ]]; then
             draft=$(jq -c '.[0]' <<< "$matches")
           else
             echo 'Multiple releases have the same tag; refusing to modify them.'; exit 1
           fi
           jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.draft == true and .prerelease == false and .tag_name == $tag and .target_commitish == $sha' <<< "$draft" >/dev/null
+          jq -e --arg title "$title" '.name == $title' <<< "$draft" >/dev/null
           id=$(jq -er '.id | select(type == "number")' <<< "$draft")
           draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")
           jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.draft == true and .prerelease == false and .tag_name == $tag and .target_commitish == $sha' <<< "$draft" >/dev/null
