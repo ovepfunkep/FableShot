@@ -137,8 +137,10 @@ public final class FableShotVisionPlugin extends Plugin {
             }
             if (!foreground()) { call.reject("Сканирование приостановлено.", "BACKGROUND"); return; }
             if (!hasRearCamera()) { call.reject("Камера мишени недоступна.", "CAMERA_UNAVAILABLE"); return; }
-            boolean cam05 = Cam05Build.ENABLED && spec.optDouble("shaftDiameterMm") == 6;
+            double shaftDiameter = spec.optDouble("shaftDiameterMm");
+            boolean cam05 = Cam05Build.ENABLED && shaftDiameter == 6;
             Attempt attempt = new Attempt(id, expected, cam05);
+            attempt.shaftDiameter = shaftDiameter;
             active = attempt;
             call.resolve();
             sendEvent(attempt, "status", "status", "starting");
@@ -239,6 +241,7 @@ public final class FableShotVisionPlugin extends Plugin {
         try {
             attempt.view = new VisionCameraView(getActivity(), attempt.expected,
                 () -> abort(attempt, "closed", true), () -> toggleTorch(attempt), () -> requestFinish(attempt));
+            attempt.view.showEngine(attempt.cam05, Cam05Build.ENABLED, attempt.shaftDiameter);
             if (attempt.cam05 && Cam05Build.TEST) attempt.view.showTestBackend();
             Window window = getActivity().getWindow();
             View decor = window.getDecorView();
@@ -652,6 +655,7 @@ public final class FableShotVisionPlugin extends Plugin {
         final String id;
         final int expected;
         final boolean cam05;
+        double shaftDiameter;
         final long started = SystemClock.elapsedRealtime();
         int sequence;
         boolean webHidden, showStatus, showNavigation, hasFrame, ready;

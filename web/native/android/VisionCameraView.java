@@ -109,6 +109,12 @@ final class VisionCameraView extends LinearLayout {
     void frameReady() { hint.setText("Умести мишень целиком и держи телефон ровно"); finishReady(true); }
     void waitingForFrame() { hint.setText("Удерживай телефон спокойно"); finishReady(false); }
     void finishing() { hint.setText("Проверяем кольца мишени…"); finishReady(false); torch.setEnabled(false); }
+    void showEngine(boolean cam05, boolean included, double shaftDiameter) {
+        recognition.setText(cam05 ? "CAM-05 · анализ снимка" : !included
+            ? "Vision · CAM-05 не включён в сборку" : "Vision · CAM-05 поддерживает 6 мм (выбрано " + shaftDiameter + " мм)");
+        finishLabel.setText("Снять и распознать");
+        finish.setContentDescription("Снять и распознать");
+    }
     void showTestBackend() { recognition.setText("Тест CAM-05 · синтетический результат"); }
     void fixingFrame() {
         hint.setText("Фиксируем кадр…");

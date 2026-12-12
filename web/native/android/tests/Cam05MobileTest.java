@@ -69,6 +69,21 @@ public final class Cam05MobileTest {
         } catch (JSONException expected) { }
     }
 
+    @Test public void preservesRealCoreRegistrationRefusalAndNullCalibration() throws Exception {
+        String abi = """
+            {"abi":1,"engine":"cam05-reference/1.0.0","requestId":"1","status":"unregistered","mode":null,
+             "image":{"width":32,"height":32},"calibration":{"quality":null,"H":null,"uncertaintyR":null,"scoringEligible":false},
+             "timingsMs":{"total":15,"registration":14},"reason":"no_supported_arc_model","candidates":[]}
+            """;
+        var sample = new VisionFrameCapture.Sample(32,32,0,new Rect(0,0,32,32),120,0,new byte[0]);
+        JSONObject result = Cam05Result.adapt(abi.getBytes(StandardCharsets.UTF_8), false, "synthetic", "capture-1", 1, 0, sample, new File("capture.png"));
+        JSONObject observation = result.getJSONArray("observations").getJSONObject(0);
+        assertEquals("unregistered", observation.getJSONObject("calibration").getString("quality"));
+        assertEquals("no_supported_arc_model", observation.getJSONObject("cam05").getString("reason"));
+        assertTrue(observation.getJSONObject("cam05").isNull("mode"));
+        assertEquals(0, result.getJSONArray("tracks").length());
+    }
+
     @Test public void testApkCallsTheAbiWithAStridedDirectBufferAndCannotReanalyze() throws Exception {
         assumeTrue(Cam05Build.TEST);
         long request = 9007199254740993L;

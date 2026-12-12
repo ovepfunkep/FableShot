@@ -6,14 +6,17 @@ import type { DraftMark } from './review.ts';
 import { reviewShot } from './review.ts';
 
 export const DIAGNOSTIC_LIMITS = { bytes: 150 * 1024 * 1024, caseBytes: 6 * 1024 * 1024,
-  frameBytes: 1400 * 1024, frames: 4, cases: 500, days: 14, zipBytes: 10 * 1024 * 1024 } as const;
+  frameBytes: 1400 * 1024, pngFrameBytes: 5 * 1024 * 1024, frames: 4, cases: 500, days: 14, zipBytes: 10 * 1024 * 1024 } as const;
 const KEY = 'app.fableshot.vision-diagnostics.consent.v1';
 const DB = 'fableshot-vision-diagnostics-v1';
 const STORE = 'cases';
 
 type Consent = { enabled: boolean; token: string };
 type CaptureLink = { caseId: string; token: string };
-type SavedFrame = { frameId: string; jpeg: Blob };
+// Preserve the legacy IndexedDB JPEG shape; CAM-05 stores its exact lossless raster.
+type SavedFrame = { frameId: string; jpeg: Blob; png?: never } | { frameId: string; png: Blob; jpeg?: never };
+const frameBlob = (frame: SavedFrame) => frame.png ?? frame.jpeg;
+const frameExtension = (frame: SavedFrame) => frame.png ? 'png' : 'jpg';
 type AttemptData = { sessionId: string; expectedCount: number; observations: FrameObservation[]; tracks: Track[];
   frames: SavedFrame[]; missingFrames: number };
 type ReviewData = { markId: string; point: DraftMark['point']; miss: boolean; frame: DraftMark['frame'];
@@ -81,7 +84,7 @@ async function updateCases<T>(update: (cases: DiagnosticCase[]) => { next: Diagn
 
 function describeAttempt(attempt: AttemptData) {
   const { frames, ...metadata } = attempt;
-  return { ...metadata, frames: frames.map(frame => ({ frameId: frame.frameId, jpegBytes: frame.jpeg.size })) };
+  return { ...metadata, frames: frames.map(frame => ({ frameId: frame.frameId, ...(frame.png ? { pngBytes: frame.png.size } : { jpegBytes: frame.jpeg.size }) })) };
 }
 function caseMetadata(item: DiagnosticCase) {
   return { id: item.id, date: new Date(item.createdAt).toISOString().slice(0, 10), target: item.spec,
@@ -89,7 +92,7 @@ function caseMetadata(item: DiagnosticCase) {
 }
 function measured(item: DiagnosticCase): DiagnosticCase {
   const bytes = strToU8(JSON.stringify(caseMetadata(item))).length +
-    item.attempts.reduce((sum, attempt) => sum + attempt.frames.reduce((n, frame) => n + frame.jpeg.size, 0), 0);
+    item.attempts.reduce((sum, attempt) => sum + attempt.frames.reduce((n, frame) => n + frameBlob(frame).size, 0), 0);
   return { ...item, bytes };
 }
 export function retainDiagnosticCases(cases: readonly DiagnosticCase[], now = Date.now()): DiagnosticCase[] {
@@ -118,10 +121,16 @@ export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapsh
   });
 }
 function observationCopy(o: FrameObservation): FrameObservation {
-  const { schemaVersion, engineVersion, sessionId, frameId, registrationVersion, timestamp, image, calibration, candidates, timingsMs } = o;
+  const { schemaVersion, engineVersion, sessionId, frameId, registrationVersion, timestamp, image, calibration, candidates, timingsMs, cam05 } = o;
   return { schemaVersion, engineVersion, sessionId, frameId, registrationVersion, timestamp, image, calibration,
-    candidates: candidates.map(({ id, axis, edgeSupport, ending, occlusion, point, region, uncertaintyRadius }) =>
-      ({ id, axis, edgeSupport, ending, occlusion, point, region, uncertaintyRadius })), timingsMs };
+    candidates: candidates.map(({ id, axis, edgeSupport, ending, occlusion, point, region, uncertaintyRadius, cam05: evidence }) =>
+      ({ id, axis, edgeSupport, ending, occlusion, point, region, uncertaintyRadius, ...(evidence ? { cam05: {
+        state: evidence.state, contact: evidence.contact, region: evidence.region, scoreRange: evidence.scoreRange, scoreBasis: evidence.scoreBasis,
+      } } : {}) })), timingsMs,
+    ...(cam05 ? { cam05: { requestId: cam05.requestId, test: cam05.test, scoringEligible: cam05.scoringEligible,
+      status: cam05.status, reason: cam05.reason, mode: cam05.mode,
+      unassigned: cam05.unassigned.map(({ id, point, scoreRange }) => ({ id, point, scoreRange })),
+    } } : {}) };
 }
 function trackCopy(t: Track): Track {
   const { id, observations, bestFrameId, state, point, region, uncertaintyRadius } = t;
@@ -133,30 +142,36 @@ export function beginDiagnosticCapture(snapshot: VisionSnapshot) {
   const link = links.get(snapshot);
   if (!link || link.token !== consent.token) links.set(snapshot, { caseId: crypto.randomUUID(), token: consent.token });
 }
-async function copyFrame(url: string, sessionId: string): Promise<Blob | null> {
-  const local = localFrameUrl(url, { available: true, source: 'camera' }, window.location.origin);
-  if (!local || !new URL(local).pathname.endsWith('/cache/fableshot-vision/' + sessionId + '/capture.jpg')) return null;
+export async function copyDiagnosticFrame(url: string, sessionId: string, frameId: string, png: boolean, origin: string,
+  fetchFrame: typeof fetch = fetch): Promise<SavedFrame | null> {
+  const local = localFrameUrl(url, { available: true, source: 'camera' }, origin);
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(sessionId) || !local ||
+      !new URL(local).pathname.endsWith('/cache/fableshot-vision/' + sessionId + '/capture.' + (png ? 'png' : 'jpg'))) return null;
   try {
-    const response = await fetch(local, { redirect: 'error', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(2000) });
+    const response = await fetchFrame(local, { redirect: 'error', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(4000) });
     if (!response.ok) return null;
     const blob = await response.blob();
-    if (blob.size < 4 || blob.size > DIAGNOSTIC_LIMITS.frameBytes) return null;
-    const magic = new Uint8Array(await blob.slice(0, 3).arrayBuffer());
-    if (magic[0] !== 255 || magic[1] !== 216 || magic[2] !== 255) return null;
-    // The native capture is a generated YUV-to-JPEG image, not a gallery file with EXIF.
-    return new Blob([blob], { type: 'image/jpeg' });
+    const signature = png ? [137, 80, 78, 71, 13, 10, 26, 10] : [255, 216, 255];
+    if (blob.size <= signature.length || blob.size > (png ? DIAGNOSTIC_LIMITS.pngFrameBytes : DIAGNOSTIC_LIMITS.frameBytes)) return null;
+    const magic = new Uint8Array(await blob.slice(0, signature.length).arrayBuffer());
+    if (!signature.every((byte, i) => magic[i] === byte)) return null;
+    // Native camera files are generated from the analyzed raster, not imported gallery media.
+    return png ? { frameId, png: new Blob([blob], { type: 'image/png' }) }
+      : { frameId, jpeg: new Blob([blob], { type: 'image/jpeg' }) };
   } catch { return null; }
 }
 
 export async function collectVisionDiagnostics(snapshot: VisionSnapshot, result: VisionResult, expectedCount: number) {
   const link = links.get(snapshot);
-  if (!link || !permitted(link)) return;
+  if (!link || !permitted(link) || result.observations.some(observation => observation.cam05?.test)) return;
   try {
     const frames: SavedFrame[] = [];
     for (const frame of result.frames.slice(0, DIAGNOSTIC_LIMITS.frames)) {
       if (!permitted(link)) return;
-      const jpeg = await copyFrame(frame.url, result.sessionId);
-      if (jpeg) frames.push({ frameId: frame.frameId, jpeg });
+      const observation = result.observations.find(item => item.frameId === frame.frameId);
+      if (!observation) continue;
+      const saved = await copyDiagnosticFrame(frame.url, result.sessionId, frame.frameId, !!observation.cam05, window.location.origin);
+      if (saved) frames.push(saved);
     }
     const attempt: AttemptData = { sessionId: result.sessionId, expectedCount,
       observations: result.observations.map(observationCopy), tracks: result.tracks.map(trackCopy),
@@ -171,12 +186,16 @@ export async function collectVisionDiagnostics(snapshot: VisionSnapshot, result:
         attempts.shift(); discarded++;
       }
       const spec = { profileId: snapshot.spec.profileId, diameterMm: snapshot.spec.diameterMm, shaftDiameterMm: snapshot.spec.shaftDiameterMm };
-      const item = measured({ id: link.caseId, createdAt: old?.createdAt ?? Date.now(), spec, attempts,
+      let item = measured({ id: link.caseId, createdAt: old?.createdAt ?? Date.now(), spec, attempts,
         discardedAttempts: discarded, review: old?.review ?? null, bytes: 0 });
+      while (item.bytes > DIAGNOSTIC_LIMITS.caseBytes && attempts.length > 1) {
+        attempts.shift(); discarded++;
+        item = measured({ ...item, attempts, discardedAttempts: discarded });
+      }
       if (item.bytes > DIAGNOSTIC_LIMITS.caseBytes) throw new Error('Серия превысила лимит диагностики.');
       return { next: retainDiagnosticCases([...previous.filter(p => p.id !== item.id), item]), value: undefined };
     }));
-    failure = '';
+    failure = attempt.missingFrames ? 'Не удалось сохранить часть диагностических кадров.' : '';
   } catch { failure = 'Не удалось сохранить часть диагностических данных.'; }
 }
 export async function confirmVisionDiagnostics(snapshot: VisionSnapshot, marks: readonly DraftMark[]) {
@@ -227,15 +246,15 @@ export async function diagnosticZip(cases: readonly DiagnosticCase[], part: numb
     files[folder + '/case.json'] = strToU8(JSON.stringify(caseMetadata(item)));
     for (const attempt of item.attempts) {
       for (const frame of attempt.frames) {
-        const name = folder + '/' + safe(attempt.sessionId) + '/' + safe(frame.frameId) + '.jpg';
-        files[name] = new Uint8Array(await frame.jpeg.arrayBuffer());
+        const name = folder + '/' + safe(attempt.sessionId) + '/' + safe(frame.frameId) + '.' + frameExtension(frame);
+        files[name] = new Uint8Array(await frameBlob(frame).arrayBuffer());
       }
     }
   }
   files['manifest.json'] = strToU8(JSON.stringify({ schemaVersion: 1, product: 'FableShot Vision',
     part, parts, cases: cases.map(item => item.id),
     truth: 'User review is not independently measured ground truth; accepted predictions may be biased.',
-    units: 'Paper coordinates: x right, y down, nominal radius = 1. Images are upright cropped JPEGs; observation geometry maps original raster.',
+    units: 'Paper coordinates: x right, y down, nominal radius = 1. Images are upright cropped JPEGs (legacy) or exact lossless CAM-05 PNGs; observation geometry maps original raster.',
     privacy: 'Local opt-in capture. No diary/account identifiers, physical arrow numbers or file URLs.' }, null, 2));
   return zipSync(files, { level: 0 });
 }

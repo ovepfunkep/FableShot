@@ -270,6 +270,50 @@ test('CAM-05 review shows a conditional range and a standalone contact on the ca
   await expect(page.getByTestId('shot-1')).toBeEnabled();
 });
 
+test('real CAM-05 registration refusal retains the opted-in exact PNG and reason without changing the diary', async ({ page }) => {
+  const sample = cam05Capture(sampleSession, '1', true);
+  const observation = sample.observations[0];
+  const capture = { ...sample, observations: [{ ...observation, engineVersion: 'cam05-reference/1.0.0', registrationVersion: 0,
+    image: { ...observation.image, originalToPaper: null }, calibration: { quality: 'unregistered' as const, uncertaintyRadius: null },
+    timingsMs: { total: 15, registration: 14 }, cam05: { ...observation.cam05!, test: false, scoringEligible: false,
+      status: 'unregistered' as const, mode: null, reason: 'no_supported_arc_model' } }] };
+  await enableMockCamera(page, capture);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = 440; canvas.height = 580;
+    canvas.getContext('2d')!.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.route('**/_capacitor_file_/**/capture.png', route => route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') }));
+  const original = await readDiary(page);
+  const diagnosticsPath = '/src/vision/diagnostics.ts';
+  await page.evaluate(async path => { const diagnostics = await import(path); diagnostics.setDiagnosticConsent(true); }, diagnosticsPath);
+  await page.getByTestId('vision-open').click();
+  await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+  await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-1', requestId: '1', test: false } });
+  const review = page.getByTestId('vision-dialog');
+  await expect(review.getByText('CAM-05 · 15 мс')).toBeVisible();
+  await expect(review.getByText(/no_supported_arc_model/)).toBeVisible();
+  await expect(review.getByTestId('vision-save')).toHaveCount(0);
+  const saved = await page.evaluate(async path => {
+    const diagnostics = await import(path);
+    const cases = await diagnostics.readDiagnosticCases();
+    const attempt = cases[0].attempts[0];
+    const frame = attempt.frames[0];
+    const bytes = new Uint8Array(await frame.png.arrayBuffer());
+    return { count: cases.length, reason: attempt.observations[0].cam05.reason, png: btoa(String.fromCharCode(...bytes)) };
+  }, diagnosticsPath);
+  expect(saved).toEqual({ count: 1, reason: 'no_supported_arc_model', png });
+  expect(await readDiary(page)).toEqual(original);
+  await page.evaluate(async path => { const diagnostics = await import(path); await diagnostics.clearVisionDiagnostics(); diagnostics.setDiagnosticConsent(false); }, diagnosticsPath);
+  await review.getByRole('button', { name: 'Переснять', exact: true }).click();
+  await expect.poll(async () => (await cameraCalls(page)).filter(call => call === 'start').length).toBe(2);
+  await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-1', requestId: '1', test: false } });
+  await expect(review.getByText(/no_supported_arc_model/)).toBeVisible();
+  const summary = await page.evaluate(async path => (await import(path)).diagnosticSummary(), diagnosticsPath);
+  expect(summary.frames).toBe(0);
+  expect(await readDiary(page)).toEqual(original);
+});
+
 test('CAM-05 analysis error can be retaken and a cancelled attempt cannot replace the retry', async ({ page }) => {
   const capture = cam05Capture();
   await enableMockCamera(page, capture, true);

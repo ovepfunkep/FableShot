@@ -38,7 +38,7 @@ final class Cam05Result {
         JSONObject calibration = reply.getJSONObject("calibration");
         JSONArray h = calibration.optJSONArray("H");
         boolean scoringEligible = calibration.getBoolean("scoringEligible");
-        String coreQuality = calibration.getString("quality");
+        String coreQuality = calibration.optString("quality", "unregistered");
         String quality = !registered || h == null || "unregistered".equals(coreQuality) ? "unregistered"
             : "usable".equals(coreQuality) || scoringEligible ? "usable" : "unreliable";
         boolean canPropose = "usable".equals(quality) && scoringEligible;
@@ -103,13 +103,17 @@ final class Cam05Result {
             .put("orientation", sample.rotation()).put("originalToPaper", matrix)
             .put("crop", new JSObject().put("x", crop.left).put("y", crop.top)
                 .put("width", crop.width()).put("height", crop.height()));
+        String reason = reply.isNull("reason") ? "" : reply.optString("reason", "");
+        if (!reason.matches("[a-z][a-z0-9_]{0,63}")) reason = registered ? "" : "unknown_registration_failure";
         JSObject observation = new JSObject().put("schemaVersion", 1).put("sessionId", sessionId).put("frameId", frameId)
             .put("engineVersion", engine).put("registrationVersion", matrix == JSONObject.NULL ? 0 : 1)
             .put("timestamp", sample.time() - started).put("image", image).put("candidates", candidates)
             .put("calibration", new JSObject().put("quality", quality).put("uncertaintyRadius", scalar(calibration, "uncertaintyR")))
             .put("timingsMs", reply.getJSONObject("timingsMs"))
             .put("cam05", new JSObject().put("requestId", Long.toString(requestId)).put("test", test)
-                .put("scoringEligible", canPropose).put("unassigned", unassigned));
+                .put("scoringEligible", canPropose).put("unassigned", unassigned)
+                 .put("status", status).put("reason", reason.isEmpty() ? JSONObject.NULL : reason)
+                 .put("mode", registered ? mode : JSONObject.NULL));
         return new JSObject().put("schemaVersion", 1).put("sessionId", sessionId)
             .put("observations", new JSONArray().put(observation)).put("tracks", tracks)
             .put("frames", new JSONArray().put(new JSObject().put("frameId", frameId).put("url", Uri.fromFile(file).toString())));

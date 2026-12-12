@@ -81,7 +81,7 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
         if (!url) throw new Error('Кадр проверки недоступен локально.');
         return { ...frame, url };
       });
-      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05))
+      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05?.test))
         await collectVisionDiagnostics(snapshot, { ...result, frames }, attempt.expectedCount);
       if (current.current !== attempt) return;
       attempt.phase = 'review';

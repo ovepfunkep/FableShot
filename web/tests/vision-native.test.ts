@@ -18,6 +18,17 @@ const context: VisionContext = { schemaVersion: 1, sessionId: sampleSession, spe
 const envelope = { schemaVersion: 1, sessionId: sampleSession };
 const defaultPlatform = { available: () => true, convertFileSrc: (path: string) => `${origin}/_capacitor_file_${path.slice(7)}`, origin: () => origin };
 
+test('CAM-05 registration refusal remains a valid result with an explicit reason and no invented points', () => {
+  const sample = cam05Capture(sampleSession, '1', true);
+  const observation = sample.observations[0];
+  const result = { ...sample, observations: [{ ...observation, registrationVersion: 0,
+    image: { ...observation.image, originalToPaper: null }, calibration: { quality: 'unregistered' as const, uncertaintyRadius: null },
+    cam05: { ...observation.cam05!, scoringEligible: false, status: 'unregistered' as const, mode: null, reason: 'no_supported_arc_model' } }] };
+  assert.equal(isVisionResult(result, sampleSession), true);
+  assert.deepEqual(draftMarks(createDraft(result, DEFAULT_TARGET)), []);
+  assert.equal(isVisionResult({ ...result, observations: [{ ...result.observations[0], cam05: { ...result.observations[0].cam05, reason: '/private/path' } }] }, sampleSession), false);
+});
+
 function bridge(overrides: Partial<NativeVisionBridge> = {}) {
   let emit: (value: unknown) => void = () => {};
   const calls: string[] = [];

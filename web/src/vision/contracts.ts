@@ -17,6 +17,9 @@ export type Cam05Evidence = {
 export type Cam05Frame = { frameId: string; requestId: string; test: boolean };
 type Cam05Observation = Omit<Cam05Frame, 'frameId'> & {
   scoringEligible: boolean;
+  status?: 'ok' | 'unregistered';
+  reason?: string | null;
+  mode?: 'original' | 'ridge' | null;
   unassigned: readonly { id: string; point: Point; scoreRange: Cam05ScoreRange | null }[];
 };
 export type FrameGeometry = {
@@ -131,7 +134,11 @@ function isCam05Observation(value: Record<string, unknown>, candidates: Candidat
   return record(cam05) && requestId(cam05.requestId) && frameId === `capture-${cam05.requestId}` &&
     typeof cam05.test === 'boolean' &&
     engineVersion === (cam05.test ? 'cam05-test-only/1.0.0' : 'cam05-reference/1.0.0') &&
-    typeof cam05.scoringEligible === 'boolean' && Array.isArray(cam05.unassigned) &&
+    typeof cam05.scoringEligible === 'boolean' &&
+    (cam05.status === undefined || cam05.status === 'ok' || cam05.status === 'unregistered' && !cam05.scoringEligible) &&
+    (cam05.reason === undefined || cam05.reason === null || typeof cam05.reason === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(cam05.reason)) &&
+    (cam05.mode === undefined || cam05.mode === null || cam05.mode === 'original' || cam05.mode === 'ridge') &&
+    Array.isArray(cam05.unassigned) &&
     Array.from(cam05.unassigned).every(item => record(item) && id(item.id) && point(item.point) && scoreRange(item.scoreRange)) &&
     unique([...candidates.map(candidate => candidate.id), ...cam05.unassigned.map(item => item.id)]) &&
     candidates.every(candidate => isCam05Evidence(candidate.cam05) &&
