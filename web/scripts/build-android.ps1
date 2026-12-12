@@ -1,7 +1,14 @@
 param(
     [string] $JdkHome = $env:JAVA_HOME,
+    [string] $BuildRoot,
     [switch] $Offline,
     [switch] $VisionPilot,
+    # Test fixtures are synthetic and can only be packaged in the isolated Vision debug APK.
+    [ValidateSet('empty','visible','crossing','bundle','uncertain','visible_unassigned','unregistered','error','cancelled','mixed')]
+    [string] $Cam05TestFixture,
+    [string] $Cam05CoreLibrary,
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string] $Cam05NdkVersion,
     [switch] $Release,
     [switch] $UnsignedRelease,
     [string] $Keystore,
@@ -12,6 +19,20 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($UnsignedRelease -and !$Release) { throw 'UnsignedRelease requires Release.' }
 if ($VisionPilot -and $Release) { throw 'VisionPilot is only available for the debug APK. Release already includes Vision.' }
+$cam05Test = [bool]$Cam05TestFixture
+$cam05Enabled = $cam05Test -or [bool]$Cam05CoreLibrary
+if ($cam05Test -and (!$VisionPilot -or $Release)) { throw 'Synthetic CAM-05 fixtures require the isolated VisionPilot debug APK.' }
+if ($Cam05CoreLibrary -and !($VisionPilot -or $Release)) { throw 'Real CAM-05 requires VisionPilot debug or the standard Release APK.' }
+if ($Cam05CoreLibrary -and !$Cam05NdkVersion) { throw 'Specify -Cam05NdkVersion using the exact installed NDK revision used for the real core.' }
+if ($cam05Test -and $Cam05CoreLibrary) { throw 'Choose a synthetic CAM-05 test fixture or the real core library.' }
+if ($cam05Test) { $Cam05TestFixture = $Cam05TestFixture.ToLowerInvariant() }
+if ($Cam05CoreLibrary) {
+    $Cam05CoreLibrary = (Resolve-Path -LiteralPath $Cam05CoreLibrary).Path
+    if (!(Test-Path -LiteralPath $Cam05CoreLibrary -PathType Leaf) -or
+        [IO.Path]::GetFileName($Cam05CoreLibrary) -cne 'libcam05_core.so') {
+        throw 'Pass the ABI 1 arm64-v8a libcam05_core.so from the native core port.'
+    }
+}
 # The production APK includes Vision; its training preference remains off by default.
 $visionEnabled = [bool]($VisionPilot -or $Release)
 $webRoot = Split-Path -Parent $PSScriptRoot
@@ -26,8 +47,17 @@ if ($VisionPilot -and !(Test-Path -LiteralPath $configPath)) {
 } else {
     $toolchain = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
 }
+if ($Cam05NdkVersion) {
+    $ndkProperties = Join-Path $toolchain.SdkRoot "ndk/$Cam05NdkVersion/source.properties"
+    if (!(Test-Path -LiteralPath $ndkProperties -PathType Leaf) -or
+        !(Get-Content -LiteralPath $ndkProperties | Where-Object { $_ -match ('^\s*Pkg\.Revision\s*=\s*' + [regex]::Escape($Cam05NdkVersion) + '\s*$') })) {
+        throw 'The specified CAM-05 NDK revision is not installed in the selected Android SDK.'
+    }
+}
 $toolchainRoot = [IO.Path]::GetFullPath($toolchain.ToolchainRoot)
 $mirrorName = if ($Release) { 'release-apk-web-vision' } else { 'pilot-apk-web' }
+# Use a fresh release mirror for native CAM-05 so Gradle and generated sources cannot inherit a stale pilot or fixture.
+if ($Release -and $Cam05CoreLibrary) { $mirrorName += '-cam05-' + [guid]::NewGuid().ToString('N') }
 if ($VisionPilot) {
     $Offline = $true
     $scratchRoot = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { [IO.Path]::GetTempPath() }
@@ -38,7 +68,9 @@ if ($GoogleDriveBackup) {
     if (!$Release) { throw 'Google Drive backup is configured for the production application ID.' }
     $mirrorName += '-drive'
 }
-$mirrorRoot = if ($VisionPilot) { [IO.Path]::GetFullPath($scratchRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) } else { $toolchainRoot }
+$mirrorRoot = if ($VisionPilot) { [IO.Path]::GetFullPath($scratchRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) }
+elseif ($BuildRoot) { [IO.Path]::GetFullPath($BuildRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) }
+else { $toolchainRoot }
 $mirror = [IO.Path]::GetFullPath((Join-Path $mirrorRoot $mirrorName))
 if (!$mirror.StartsWith($mirrorRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
     $mirror -match '[^\x00-\x7F]' -or $mirror -eq $webRoot) {
@@ -65,20 +97,32 @@ if ($visionEnabled) {
     $classes = Join-Path $mirror ('vision-jvm-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $classes | Out-Null
     $javac = Join-Path $JdkHome $(if ($windowsHost) { 'bin/javac.exe' } else { 'bin/javac' })
+    Push-Location -LiteralPath $nativeSource
     try {
-        & $javac -d $classes (Join-Path $nativeSource 'VisionFaceEngine.java') (Join-Path $nativeSource 'tests/VisionFaceEngineTest.java')
+        & $javac -d $classes 'VisionFaceEngine.java' 'tests/VisionFaceEngineTest.java'
         if ($LASTEXITCODE) { throw 'Could not compile the JVM engine checks.' }
         & (Join-Path $JdkHome $javaBin) -cp $classes app.fableshot.android.webpilot.VisionFaceEngineTest
         if ($LASTEXITCODE) { throw 'Vision engine synthetic checks failed.' }
-    } finally { Remove-Item -LiteralPath $classes -Recurse -Force }
+        if ($cam05Enabled) {
+            & $javac -d $classes 'Cam05Raster.java' 'tests/Cam05RasterTest.java'
+            if ($LASTEXITCODE) { throw 'Could not compile the CAM-05 raster checks.' }
+            & (Join-Path $JdkHome $javaBin) -cp $classes app.fableshot.android.webpilot.Cam05RasterTest
+            if ($LASTEXITCODE) { throw 'CAM-05 raster checks failed.' }
+        }
+    } finally {
+        Pop-Location
+        Remove-Item -LiteralPath $classes -Recurse -Force
+    }
 }
-if ($VisionPilot) {
+if ($VisionPilot -or $cam05Enabled) {
     $gradleBin = if ($windowsHost) { 'bin/gradle.bat' } else { 'bin/gradle' }
     $cached = Join-Path $toolchain.GradleUserHome 'wrapper/dists/gradle-8.14.3-bin'
     $pilotGradle = Get-ChildItem -LiteralPath $cached -Directory -ErrorAction SilentlyContinue |
         ForEach-Object { Join-Path $_.FullName "gradle-8.14.3/$gradleBin" } |
         Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-    if (!$pilotGradle) { throw 'Offline pilot requires an unpacked approved Gradle 8.14.3-bin in the wrapper cache.' }
+    if (!$pilotGradle) { throw 'CAM-05 or Vision pilot requires an unpacked approved Gradle 8.14.3-bin in the wrapper cache.' }
+}
+if ($VisionPilot) {
     New-Item -ItemType Directory -Path $mirror -Force | Out-Null
     foreach ($inputName in @('src','public','scripts','index.html','package.json','package-lock.json','capacitor.config.json','tsconfig.json','vite.config.mjs')) {
         Copy-Item -Recurse -LiteralPath (Join-Path $webRoot $inputName) -Destination $mirror
@@ -172,7 +216,8 @@ if (!$VisionPilot) {
 
 $env:JAVA_HOME = $JdkHome
 $env:ANDROID_HOME = $toolchain.SdkRoot
-$env:GRADLE_USER_HOME = $toolchain.GradleUserHome
+$env:GRADLE_USER_HOME = if ($cam05Enabled) { Join-Path $mirror 'gradle-user' } else { $toolchain.GradleUserHome }
+if ($cam05Enabled) { $env:GRADLE_RO_DEP_CACHE = Join-Path $toolchain.GradleUserHome 'caches' }
 $env:ANDROID_USER_HOME = Join-Path $mirrorRoot 'android-user'
 $shell = Join-Path $mirror 'android'
 if ((Test-Path -LiteralPath $shell) -and (Get-Item -LiteralPath $shell).LinkType) {
@@ -195,7 +240,10 @@ New-Item -ItemType Directory -Path $nativeDestination -Force | Out-Null
 $nativeFiles = @('MainActivity.java', 'DocumentExportPlugin.java', 'PracticeTimerSoundPlugin.java', 'LocalRoomProbe.java', 'LocalRoomProbePlugin.java', 'LocalRoomSeriesStore.java')
 if ($FirebaseConfig) { $nativeFiles += 'ReleasePushPlugin.java' }
 if ($GoogleDriveBackup) { $nativeFiles += 'DriveAuthorizationPlugin.java' }
-if ($visionEnabled) { $nativeFiles += @('FableShotVisionPlugin.java', 'VisionCameraView.java', 'VisionFrameCapture.java', 'VisionFaceEngine.java') }
+if ($visionEnabled) {
+    $nativeFiles += @('FableShotVisionPlugin.java', 'VisionCameraView.java', 'VisionFrameCapture.java', 'VisionFaceEngine.java',
+        'Cam05Native.java', 'Cam05Raster.java', 'Cam05Result.java')
+}
 foreach ($file in $nativeFiles) {
     $source = Join-Path $nativeSource $file
     if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing pilot native source: $file" }
@@ -213,11 +261,38 @@ foreach ($file in $nativeFiles) {
     }
     [IO.File]::WriteAllText((Join-Path $nativeDestination $file), $java, $utf8)
 }
+if ($visionEnabled) {
+    $cam05Flag = $cam05Enabled.ToString().ToLowerInvariant()
+    $cam05TestFlag = $cam05Test.ToString().ToLowerInvariant()
+    [IO.File]::WriteAllText((Join-Path $nativeDestination 'Cam05Build.java'), @"
+package $($capConfig.appId);
+final class Cam05Build {
+    static final boolean ENABLED = $cam05Flag;
+    static final boolean TEST = $cam05TestFlag;
+}
+"@, $utf8)
+}
+if ($cam05Enabled) {
+    $cam05Destination = Join-Path $shell 'app/src/main/cpp'
+    New-Item -ItemType Directory -Path $cam05Destination -Force | Out-Null
+    $abi = Join-Path $repoRoot 'vision-lab/ports/cam05-core/include/cam05_core_v1.h'
+    Copy-Item -LiteralPath $abi -Destination $cam05Destination
+    foreach ($file in @('CMakeLists.txt', 'cam05_jni.cpp')) {
+        Copy-Item -LiteralPath (Join-Path $nativeSource "cam05/$file") -Destination $cam05Destination
+    }
+    if ($cam05Test) {
+        Copy-Item -LiteralPath (Join-Path $nativeSource 'cam05/cam05_test_backend.cpp') -Destination $cam05Destination
+    } else {
+        Copy-Item -LiteralPath $Cam05CoreLibrary -Destination $cam05Destination
+    }
+}
 if ($VisionPilot) {
     $visionTestDestination = Join-Path $shell ('app/src/androidTest/java/' + $capConfig.appId.Replace('.', '/'))
     New-Item -ItemType Directory -Path $visionTestDestination -Force | Out-Null
-    $visionTest = [IO.File]::ReadAllText((Join-Path $nativeSource 'tests/VisionCameraViewTest.java')).Replace('package app.fableshot.android.webpilot;', "package $($capConfig.appId);")
-    [IO.File]::WriteAllText((Join-Path $visionTestDestination 'VisionCameraViewTest.java'), $visionTest, $utf8)
+    foreach ($testFile in @('VisionCameraViewTest.java', 'Cam05MobileTest.java')) {
+        $visionTest = [IO.File]::ReadAllText((Join-Path $nativeSource "tests/$testFile")).Replace('package app.fableshot.android.webpilot;', "package $($capConfig.appId);")
+        [IO.File]::WriteAllText((Join-Path $visionTestDestination $testFile), $visionTest, $utf8)
+    }
 }
 
 [IO.File]::WriteAllText((Join-Path $shell 'local.properties'), ('sdk.dir=' + $toolchain.SdkRoot.Replace('\', '/') + "`n"), $utf8)
@@ -260,8 +335,29 @@ dependencies {
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
 }
-
 '@
+}
+if ($cam05Enabled) {
+    $ndkSetting = if ($Cam05NdkVersion) { "    ndkVersion '$Cam05NdkVersion'" } else { '' }
+    $appGradle += @"
+
+android {
+$ndkSetting
+    defaultConfig {
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake { arguments '-DANDROID_STL=c++_shared', '-DCAM05_TEST_FIXTURE=$Cam05TestFixture' }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+}
+
+"@
 }
 [IO.File]::WriteAllText($appGradlePath, $appGradle, $utf8)
 
@@ -303,7 +399,7 @@ try {
     $task = if ($Release) { ':app:assembleRelease' } else { ':app:assembleDebug' }
     $gradleTasks = @($task, '--console=plain', '--max-workers=2')
     if ($Offline) { $gradleTasks += '--offline' }
-    if ($VisionPilot) {
+    if ($VisionPilot -or $cam05Enabled) {
         & $pilotGradle @gradleTasks '-Pandroid.builder.sdkDownload=false'
     } else { & ./gradlew.bat @gradleTasks }
     if ($LASTEXITCODE) { throw 'Pilot Android build failed.' }
@@ -322,6 +418,12 @@ $apk = Join-Path $apkDir $element.outputFile
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($apk)
 try {
+    if ($cam05Enabled -and !$archive.GetEntry('lib/arm64-v8a/libfableshot_cam05.so')) {
+        throw 'APK is missing the CAM-05 JNI library.'
+    }
+    if ($Cam05CoreLibrary -and !$archive.GetEntry('lib/arm64-v8a/libcam05_core.so')) {
+        throw 'APK is missing the supplied CAM-05 core library.'
+    }
     foreach ($file in Get-ChildItem -LiteralPath $dist -Recurse -File) {
         $relative = $file.FullName.Substring($dist.Length + 1).Replace('\', '/')
         $entry = $archive.GetEntry("assets/public/$relative")
@@ -337,7 +439,14 @@ try {
 
 $artifacts = if ($VisionPilot) { $mirror } else { Join-Path $repoRoot 'artifacts' }
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
-$outputName = if ($UnsignedRelease) { 'FableShot-unsigned.apk' } elseif ($Release) { 'FableShot.apk' } elseif ($VisionPilot) { 'FableShot-Web-vision-pilot.apk' } else { 'FableShot-Web-pilot.apk' }
+$outputName = if ($cam05Test) { "FableShot-Web-cam05-test-$Cam05TestFixture.apk" }
+elseif ($cam05Enabled -and $Release -and $UnsignedRelease) { 'FableShot-CAM05-unsigned.apk' }
+elseif ($cam05Enabled -and $Release) { 'FableShot-CAM05.apk' }
+elseif ($cam05Enabled) { 'FableShot-Web-cam05-core-pilot.apk' }
+elseif ($UnsignedRelease) { 'FableShot-unsigned.apk' }
+elseif ($Release) { 'FableShot.apk' }
+elseif ($VisionPilot) { 'FableShot-Web-vision-pilot.apk' }
+else { 'FableShot-Web-pilot.apk' }
 $output = Join-Path $artifacts $outputName
 if ($Release -and !$UnsignedRelease) {
     $buildTools = Join-Path $toolchain.SdkRoot 'build-tools/36.0.0'

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { localFrameUrl } from './adapter.ts';
 import { beginDiagnosticCapture, collectVisionDiagnostics } from './diagnostics.ts';
 import { isVisionResult, VISION_SCHEMA_VERSION } from './contracts.ts';
-import type { VisionAbortReason, VisionResult } from './contracts.ts';
+import type { Cam05Frame, VisionAbortReason, VisionResult } from './contracts.ts';
 import type { VisionSnapshot } from './commit.ts';
 import { initialScanProgress, receiveVisionEvent, shouldFinishScan } from './scan.ts';
 import type { ScanProgress } from './scan.ts';
@@ -24,6 +24,8 @@ const cameraErrors: Record<VisionAbortReason, string> = {
   background: 'Сканирование приостановлено. Можно продолжить вручную.',
   'camera-unavailable': 'Камера мишени недоступна. Можно продолжить вручную.',
   'camera-error': 'Не удалось получить кадр. Можно продолжить вручную.',
+  'analysis-error': 'Не удалось распознать стрелы. Пересними кадр или продолжи вручную.',
+  'analysis-cancelled': 'Распознавание отменено.',
 };
 
 export const NATIVE_REVIEW_SESSIONS = 2;
@@ -36,6 +38,7 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
   const [phase, setPhase] = useState<'scanning' | 'finishing' | 'review' | 'failed'>('scanning');
   const [error, setError] = useState('');
   const [closed, setClosed] = useState(false);
+  const [frozen, setFrozen] = useState<Cam05Frame>();
   const current = useRef<Attempt | null>(null);
   const retained = useRef(new Set<string>());
   const resultHandler = useRef(onResult);
@@ -78,7 +81,8 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
         if (!url) throw new Error('Кадр проверки недоступен локально.');
         return { ...frame, url };
       });
-      if (capabilities.source === 'camera') await collectVisionDiagnostics(snapshot, { ...result, frames }, attempt.expectedCount);
+      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05))
+        await collectVisionDiagnostics(snapshot, { ...result, frames }, attempt.expectedCount);
       if (current.current !== attempt) return;
       attempt.phase = 'review';
       retained.current.add(attempt.id);
@@ -98,6 +102,7 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
     stop();
     setError('');
     setClosed(false);
+    setFrozen(undefined);
     setExpected(count);
     setPhase('scanning');
     setProgress(initialScanProgress);
@@ -111,7 +116,7 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
       return adapter.start({ schemaVersion: VISION_SCHEMA_VERSION, sessionId: id, spec: snapshot.spec,
         expectedCount: count, capacity: snapshot.capacity, numberedCount: snapshot.numberedCount, previousSessionId }, event => {
         if (current.current !== attempt || attempt.phase === 'review' ||
-            attempt.phase === 'finishing' && event.kind !== 'aborted') return;
+            attempt.phase === 'finishing' && event.kind !== 'aborted' && event.kind !== 'finish-request') return;
         const progress = receiveVisionEvent(attempt.progress, id, event, count);
         if (progress === attempt.progress) return;
         attempt.progress = progress;
@@ -119,7 +124,10 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
         if (event.kind === 'aborted') {
           setClosed(event.reason === 'closed');
           fail(attempt, cameraErrors[event.reason]);
-        } else if (event.kind === 'finish-request') void finish(attempt);
+        } else if (event.kind === 'finish-request') {
+          setFrozen(event.cam05);
+          void finish(attempt);
+        }
         else if (progress.status === 'unavailable') fail(attempt, cameraErrors['camera-unavailable']);
         else if (shouldFinishScan(progress)) void finish(attempt);
       });
@@ -136,5 +144,5 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
     };
   }, [adapter, snapshot]);
 
-  return { phase, progress, expected, error, closed, begin, finish: () => finish() };
+  return { phase, progress, expected, error, closed, frozen, begin, finish: () => finish() };
 }

@@ -5,7 +5,7 @@ import { readDiary } from './stored-journal.ts';
 import { currentSeries } from '../src/practice.ts';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
-import { nativeAxisCapture, nativeCapture, sampleSession } from '../tests/vision-native-sample.ts';
+import { cam05Capture, nativeAxisCapture, nativeCapture, sampleSession } from '../tests/vision-native-sample.ts';
 
 // The regular browser runner serves a production preview. Replay deliberately
 // exists only in dev builds, so this suite owns a separate loopback dev server.
@@ -190,13 +190,14 @@ test('a failed journal transaction keeps the draft open and permits a single ret
   await expect(page.getByTestId('series-score')).toHaveText('27/30');
 });
 
-async function enableMockCamera(page: Page, capture = nativeCapture()) {
+async function enableMockCamera(page: Page, capture = nativeCapture(), hold = false) {
   await page.route('**/src/vision/native-vision-bridge.ts', route => route.fulfill({ contentType: 'text/javascript', body: `
     import { createNativeVision } from '/src/vision/native-vision.ts';
-    let emit, attempt;
+    let emit, attempt, complete;
     const calls = [];
     window.testVision = {
       calls,
+      complete() { complete?.(); },
       send(event) { emit({ schemaVersion: 1, sessionId: attempt.sessionId, sequence: 2, ...event }); }
     };
     export const cameraVision = createNativeVision({
@@ -205,6 +206,7 @@ async function enableMockCamera(page: Page, capture = nativeCapture()) {
       async start(context) { attempt = context; calls.push('start'); },
       async finish({ sessionId }) {
         calls.push('finish');
+        if (${hold}) await new Promise(resolve => { complete = resolve; });
         const result = ${JSON.stringify(capture)};
         result.sessionId = sessionId;
         result.observations[0].sessionId = sessionId;
@@ -216,14 +218,78 @@ async function enableMockCamera(page: Page, capture = nativeCapture()) {
     }, { available: () => true, origin: () => location.origin,
       convertFileSrc: path => location.origin + '/_capacitor_file_' + path.slice(7) });
   ` }));
-  await page.route('**/_capacitor_file_/**/capture.jpg', route => route.fulfill({ contentType: 'image/svg+xml',
+  await page.route('**/_capacitor_file_/**/capture.*', route => route.fulfill({ contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="440" height="580"><rect width="100%" height="100%" fill="#27342b"/></svg>' }));
   await enableVision(page, '');
 }
 
-type CameraMock = { calls: string[]; send: (event: object) => void };
+type CameraMock = { calls: string[]; send: (event: object) => void; complete: () => void };
 const cameraCalls = (page: Page) => page.evaluate(() => (window as unknown as { testVision: CameraMock }).testVision.calls);
 const cameraEvent = (page: Page, event: object) => page.evaluate(value => (window as unknown as { testVision: CameraMock }).testVision.send(value), event);
+const cameraComplete = (page: Page) => page.evaluate(() => (window as unknown as { testVision: CameraMock }).testVision.complete());
+
+test('CAM-05 review shows a conditional range and a standalone contact on the captured frame', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  const capture = cam05Capture();
+  await enableMockCamera(page, capture, true);
+  const original = await readDiary(page);
+  await page.getByTestId('vision-open').click();
+  const review = page.getByTestId('vision-dialog');
+  await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+  const frozen = { frameId: capture.frames[0].frameId, requestId: capture.observations[0].cam05!.requestId, test: true };
+  await cameraEvent(page, { kind: 'finish-request', cam05: frozen });
+  await expect(review.getByRole('status')).toHaveText('Распознаём стрелы…');
+  await expect(review.getByRole('progressbar')).toHaveCount(0);
+  await expect(review).toContainText('синтетический результат');
+  await expect.poll(() => cameraCalls(page)).toEqual(['start', 'finish']);
+  await cameraComplete(page);
+  const photo = review.getByRole('img', { name: 'Кадр мишени' });
+  await expect(photo).toHaveAttribute('src', /\/capture\.png$/);
+  await expect(review.getByRole('img', { name: 'Видимый контакт без привязки' })).toBeVisible();
+  await expect(review.locator('.vision-photo-mark:not(.vision-unassigned-mark)')).toHaveCount(1);
+  await expect(review.getByTestId('shot-4')).toHaveCount(0);
+  await review.getByTestId('shot-2').click();
+  await expect(review.getByText('Место перекрытия · возможные очки 8–9')).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Подтвердить' })).toBeDisabled();
+  await photo.evaluate((img: HTMLImageElement) => img.decode());
+  const image = (await photo.boundingBox())!;
+  await page.mouse.click(image.x + image.width * .55, image.y + image.height * .55);
+  await expect(review.getByRole('button', { name: 'Далее', exact: true })).toBeEnabled();
+  await review.getByRole('button', { name: 'К обзору серии', exact: true }).last().click();
+  await review.getByRole('button', { name: 'Переснять', exact: true }).click();
+  await expect.poll(async () => (await cameraCalls(page)).filter(call => call === 'start').length).toBe(2);
+  await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-42', requestId: '42', test: true } });
+  await expect(review.getByRole('status')).toHaveText('Распознаём стрелы…');
+  await expect.poll(async () => (await cameraCalls(page)).filter(call => call === 'finish').length).toBe(2);
+  await review.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await expect(review).toHaveCount(0);
+  await cameraComplete(page);
+  await expect(review).toHaveCount(0);
+  expect(await readDiary(page)).toEqual(original);
+  await page.getByRole('button', { name: 'Отметить промах' }).click();
+  await expect(page.getByTestId('shot-1')).toBeEnabled();
+});
+
+test('CAM-05 analysis error can be retaken and a cancelled attempt cannot replace the retry', async ({ page }) => {
+  const capture = cam05Capture();
+  await enableMockCamera(page, capture, true);
+  await page.getByTestId('vision-open').click();
+  const review = page.getByTestId('vision-dialog');
+  await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+  await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-42', requestId: '42', test: true } });
+  await expect.poll(() => cameraCalls(page)).toEqual(['start', 'finish']);
+  await cameraEvent(page, { kind: 'aborted', sequence: 3, reason: 'analysis-error' });
+  await expect(review.getByRole('alert')).toContainText('Не удалось распознать стрелы');
+  await review.getByRole('button', { name: 'Переснять', exact: true }).click();
+  await expect.poll(async () => (await cameraCalls(page)).filter(call => call === 'start').length).toBe(2);
+  await cameraComplete(page);
+  await expect(review.getByRole('img', { name: 'Кадр мишени' })).toHaveCount(0);
+  await cameraEvent(page, { kind: 'finish-request',
+    cam05: { frameId: capture.frames[0].frameId, requestId: capture.observations[0].cam05!.requestId, test: true } });
+  await expect.poll(async () => (await cameraCalls(page)).filter(call => call === 'finish').length).toBe(2);
+  await cameraComplete(page);
+  await expect(review.getByRole('img', { name: 'Кадр мишени' })).toBeVisible();
+});
 
 test('native finish opens an upright unregistered image and accepts a different count on the virtual target', async ({ page }) => {
   await enableMockCamera(page);

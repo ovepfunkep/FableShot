@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
@@ -44,7 +45,9 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,8 +56,11 @@ import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 @CapacitorPlugin(name = "FableShotVision")
@@ -63,10 +69,13 @@ public final class FableShotVisionPlugin extends Plugin {
     private static final int RETAINED_SESSIONS = 2;
     private static final long START_TIMEOUT_MS = 10000;
     private static final String FRAME = "capture.jpg";
+    private static final String CAM05_FRAME = "capture.png";
     private static final String FRAME_ID = "capture";
+    private static final AtomicLong CAM05_REQUESTS = new AtomicLong();
     private static final Pattern SESSION = Pattern.compile("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}");
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService cameraWorker = Executors.newSingleThreadExecutor();
     private final Map<String, JSObject> results = new LinkedHashMap<>();
     // UI thread owns IDs until the encoder and its UI completion both retire.
     private final Set<String> encoding = new HashSet<>();
@@ -128,7 +137,8 @@ public final class FableShotVisionPlugin extends Plugin {
             }
             if (!foreground()) { call.reject("Сканирование приостановлено.", "BACKGROUND"); return; }
             if (!hasRearCamera()) { call.reject("Камера мишени недоступна.", "CAMERA_UNAVAILABLE"); return; }
-            Attempt attempt = new Attempt(id, expected);
+            boolean cam05 = Cam05Build.ENABLED && spec.optDouble("shaftDiameterMm") == 6;
+            Attempt attempt = new Attempt(id, expected, cam05);
             active = attempt;
             call.resolve();
             sendEvent(attempt, "status", "status", "starting");
@@ -150,8 +160,15 @@ public final class FableShotVisionPlugin extends Plugin {
             Attempt attempt = active;
             if (attempt == null || !attempt.id.equals(id)) { call.reject("Сеанс камеры завершён.", "SESSION_ENDED"); return; }
             if (attempt.finishCall != null) { call.reject("Кадр уже готовится.", "FINISH_IN_PROGRESS"); return; }
-            if (attempt.frozen == null && !freeze(attempt)) { call.reject("Кадр ещё недоступен.", "FRAME_NOT_READY"); return; }
+            boolean newFrame = attempt.frozen == null;
+            if (newFrame && !freeze(attempt)) { call.reject("Кадр ещё недоступен.", "FRAME_NOT_READY"); return; }
             attempt.finishCall = call;
+            if (attempt.cam05) {
+                if (newFrame) notifyFinish(attempt);
+                attempt.view.removeCallbacks(attempt.finishTimeout);
+                startCam05(attempt);
+                return;
+            }
             encoding.add(id);
             VisionFrameCapture.Sample sample = attempt.frozen;
             worker.execute(() -> saveCapture(attempt, sample));
@@ -191,6 +208,7 @@ public final class FableShotVisionPlugin extends Plugin {
         displays.unregisterDisplayListener(displayListener);
         for (String id : results.keySet()) deleteCapture(new File(cache, id));
         results.clear();
+        cameraWorker.shutdown();
         worker.shutdown();
     }
 
@@ -221,6 +239,7 @@ public final class FableShotVisionPlugin extends Plugin {
         try {
             attempt.view = new VisionCameraView(getActivity(), attempt.expected,
                 () -> abort(attempt, "closed", true), () -> toggleTorch(attempt), () -> requestFinish(attempt));
+            if (attempt.cam05 && Cam05Build.TEST) attempt.view.showTestBackend();
             Window window = getActivity().getWindow();
             View decor = window.getDecorView();
             WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
@@ -294,7 +313,7 @@ public final class FableShotVisionPlugin extends Plugin {
             attempt.hasFrame = true;
             publishReady(attempt);
         }));
-        attempt.analysis.setAnalyzer(worker, attempt.capture);
+        attempt.analysis.setAnalyzer(cameraWorker, attempt.capture);
         UseCaseGroup.Builder group = new UseCaseGroup.Builder().addUseCase(attempt.preview).addUseCase(attempt.analysis);
         ViewPort viewport = attempt.view.preview.getViewPort();
         if (viewport == null) throw new IllegalStateException("Camera viewport unavailable");
@@ -347,8 +366,14 @@ public final class FableShotVisionPlugin extends Plugin {
 
     private void requestFinish(Attempt attempt) {
         if (active != attempt || attempt.frozen != null || !freeze(attempt)) return;
-        sendEvent(attempt, "finish-request", null, null);
+        notifyFinish(attempt);
         attempt.view.postDelayed(attempt.finishTimeout, START_TIMEOUT_MS);
+    }
+
+    private void notifyFinish(Attempt attempt) {
+        if (attempt.job == null) sendEvent(attempt, "finish-request", null, null);
+        else notifyListeners("visionEvent", event(attempt, "finish-request").put("cam05", new JSObject()
+            .put("frameId", attempt.frameId()).put("requestId", Long.toString(attempt.job.requestId)).put("test", Cam05Build.TEST)));
     }
 
     private void awaitFreshFrame(Attempt attempt) {
@@ -370,9 +395,84 @@ public final class FableShotVisionPlugin extends Plugin {
             awaitFreshFrame(attempt);
             return false;
         }
-        attempt.view.finishing();
-        try { stopCamera(attempt); return true; }
+        try {
+            if (attempt.cam05) {
+                attempt.job = new Cam05Native.Job(CAM05_REQUESTS.incrementAndGet());
+                attempt.view.fixingFrame();
+                VisionFrameCapture.Sample sample = attempt.frozen;
+                cameraWorker.execute(() -> prepareCam05(attempt, sample));
+            } else {
+                attempt.view.finishing();
+            }
+            stopCamera(attempt);
+            return true;
+        }
         catch (RuntimeException error) { abort(attempt, "camera-error", true); return false; }
+    }
+
+    private record PreparedFrame(Bitmap bitmap, ByteBuffer bgr, int stride) {}
+
+    private void prepareCam05(Attempt attempt, VisionFrameCapture.Sample sample) {
+        if (attempt.job.cancelled()) return;
+        try {
+            Rect crop = sample.crop();
+            Cam05Raster.Pixels pixels = Cam05Raster.fromNv21(sample.upright(), crop.width(), crop.height(), 3 * crop.width());
+            Bitmap bitmap = Bitmap.createBitmap(pixels.argb(), crop.width(), crop.height(), Bitmap.Config.ARGB_8888);
+            getActivity().runOnUiThread(() -> {
+                if (active != attempt || attempt.frozen != sample) {
+                    bitmap.recycle();
+                    return;
+                }
+                attempt.prepared = new PreparedFrame(bitmap, pixels.bgr(), pixels.rowStride());
+                attempt.view.showFrozen(bitmap);
+                // Give the frozen image a draw before dispatching analysis.
+                attempt.view.postOnAnimation(() -> attempt.view.postOnAnimation(() -> {
+                    attempt.frozenReady = true;
+                    startCam05(attempt);
+                }));
+            });
+        } catch (RuntimeException error) {
+            getActivity().runOnUiThread(() -> abort(attempt, "camera-error", true));
+        }
+    }
+
+    private void startCam05(Attempt attempt) {
+        if (active != attempt || attempt.finishCall == null || !attempt.frozenReady || attempt.prepared == null) return;
+        PreparedFrame prepared = attempt.prepared;
+        VisionFrameCapture.Sample sample = attempt.frozen;
+        attempt.prepared = null;
+        encoding.add(attempt.id);
+        worker.execute(() -> analyzeCam05(attempt, sample, prepared));
+    }
+
+    private void analyzeCam05(Attempt attempt, VisionFrameCapture.Sample sample, PreparedFrame prepared) {
+        File directory = new File(cache, attempt.id);
+        File file = new File(directory, CAM05_FRAME);
+        String failure = "analysis-error";
+        try {
+            Rect crop = sample.crop();
+            byte[] answer = attempt.job.analyze(prepared.bgr(), crop.width(), crop.height(), prepared.stride());
+            JSObject result = Cam05Result.adapt(answer, Cam05Build.TEST, attempt.id, attempt.frameId(),
+                attempt.job.requestId, attempt.started, sample, file);
+            if (attempt.job.cancelled()) throw new CancellationException();
+            if (!directory.mkdirs() && !directory.isDirectory()) throw new IOException("Camera cache unavailable");
+            try (FileOutputStream stream = new FileOutputStream(file)) {
+                if (!prepared.bitmap().compress(Bitmap.CompressFormat.PNG, 100, stream))
+                    throw new IOException("Cannot encode frozen frame");
+            }
+            getActivity().runOnUiThread(() -> complete(attempt, result, directory));
+            return;
+        } catch (CancellationException error) {
+            failure = "analysis-cancelled";
+        } catch (IOException | JSONException | RuntimeException | LinkageError error) {
+            // Return the UI outcome without publishing the private ABI response.
+        }
+        deleteCapture(directory);
+        String reason = failure;
+        getActivity().runOnUiThread(() -> {
+            encoding.remove(attempt.id);
+            abort(attempt, reason, true);
+        });
     }
 
     private void saveCapture(Attempt attempt, VisionFrameCapture.Sample sample) {
@@ -408,11 +508,20 @@ public final class FableShotVisionPlugin extends Plugin {
         if (active != attempt) return;
         active = null;
         attempt.frozen = null;
+        attempt.prepared = null;
+        if (attempt.job != null) attempt.job.cancel();
         try { stopCamera(attempt); }
         catch (RuntimeException ignored) { reason = "camera-error"; }
         removeOverlay(attempt);
         if (notify) sendEvent(attempt, "aborted", "reason", reason);
-        if (attempt.finishCall != null) attempt.finishCall.reject("Не удалось получить кадр.", "SESSION_ENDED");
+        if (attempt.finishCall != null) {
+            String message = switch (reason) {
+                case "analysis-error" -> "Не удалось распознать стрелы. Пересними кадр или продолжи вручную.";
+                case "analysis-cancelled" -> "Распознавание отменено.";
+                default -> "Не удалось получить кадр.";
+            };
+            attempt.finishCall.reject(message, "SESSION_ENDED");
+        }
     }
 
     private void stopCamera(Attempt attempt) {
@@ -446,6 +555,7 @@ public final class FableShotVisionPlugin extends Plugin {
             attempt.view.removeCallbacks(attempt.startTimeout);
             attempt.view.removeCallbacks(attempt.finishTimeout);
             if (attempt.view.getParent() instanceof ViewGroup parent) parent.removeView(attempt.view);
+            if (attempt.cam05) attempt.view.clearFrozen();
         }
         if (attempt.back != null) attempt.back.remove();
         if (attempt.webHidden) getBridge().getWebView().setImportantForAccessibility(attempt.webAccessibility);
@@ -457,10 +567,14 @@ public final class FableShotVisionPlugin extends Plugin {
     }
 
     private void sendEvent(Attempt attempt, String kind, String field, String value) {
-        JSObject event = new JSObject().put("schemaVersion", SCHEMA).put("sessionId", attempt.id)
-            .put("sequence", ++attempt.sequence).put("kind", kind);
+        JSObject event = event(attempt, kind);
         if (field != null) event.put(field, value);
         notifyListeners("visionEvent", event);
+    }
+
+    private static JSObject event(Attempt attempt, String kind) {
+        return new JSObject().put("schemaVersion", SCHEMA).put("sessionId", attempt.id)
+            .put("sequence", ++attempt.sequence).put("kind", kind);
     }
 
     private static JSObject result(Attempt attempt, VisionFrameCapture.Sample sample, File file) {
@@ -530,15 +644,18 @@ public final class FableShotVisionPlugin extends Plugin {
 
     private static void deleteCapture(File directory) {
         new File(directory, FRAME).delete();
+        new File(directory, CAM05_FRAME).delete();
         directory.delete();
     }
 
     private final class Attempt {
         final String id;
         final int expected;
+        final boolean cam05;
         final long started = SystemClock.elapsedRealtime();
         int sequence;
         boolean webHidden, showStatus, showNavigation, hasFrame, ready;
+        boolean frozenReady;
         int barsBehavior, webAccessibility, binding, previewWidth, previewHeight;
         int rotation = -1;
         VisionCameraView view;
@@ -549,13 +666,16 @@ public final class FableShotVisionPlugin extends Plugin {
         Preview preview;
         ImageAnalysis analysis;
         VisionFrameCapture capture;
-        volatile VisionFrameCapture.Sample frozen;
+        VisionFrameCapture.Sample frozen;
+        Cam05Native.Job job;
+        PreparedFrame prepared;
         Observer<CameraState> cameraObserver;
         Observer<Integer> torchObserver;
         Observer<PreviewView.StreamState> streamObserver;
         PluginCall finishCall;
         final Runnable startTimeout = () -> abort(this, "camera-error", true);
         final Runnable finishTimeout = () -> abort(this, "camera-error", true);
-        Attempt(String id, int expected) { this.id = id; this.expected = expected; }
+        Attempt(String id, int expected, boolean cam05) { this.id = id; this.expected = expected; this.cam05 = cam05; }
+        String frameId() { return "capture-" + job.requestId; }
     }
 }

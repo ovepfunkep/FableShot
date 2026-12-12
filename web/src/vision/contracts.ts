@@ -6,6 +6,19 @@ export type Homography = readonly [number, number, number, number, number, numbe
 export type PixelSegment = readonly [Point, Point];
 export type PaperRegion = readonly Point[]; // Ordered vertices in nominal paper coordinates.
 export type Contact = { point: Point | null; region: PaperRegion | null; uncertaintyRadius: number | null };
+export type Cam05ScoreRange = readonly [number, number];
+export type Cam05Evidence = {
+  state: 'visible' | 'crossing' | 'bundle' | 'uncertain';
+  contact: Point | null; // Original raster edges, only for a visible contact.
+  region: readonly Point[] | null; // Original raster edges.
+  scoreRange: Cam05ScoreRange | null;
+  scoreBasis: string | null;
+};
+export type Cam05Frame = { frameId: string; requestId: string; test: boolean };
+type Cam05Observation = Omit<Cam05Frame, 'frameId'> & {
+  scoringEligible: boolean;
+  unassigned: readonly { id: string; point: Point; scoreRange: Cam05ScoreRange | null }[];
+};
 export type FrameGeometry = {
   width: number;
   height: number;
@@ -19,6 +32,7 @@ export type Candidate = Contact & {
   edgeSupport: readonly PixelSegment[];
   ending: 'visible-contact' | 'interrupted' | 'unknown';
   occlusion: 'clear' | 'occluded' | 'unknown';
+  cam05?: Cam05Evidence;
 };
 export type FrameObservation = {
   schemaVersion: typeof VISION_SCHEMA_VERSION;
@@ -31,6 +45,7 @@ export type FrameObservation = {
   calibration: { quality: 'usable' | 'unreliable' | 'unregistered'; uncertaintyRadius: number | null };
   candidates: readonly Candidate[];
   timingsMs: Readonly<Record<string, number>>;
+  cam05?: Cam05Observation;
 };
 export type ObservationRef = { frameId: string; candidateId: string };
 export type Track = Contact & {
@@ -70,9 +85,10 @@ export type VisionProgress = {
 };
 export type VisionEvent = VisionProgress |
   { kind: 'status'; sessionId: string; sequence: number; status: 'starting' | 'scanning' | 'unavailable' } |
-  { kind: 'finish-request'; schemaVersion: typeof VISION_SCHEMA_VERSION; sessionId: string; sequence: number } |
+  { kind: 'finish-request'; schemaVersion: typeof VISION_SCHEMA_VERSION; sessionId: string; sequence: number; cam05?: Cam05Frame } |
   { kind: 'aborted'; schemaVersion: typeof VISION_SCHEMA_VERSION; sessionId: string; sequence: number; reason: VisionAbortReason };
-export type VisionAbortReason = 'closed' | 'permission-denied' | 'background' | 'camera-unavailable' | 'camera-error';
+export type VisionAbortReason = 'closed' | 'permission-denied' | 'background' | 'camera-unavailable' | 'camera-error' |
+  'analysis-error' | 'analysis-cancelled';
 export type VisionCapabilities = { available: false } | { available: true; source: 'camera' | 'replay' };
 export interface VisionAdapter {
   capabilities(): Promise<VisionCapabilities>;
@@ -91,9 +107,36 @@ const uncertainty = (value: unknown) => value === null || nonnegative(value);
 const point = (value: unknown): value is Point => record(value) && finite(value.x) && finite(value.y);
 const segment = (value: unknown): value is PixelSegment => Array.isArray(value) && value.length === 2 && point(value[0]) && point(value[1]);
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
+const region = (value: unknown) => value === null ||
+  Array.isArray(value) && value.length >= 3 && Array.from(value).every(point);
 const contact = (value: Record<string, unknown>) => (value.point === null || point(value.point)) &&
-  (value.region === null || Array.isArray(value.region) && value.region.length >= 3 && Array.from(value.region).every(point)) &&
-  uncertainty(value.uncertaintyRadius);
+  region(value.region) && uncertainty(value.uncertaintyRadius);
+const requestId = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value);
+const scoreRange = (value: unknown) => value === null || Array.isArray(value) && value.length === 2 &&
+  integer(value[0]) && integer(value[1]) && value[0] <= value[1] && value[1] <= 10;
+
+function isCam05Evidence(value: unknown) {
+  if (!record(value) || !region(value.region) || !scoreRange(value.scoreRange) ||
+      (value.scoreBasis !== null && !id(value.scoreBasis))) return false;
+  if (value.state === 'visible') return value.contact === null || point(value.contact);
+  if (value.contact !== null) return false;
+  if (value.state === 'crossing') return value.scoreBasis === 'occlusion_location';
+  return (value.state === 'bundle' || value.state === 'uncertain') && value.region === null && value.scoreRange === null;
+}
+
+function isCam05Observation(value: Record<string, unknown>, candidates: Candidate[]) {
+  const { cam05, engineVersion, frameId } = value;
+  if (cam05 === undefined) return engineVersion !== 'cam05-test-only/1.0.0' && engineVersion !== 'cam05-reference/1.0.0' &&
+    candidates.every(candidate => candidate.cam05 === undefined);
+  return record(cam05) && requestId(cam05.requestId) && frameId === `capture-${cam05.requestId}` &&
+    typeof cam05.test === 'boolean' &&
+    engineVersion === (cam05.test ? 'cam05-test-only/1.0.0' : 'cam05-reference/1.0.0') &&
+    typeof cam05.scoringEligible === 'boolean' && Array.isArray(cam05.unassigned) &&
+    Array.from(cam05.unassigned).every(item => record(item) && id(item.id) && point(item.point) && scoreRange(item.scoreRange)) &&
+    unique([...candidates.map(candidate => candidate.id), ...cam05.unassigned.map(item => item.id)]) &&
+    candidates.every(candidate => isCam05Evidence(candidate.cam05) &&
+      (candidate.point === null || !!(cam05.scoringEligible && candidate.cam05?.state === 'visible' && candidate.cam05.contact)));
+}
 
 function isGeometry(value: unknown): value is FrameGeometry {
   if (!record(value) || !integer(value.width) || value.width === 0 || !integer(value.height) || value.height === 0 ||
@@ -121,7 +164,8 @@ export function isFrameObservation(value: unknown): value is FrameObservation {
       Array.from(candidate.edgeSupport).every(segment) &&
       (candidate.ending === 'visible-contact' || candidate.ending === 'interrupted' || candidate.ending === 'unknown') &&
       (candidate.occlusion === 'clear' || candidate.occlusion === 'occluded' || candidate.occlusion === 'unknown')) &&
-    unique(candidates.map(candidate => candidate.id)) && record(timingsMs) && Object.values(timingsMs).every(nonnegative);
+    unique(candidates.map(candidate => candidate.id)) && isCam05Observation(value, candidates) &&
+    record(timingsMs) && Object.values(timingsMs).every(nonnegative);
 }
 
 export function isVisionResult(value: unknown, sessionId: string): value is VisionResult {
@@ -129,18 +173,23 @@ export function isVisionResult(value: unknown, sessionId: string): value is Visi
     !Array.isArray(value.observations) || !Array.isArray(value.frames) || !Array.isArray(value.tracks) ||
     !Array.from(value.observations).every(frame => isFrameObservation(frame) && frame.sessionId === sessionId)) return false;
   const observations = value.observations as FrameObservation[];
-  const byFrame = new Map(observations.map(frame => [frame.frameId, new Set(frame.candidates.map(candidate => candidate.id))]));
+  const byFrame = new Map(observations.map(frame => [frame.frameId, new Map(frame.candidates.map(candidate => [candidate.id, candidate]))]));
+  const cam05 = observations.find(frame => frame.cam05);
   const { frames, tracks } = value;
   if (byFrame.size !== observations.length ||
     !Array.from(frames).every(frame => record(frame) && id(frame.frameId) && byFrame.has(frame.frameId) && id(frame.url)) ||
-    !unique(frames.map(frame => frame.frameId))) return false;
+    !unique(frames.map(frame => frame.frameId)) || (cam05 && (observations.length !== 1 || frames.length !== 1))) return false;
   const availableFrames = new Set(frames.map(frame => frame.frameId));
   const linked = new Set<string>();
   return Array.from(tracks).every(track => record(track) && id(track.id) && id(track.bestFrameId) &&
     availableFrames.has(track.bestFrameId) && contact(track) &&
     (track.state === 'provisional' || track.state === 'stable' || track.state === 'conflict') &&
     Array.isArray(track.observations) && Array.from(track.observations).every(ref => {
-      if (!record(ref) || !id(ref.frameId) || !id(ref.candidateId) || !byFrame.get(ref.frameId)?.has(ref.candidateId)) return false;
+      if (!record(ref) || !id(ref.frameId) || !id(ref.candidateId)) return false;
+      const candidate = byFrame.get(ref.frameId)?.get(ref.candidateId);
+      if (!candidate) return false;
+      if (cam05 && (track.state !== 'provisional' || (track.observations as unknown[]).length !== 1 ||
+          (point(track.point) ? !candidate.point || candidate.point.x !== track.point.x || candidate.point.y !== track.point.y : candidate.point !== null))) return false;
       const key = JSON.stringify([ref.frameId, ref.candidateId]);
       if (linked.has(key)) return false;
       linked.add(key);
@@ -150,10 +199,15 @@ export function isVisionResult(value: unknown, sessionId: string): value is Visi
 
 export function isVisionEvent(value: unknown, sessionId: string): value is VisionEvent {
   if (!record(value) || value.sessionId !== sessionId || !integer(value.sequence)) return false;
-  if (value.kind === 'finish-request') return value.schemaVersion === VISION_SCHEMA_VERSION;
+  if (value.kind === 'finish-request') {
+    const { cam05 } = value;
+    return value.schemaVersion === VISION_SCHEMA_VERSION && (cam05 === undefined || record(cam05) &&
+      requestId(cam05.requestId) && cam05.frameId === `capture-${cam05.requestId}` && typeof cam05.test === 'boolean');
+  }
   if (value.kind === 'aborted') return value.schemaVersion === VISION_SCHEMA_VERSION &&
     (value.reason === 'closed' || value.reason === 'permission-denied' || value.reason === 'background' ||
-      value.reason === 'camera-unavailable' || value.reason === 'camera-error');
+      value.reason === 'camera-unavailable' || value.reason === 'camera-error' || value.reason === 'analysis-error' ||
+      value.reason === 'analysis-cancelled');
   if (value.kind === 'status') return value.status === 'starting' || value.status === 'scanning' || value.status === 'unavailable';
   return value.kind === 'progress' && integer(value.stable) && integer(value.conflicts) && integer(value.proposals) &&
     value.stable + value.conflicts <= value.proposals && typeof value.registrationFresh === 'boolean' &&

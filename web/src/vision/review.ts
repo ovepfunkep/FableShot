@@ -87,7 +87,7 @@ export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSess
     return [id, {
       id, point: observation?.calibration.quality === 'usable' && track.point && isOnTargetInput(track.point, spec) ? track.point : null,
       region: observation?.calibration.quality === 'usable' ? track.region : null,
-      requiresConfirmation: observation?.engineVersion === 'wa-frontal-nv21-v1',
+      requiresConfirmation: observation?.engineVersion === 'wa-frontal-nv21-v1' || !!observation?.cam05,
       uncertaintyRadius: radius === null || calibrationRadius == null ? null : Math.max(radius, calibrationRadius),
       state, frame: { sessionId, frameId: track.bestFrameId }, prediction: { sessionId, track }, miss: false,
     }] as const;

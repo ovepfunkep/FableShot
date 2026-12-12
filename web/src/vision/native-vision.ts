@@ -1,6 +1,6 @@
 import { CAPACITOR_FILE_PREFIX, localFrameUrl } from './adapter.ts';
 import { isVisionEvent, isVisionResult, VISION_SCHEMA_VERSION } from './contracts.ts';
-import type { VisionAdapter, VisionContext, VisionResult } from './contracts.ts';
+import type { Cam05Frame, VisionAdapter, VisionContext, VisionResult } from './contracts.ts';
 
 type Session = { sessionId: string };
 type Listener = { remove(): Promise<void> };
@@ -24,6 +24,7 @@ type Attempt = {
   listener?: Listener;
   start?: Promise<void>;
   finish?: Promise<VisionResult>;
+  frozen?: Cam05Frame;
   sent: boolean;
   terminal: boolean;
 };
@@ -76,6 +77,7 @@ export function createNativeVision(bridge: NativeVisionBridge, platform: {
           if (value.kind === 'finish-request') {
             if (requested) return;
             requested = true;
+            attempt.frozen = value.cam05;
           }
           emit(value);
         });
@@ -102,8 +104,12 @@ export function createNativeVision(bridge: NativeVisionBridge, platform: {
           const value = await Promise.race([bridge.finish({ sessionId }), attempt.stopped]);
           if (active !== attempt || attempt.terminal) throw aborted();
           if (!isVisionResult(value, sessionId)) throw new Error('Несовместимый результат Vision.');
+          const observation = value.observations.find(frame => frame.cam05);
+          const frozen = attempt.frozen;
+          if (observation?.frameId !== frozen?.frameId || observation?.cam05?.requestId !== frozen?.requestId ||
+              observation?.cam05?.test !== frozen?.test) throw new Error('Результат не соответствует зафиксированному кадру.');
           return { ...value, frames: value.frames.map(frame => ({ ...frame,
-            url: convertNativeFrame(frame.url, sessionId, platform),
+            url: convertNativeFrame(frame.url, sessionId, !!frozen, platform),
           })) };
         } finally {
           if (active === attempt) { active = undefined; detach(attempt); }
@@ -119,14 +125,14 @@ export function createNativeVision(bridge: NativeVisionBridge, platform: {
   };
 }
 
-function convertNativeFrame(value: string, sessionId: string, platform: {
+function convertNativeFrame(value: string, sessionId: string, cam05: boolean, platform: {
   convertFileSrc(path: string): string;
   origin(): string;
 }) {
   const path = value.startsWith('file:///') ? value.slice('file://'.length) : '';
   const segments = path.split('/').slice(1);
   if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(sessionId) && segments.every(segment => /^[A-Za-z0-9._-]+$/.test(segment) &&
-      segment !== '.' && segment !== '..') && path.endsWith(`/cache/fableshot-vision/${sessionId}/capture.jpg`)) {
+      segment !== '.' && segment !== '..') && path.endsWith(`/cache/fableshot-vision/${sessionId}/capture.${cam05 ? 'png' : 'jpg'}`)) {
     const url = localFrameUrl(platform.convertFileSrc(value), camera, platform.origin());
     if (url && new URL(url).pathname === `${CAPACITOR_FILE_PREFIX}${path}`) return url;
   }

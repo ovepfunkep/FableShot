@@ -3,12 +3,13 @@ import { test } from 'node:test';
 import { DEFAULT_TARGET } from '../src/target.ts';
 import { localFrameUrl } from '../src/vision/adapter.ts';
 import { originalToPreview, previewToPaper } from '../src/vision/geometry.ts';
+import { isVisionResult } from '../src/vision/contracts.ts';
 import type { VisionContext, VisionEvent } from '../src/vision/contracts.ts';
 import { createNativeVision } from '../src/vision/native-vision.ts';
 import type { NativeVisionBridge } from '../src/vision/native-vision.ts';
 import { createDraft, draftMarks, editDraft, mergeScan, needsReview, reviewShot } from '../src/vision/review.ts';
 import { initialScanProgress, receiveVisionEvent, shouldFinishScan } from '../src/vision/scan.ts';
-import { nativeAxisCapture, nativeCapture, sampleCache, sampleSession } from './vision-native-sample.ts';
+import { cam05Capture, nativeAxisCapture, nativeCapture, sampleCache, sampleSession } from './vision-native-sample.ts';
 
 const origin = 'https://localhost';
 const nextSession = 'c0efd8e2-fcc6-4ecd-b022-0808bdf7ac44';
@@ -75,7 +76,8 @@ test('only a current and ordered native finish request reaches review, once per 
 });
 
 test('native permission denial and close terminate one session and suppress late data', async () => {
-  for (const reason of ['permission-denied', 'closed', 'background', 'camera-unavailable', 'camera-error'] as const) {
+  for (const reason of ['permission-denied', 'closed', 'background', 'camera-unavailable', 'camera-error',
+    'analysis-error', 'analysis-cancelled'] as const) {
     const mocked = bridge();
     const adapter = createNativeVision(mocked.plugin, defaultPlatform);
     const events: VisionEvent[] = [];
@@ -211,4 +213,39 @@ test('a native contact is visible for correction and only scores after individua
   assert.deepEqual(draftMarks(confirmed)[0].frame, mark.frame);
   const outside = createDraft({ ...sample, tracks: [{ ...sample.tracks[0], point: { x: 2, y: 1 } }] }, DEFAULT_TARGET);
   assert.equal(draftMarks(outside)[0].point, null);
+});
+
+test('CAM-05 uses the frozen request ID as a string and accepts the matching PNG once', async () => {
+  const capture = cam05Capture();
+  const frozen = { frameId: capture.frames[0].frameId, requestId: capture.observations[0].cam05!.requestId, test: true };
+  for (const match of [true, false]) {
+    let finishes = 0;
+    const mocked = bridge({ async finish() { finishes++; return capture; } });
+    const adapter = createNativeVision(mocked.plugin, defaultPlatform);
+    await adapter.start(context, () => {});
+    mocked.emit({ ...envelope, kind: 'finish-request', sequence: 1, cam05: match ? frozen :
+      { ...frozen, frameId: 'capture-9007199254740992', requestId: '9007199254740992' } });
+    const answer = adapter.finish(sampleSession);
+    assert.equal(adapter.finish(sampleSession), answer);
+    if (match) assert.match((await answer).frames[0].url, /\/capture\.png$/);
+    else await assert.rejects(answer, /зафиксированному кадру/);
+    assert.equal(finishes, 1);
+  }
+});
+
+test('CAM-05 exposes an unassigned contact separately and requires a manual point for a hidden contact', () => {
+  const capture = cam05Capture();
+  assert.ok(isVisionResult(capture, sampleSession));
+  assert.ok(isVisionResult(cam05Capture(sampleSession, '1', true), sampleSession));
+  const draft = createDraft(capture, DEFAULT_TARGET);
+  const [visible, crossing, bundle] = draftMarks(draft);
+  assert.equal(draftMarks(draft).length, 3);
+  assert.deepEqual([visible.point, crossing.point, bundle.point], [{ x: 0, y: 0 }, null, null]);
+  assert.equal(reviewShot(visible, DEFAULT_TARGET), null);
+  assert.equal(editDraft(draft, { type: 'confirm', id: crossing.id }, DEFAULT_TARGET), draft);
+  const corrected = editDraft(draft, { type: 'move', id: crossing.id, point: { x: .23, y: .1 } }, DEFAULT_TARGET);
+  assert.ok(reviewShot(draftMarks(corrected)[1], DEFAULT_TARGET));
+  const point = { x: .1, y: .1 };
+  assert.equal(isVisionResult({ ...capture, tracks: [capture.tracks[0], { ...capture.tracks[1], point }] }, sampleSession), false);
+  assert.equal(isVisionResult({ ...capture, observations: [{ ...capture.observations[0], cam05: undefined }] }, sampleSession), false);
 });

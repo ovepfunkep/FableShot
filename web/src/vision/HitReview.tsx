@@ -6,6 +6,7 @@ import { useTrainingPreferences } from '../TrainingPreferences.tsx';
 import { isOnTargetInput, summarize } from '../target.ts';
 import type { Point } from '../target.ts';
 import type { VisionCommit, VisionSnapshot } from './commit.ts';
+import type { Cam05ScoreRange } from './contracts.ts';
 import { CalibratedFrame } from './ReviewFrame.tsx';
 import { createDraft, draftMarks, editDraft, mergeScan, needsReview, reviewShot, sameFrame } from './review.ts';
 import type { DraftMark, FrameReference, ReviewAction, ReviewDraft } from './review.ts';
@@ -28,6 +29,10 @@ const commitError: Record<Exclude<VisionCommit, 'saved'>, string> = {
 
 function arrowCount(count: number) {
   return `${count} ${count === 1 ? 'стрелу' : count >= 2 && count <= 4 ? 'стрелы' : 'стрел'}`;
+}
+
+function scoreRangeLabel([min, max]: Cam05ScoreRange) {
+  return min === max ? String(min) : `${min}–${max}`;
 }
 
 export function HitReview({ access, snapshot, onClose, onSave }: Props) {
@@ -80,11 +85,21 @@ export function HitReview({ access, snapshot, onClose, onSave }: Props) {
   const best = findFrame(selected?.frame);
   const photo = findFrame(alternate) || (mode === 'single' && best) || currentFrames.find(frame => frame.observation.calibration.quality === 'usable') || currentFrames[0];
   const calibrated = !!photo && photo.observation.calibration.quality === 'usable';
+  const cam05 = currentFrames[0]?.observation.cam05;
+  const candidateRef = selected?.prediction?.track.observations.find(ref => ref.frameId === best?.frameId);
+  const evidence = best?.observation.candidates.find(candidate => candidate.id === candidateRef?.candidateId)?.cam05;
+  const range = evidence?.scoreRange && !preferences.hideScores && selected.state !== 'confirmed'
+    ? scoreRangeLabel(evidence.scoreRange) : null;
+  const evidenceLabel = selected?.state === 'confirmed' ? null : evidence?.state === 'crossing'
+    ? range ? `Место перекрытия · возможные очки ${range}` : 'Контакт скрыт перекрытием'
+    : evidence?.state === 'bundle' ? 'Перекрывающиеся древки'
+    : evidence?.state === 'uncertain' ? 'Место входа неясно'
+    : range ? `Возможные очки · ${range}` : null;
   const short = marks.length < scan.expected;
   const extra = marks.length > scan.expected;
   const verifyExtra = extra && (replay || checked < marks.length);
   const canAdd = marks.length < capacity;
-  const canSave = !saving && marks.length > 0 && marks.length <= capacity && !conflicts;
+  const canSave = !cam05?.test && !saving && marks.length > 0 && marks.length <= capacity && !conflicts;
   const usedNumbers = new Set(marks.flatMap(mark => mark !== selected && mark.number !== undefined ? [mark.number] : []));
   const single = mode === 'single' && !!selected;
   const editing = saving ? 'view' : mode === 'add' ? 'add' : single ? 'move' : 'view';
@@ -174,14 +189,20 @@ export function HitReview({ access, snapshot, onClose, onSave }: Props) {
       <div className="vision-heading">
         <h1 id="vision-title">{showReview ? single ? `Стрела ${index+1} из ${marks.length}` : mode === 'add' ? 'Добавить попадание' : 'Проверка попаданий' : 'Сканирование'}</h1>
         {showReview && <small>{checked} из {marks.length} проверено</small>}
+        {(showReview ? cam05?.test : scan.frozen?.test) && <small>Тест CAM-05 · синтетический результат</small>}
         {!showReview && replay && <small>Синтетический пример</small>}
       </div>
       {showReview && !preferences.hideScores && shots.some(Boolean) && <output className="vision-score" data-testid="vision-score" aria-label="Очки черновика">{total.points}/{total.maximum}</output>}
       {showReview && <button type="button" className="icon-button" aria-label="Действия серии" aria-expanded={menu} disabled={saving} onClick={() => setMenu(!menu)}><Icon name="more" /></button>}
     </header>
     {!showReview ? !replay ? <div className="vision-scan vision-native-wait">
-      <p role={scan.error ? 'alert' : 'status'}>{scan.error || (scan.phase === 'finishing' ? 'Готовим кадр…' : 'Открываем камеру…')}</p>
-      {scan.phase === 'failed' && <button type="button" className="primary" onClick={close}>Вернуться к тренировке</button>}
+      <p role={scan.error ? 'alert' : 'status'}>{scan.error || (scan.phase === 'finishing'
+        ? scan.frozen ? 'Распознаём стрелы…' : 'Готовим кадр…' : 'Открываем камеру…')}</p>
+      {scan.phase === 'finishing' && scan.frozen && <button type="button" className="vision-quiet" onClick={close}>Отмена</button>}
+      {scan.phase === 'failed' && <>
+        {scan.frozen && <button type="button" className="primary" onClick={rescan}>Переснять</button>}
+        <button type="button" className={scan.frozen ? 'vision-quiet' : 'primary'} onClick={close}>Вернуться к тренировке</button>
+      </>}
     </div> : <div className="vision-scan">
       <div className="vision-camera-stage" data-testid="vision-camera-preview">
         {previewFrame ? <CalibratedFrame frame={previewFrame} marks={previewMarks} selected={undefined} editing="view" zoomed={false} onPoint={() => {}} />
@@ -234,7 +255,7 @@ export function HitReview({ access, snapshot, onClose, onSave }: Props) {
             <button type="button" className="icon-button" aria-label="Предыдущая стрела" disabled={index===0 || saving} onClick={()=>select(index-1)}><Icon name="left"/></button>
             <div className="vision-single-label">
               <strong>{preferences.hideScores ? `Стрела ${index+1}` : shots[index] ? `${shots[index]!.code} очков` : selected.point ? 'Проверь место входа' : 'Укажи попадание'}</strong>
-              <small>{view === 'photo' && !calibrated ? 'Правка доступна на мишени' : !selected.point && !selected.miss ? 'Укажи место входа или удали предложение' : requiresReview[index] ? 'Проверь точку и габарит' : selected.state==='confirmed' ? 'Проверено · можно исправить' : 'Перетащи метку или коснись точки'}</small>
+              <small>{evidenceLabel || (view === 'photo' && !calibrated ? 'Правка доступна на мишени' : !selected.point && !selected.miss ? 'Укажи место входа или удали предложение' : requiresReview[index] ? 'Проверь точку и габарит' : selected.state==='confirmed' ? 'Проверено · можно исправить' : 'Перетащи метку или коснись точки')}</small>
             </div>
             <button type="button" className="icon-button" aria-label="Следующая стрела" disabled={index===marks.length-1 || saving} onClick={()=>select(index+1)}><Icon name="right"/></button>
           </div>
@@ -245,13 +266,21 @@ export function HitReview({ access, snapshot, onClose, onSave }: Props) {
           <button type="button" className="primary" disabled={saving || !canAdd} onClick={()=>{change({type:'add',point:null,frame:null});overview();}}>Мимо</button>
           <button type="button" className="vision-quiet" onClick={overview}>Отмена</button>
         </> : <>
-          <div className="vision-summary"><span><strong>{marks.length} из {scan.expected}</strong> попаданий</span>
+          <div className="vision-summary"><span>{cam05
+            ? <><strong>{marks.filter(mark => mark.point || mark.miss).length} из {scan.expected}</strong> отмечено</>
+            : <><strong>{marks.length} из {scan.expected}</strong> попаданий</>}</span>
             {marks.length > 0 && <button type="button" className="vision-quiet" onClick={()=>select(Math.max(0,requiresReview.findIndex(Boolean)>=0?requiresReview.findIndex(Boolean):marks.findIndex(m=>m.state!=='confirmed')))}>{conflicts ? `Проверить · ${conflicts}` : 'Проверить'}</button>}
           </div>
+          {!!cam05?.unassigned.length && <p className="vision-message">
+            ◇ {cam05.unassigned.length === 1 ? 'Видимый контакт без привязки' : `Контакты без привязки · ${cam05.unassigned.length}`}
+            {!preferences.hideScores && cam05.unassigned.some(item => item.scoreRange) &&
+              ` · возможные очки ${cam05.unassigned.flatMap(item => item.scoreRange ? [scoreRangeLabel(item.scoreRange)] : []).join(', ')}`}
+          </p>}
           {short && <button type="button" className="primary" disabled={!canAdd || saving} onClick={addMode}>+ Добавить попадание</button>}
           {verifyExtra && <button type="button" className="primary" disabled={saving} onClick={()=>select(replay ? marks.length-1 : marks.findIndex(mark=>mark.state!=='confirmed'))}>Проверить лишние попадания</button>}
           {!short && !verifyExtra && <button type="button" className="primary" data-testid="vision-save" disabled={!canSave} onClick={()=>void save()}>{saving ? 'Записываем…' : checked===marks.length?'Записать серию':'Подтвердить и записать'}</button>}
           {short && marks.length>0 && <button type="button" className="vision-quiet" data-testid="vision-save" disabled={!canSave} onClick={()=>setMenu(true)}>Короткая серия…</button>}
+          {cam05 && <button type="button" className="vision-quiet vision-rescan" disabled={saving} onClick={rescan}>Переснять</button>}
         </>}
         {(error || scan.error || marks.length>capacity || verifyExtra) && <p className="vision-message" role="alert">{error || scan.error || (marks.length>capacity ? `В раунде можно записать ${arrowCount(capacity)}.` : 'Найдено больше стрел, чем ожидалось. Проверь лишние.')}</p>}
       </footer>

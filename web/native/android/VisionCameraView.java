@@ -2,6 +2,7 @@ package app.fableshot.android.webpilot;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -11,6 +12,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.camera.view.PreviewView;
@@ -24,7 +26,12 @@ final class VisionCameraView extends LinearLayout {
     private static final int ACTION = 0xffc6f43d;
     final PreviewView preview;
     final View torch;
+    private final ImageView frozen;
+    private final View guide;
+    private final View finishIcon;
     private final View finish;
+    private final TextView finishLabel;
+    private final TextView recognition;
     private final TextView hint;
 
     VisionCameraView(Context context, int expected, Runnable close, Runnable toggleTorch, Runnable check) {
@@ -45,7 +52,13 @@ final class VisionCameraView extends LinearLayout {
         preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
         preview.setScaleType(PreviewView.ScaleType.FILL_CENTER);
         stage.addView(preview, new FrameLayout.LayoutParams(-1, -1));
-        stage.addView(new Guide(context), new FrameLayout.LayoutParams(-1, -1));
+        frozen = new ImageView(context);
+        frozen.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        frozen.setContentDescription("Зафиксированный кадр мишени");
+        frozen.setVisibility(GONE);
+        stage.addView(frozen, new FrameLayout.LayoutParams(-1, -1));
+        guide = new Guide(context);
+        stage.addView(guide, new FrameLayout.LayoutParams(-1, -1));
 
         View exit = iconButton(Icon.CLOSE, "Вернуться к тренировке", close);
         stage.addView(exit, atTop(Gravity.START, dp(48), dp(48)));
@@ -61,7 +74,7 @@ final class VisionCameraView extends LinearLayout {
         footer.setOrientation(VERTICAL);
         footer.setPadding(dp(12), dp(9), dp(12), dp(12));
         addView(footer, new LayoutParams(-1, -2));
-        TextView recognition = label("Проверка по снимку", 14, LIGHT, true);
+        recognition = label("Проверка по снимку", 14, LIGHT, true);
         footer.addView(recognition, new LayoutParams(-1, -2));
         hint = label("Открываем камеру…", 13, 0xffb6c4b1, false);
         hint.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -77,14 +90,14 @@ final class VisionCameraView extends LinearLayout {
         action.setBackground(ripple(ACTION, 14));
         action.setContentDescription("Проверить найденные");
         buttonAccessibility(action);
-        Icon icon = new Icon(context, Icon.CHECK, INK);
-        action.addView(icon, new LayoutParams(dp(20), dp(20)));
-        TextView text = label("Проверить найденные", 16, INK, true);
-        text.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        finishIcon = new Icon(context, Icon.CHECK, INK);
+        action.addView(finishIcon, new LayoutParams(dp(20), dp(20)));
+        finishLabel = label("Проверить найденные", 16, INK, true);
+        finishLabel.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         LayoutParams textSize = new LayoutParams(-2, -2);
         textSize.setMarginStart(dp(8));
-        action.addView(text, textSize);
-        action.setOnClickListener(v -> check.run());
+        action.addView(finishLabel, textSize);
+        action.setOnClickListener(v -> { if (guide.getVisibility() == GONE) close.run(); else check.run(); });
         LayoutParams actionSize = new LayoutParams(-1, -2);
         actionSize.topMargin = dp(9);
         footer.addView(action, actionSize);
@@ -96,6 +109,26 @@ final class VisionCameraView extends LinearLayout {
     void frameReady() { hint.setText("Умести мишень целиком и держи телефон ровно"); finishReady(true); }
     void waitingForFrame() { hint.setText("Удерживай телефон спокойно"); finishReady(false); }
     void finishing() { hint.setText("Проверяем кольца мишени…"); finishReady(false); torch.setEnabled(false); }
+    void showTestBackend() { recognition.setText("Тест CAM-05 · синтетический результат"); }
+    void fixingFrame() {
+        hint.setText("Фиксируем кадр…");
+        guide.setVisibility(GONE);
+        torch.setVisibility(GONE);
+        finish.setContentDescription("Отмена");
+        finish.setBackground(ripple(0xff334438, 14));
+        finishLabel.setText("Отмена");
+        finishLabel.setTextColor(LIGHT);
+        finishIcon.setVisibility(GONE);
+        finishReady(true);
+    }
+
+    void showFrozen(Bitmap bitmap) {
+        frozen.setImageBitmap(bitmap);
+        frozen.setVisibility(VISIBLE);
+        preview.setVisibility(INVISIBLE);
+        hint.setText("Распознаём стрелы…");
+    }
+    void clearFrozen() { frozen.setImageDrawable(null); }
     void torchState(boolean on) {
         torch.setSelected(on);
         torch.setContentDescription(on ? "Выключить фонарь" : "Включить фонарь");
