@@ -197,7 +197,7 @@ export function HitReview({ access, snapshot, onClose, onSave }: Props) {
         aria-label={showReview && mode !== 'overview' ? 'К обзору серии' : 'Вернуться к тренировке'}><Icon name={showReview ? 'back' : 'close'} /></button>
       <div className="vision-heading">
         <h1 id="vision-title">{showReview ? single ? `Стрела ${index+1} из ${marks.length}` : mode === 'add' ? 'Добавить попадание' : 'Проверка попаданий' : 'Сканирование'}</h1>
-        {showReview && <small>{checked} из {marks.length} проверено</small>}
+        {showReview && marks.length > 0 && <small>{checked} из {marks.length} проверено</small>}
         {(showReview ? cam05?.test : scan.frozen?.test) && <small>Тест CAM-05 · синтетический результат</small>}
         {!showReview && replay && <small>Синтетический пример</small>}
         {showReview && mode === 'overview' && !replay && observation && <small>{engineLabel} · {Math.round(observation.timingsMs.total ?? Object.values(observation.timingsMs).reduce((a,b) => a+b, 0))} мс</small>}
@@ -282,7 +282,8 @@ export function HitReview({ access, snapshot, onClose, onSave }: Props) {
             {marks.length > 0 && <button type="button" className="vision-quiet" onClick={()=>select(Math.max(0,requiresReview.findIndex(Boolean)>=0?requiresReview.findIndex(Boolean):marks.findIndex(m=>m.state!=='confirmed')))}>{conflicts ? `Проверить · ${conflicts}` : 'Проверить'}</button>}
           </div>
           {registrationHint && <p className="vision-message" role="status">{registrationHint}{failureReason && ` (${failureReason})`}</p>}
-          {!registrationHint && observation && !marks.length && <p className="vision-message">Геометрия найдена, но попадания не распознаны. Пересними или отметь вручную.</p>}
+          {!registrationHint && observation && !observation.candidates.length && !cam05?.unassigned.length && !marks.length &&
+            <p className="vision-message">Геометрия найдена, но попадания не распознаны. Пересними или отметь вручную.</p>}
           {!!cam05?.unassigned.length && <p className="vision-message">
             ◇ {cam05.unassigned.length === 1 ? 'Видимый контакт без привязки' : `Контакты без привязки · ${cam05.unassigned.length}`}
             {!preferences.hideScores && cam05.unassigned.some(item => item.scoreRange) &&

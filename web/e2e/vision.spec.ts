@@ -270,12 +270,14 @@ test('CAM-05 review shows a conditional range and a standalone contact on the ca
   await expect(page.getByTestId('shot-1')).toBeEnabled();
 });
 
-test('real CAM-05 registration refusal retains the opted-in exact PNG and reason without changing the diary', async ({ page }) => {
+test('mocked CAM-05 registration refusal retains the opted-in exact PNG and reason without changing the diary', async ({ page }) => {
   const sample = cam05Capture(sampleSession, '1', true);
   const observation = sample.observations[0];
+  const bgrSha256 = '4f3975015ebb8e30d20940bcec606aef9c4f635c561b330a3d291d43bdf8d82a';
   const capture = { ...sample, observations: [{ ...observation, engineVersion: 'cam05-reference/1.0.0', registrationVersion: 0,
     image: { ...observation.image, originalToPaper: null }, calibration: { quality: 'unregistered' as const, uncertaintyRadius: null },
-    timingsMs: { total: 15, registration: 14 }, cam05: { ...observation.cam05!, test: false, scoringEligible: false,
+    timingsMs: { total: 15, registration: 14, frameAgeAtFreeze: 108, freezeToPng: 87 },
+    cam05: { ...observation.cam05!, bgrSha256, test: false, scoringEligible: false,
       status: 'unregistered' as const, mode: null, reason: 'no_supported_arc_model' } }] };
   await enableMockCamera(page, capture);
   const png = await page.evaluate(() => {
@@ -293,6 +295,7 @@ test('real CAM-05 registration refusal retains the opted-in exact PNG and reason
   const review = page.getByTestId('vision-dialog');
   await expect(review.getByText('CAM-05 · 15 мс')).toBeVisible();
   await expect(review.getByText(/no_supported_arc_model/)).toBeVisible();
+  await expect(review.getByText('0 из 0 проверено')).toHaveCount(0);
   await expect(review.getByTestId('vision-save')).toHaveCount(0);
   const saved = await page.evaluate(async path => {
     const diagnostics = await import(path);
@@ -300,9 +303,11 @@ test('real CAM-05 registration refusal retains the opted-in exact PNG and reason
     const attempt = cases[0].attempts[0];
     const frame = attempt.frames[0];
     const bytes = new Uint8Array(await frame.png.arrayBuffer());
-    return { count: cases.length, reason: attempt.observations[0].cam05.reason, png: btoa(String.fromCharCode(...bytes)) };
+    const saved = attempt.observations[0];
+    return { count: cases.length, reason: saved.cam05.reason, bgrSha256: saved.cam05.bgrSha256,
+      freezeToPng: saved.timingsMs.freezeToPng, png: btoa(String.fromCharCode(...bytes)) };
   }, diagnosticsPath);
-  expect(saved).toEqual({ count: 1, reason: 'no_supported_arc_model', png });
+  expect(saved).toEqual({ count: 1, reason: 'no_supported_arc_model', bgrSha256, freezeToPng: 87, png });
   expect(await readDiary(page)).toEqual(original);
   await page.evaluate(async path => { const diagnostics = await import(path); await diagnostics.clearVisionDiagnostics(); diagnostics.setDiagnosticConsent(false); }, diagnosticsPath);
   await review.getByRole('button', { name: 'Переснять', exact: true }).click();

@@ -25,6 +25,7 @@ type Attempt = {
   start?: Promise<void>;
   finish?: Promise<VisionResult>;
   frozen?: Cam05Frame;
+  shaftDiameterMm: number;
   sent: boolean;
   terminal: boolean;
 };
@@ -65,7 +66,8 @@ export function createNativeVision(bridge: NativeVisionBridge, platform: {
       const controller = new AbortController();
       const { signal } = controller;
       const stopped = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-      const attempt: Attempt = { id: context.sessionId, controller, stopped, sent: false, terminal: false };
+      const attempt: Attempt = { id: context.sessionId, controller, stopped, sent: false, terminal: false,
+        shaftDiameterMm: context.spec.shaftDiameterMm };
       active = attempt;
       let sequence = -1;
       let requested = false;
@@ -105,6 +107,7 @@ export function createNativeVision(bridge: NativeVisionBridge, platform: {
           if (active !== attempt || attempt.terminal) throw aborted();
           if (!isVisionResult(value, sessionId)) throw new Error('Несовместимый результат Vision.');
           const observation = value.observations.find(frame => frame.cam05);
+          if (observation && attempt.shaftDiameterMm !== 6) throw new Error('CAM-05 поддерживает только древко 6 мм.');
           const frozen = attempt.frozen;
           if (observation?.frameId !== frozen?.frameId || observation?.cam05?.requestId !== frozen?.requestId ||
               observation?.cam05?.test !== frozen?.test) throw new Error('Результат не соответствует зафиксированному кадру.');

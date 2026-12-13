@@ -18,6 +18,26 @@ const context: VisionContext = { schemaVersion: 1, sessionId: sampleSession, spe
 const envelope = { schemaVersion: 1, sessionId: sampleSession };
 const defaultPlatform = { available: () => true, convertFileSrc: (path: string) => `${origin}/_capacitor_file_${path.slice(7)}`, origin: () => origin };
 
+test('CAM-05 resolution is optional and its tier follows the delivered crop even when negotiation differs', () => {
+  const sample = cam05Capture();
+  const frame = sample.observations[0];
+  assert.ok(isVisionResult(sample, sampleSession));
+  const resolution = { boundAnalysis: { width: 1280, height: 960 }, boundPreview: null,
+    fallback: false, cropTier: 'up-to-640', lumaSharpness: 12.5 };
+  const valid = (info: unknown, image = frame.image) => isVisionResult({ ...sample, observations: [
+    { ...frame, image, cam05: { ...frame.cam05, resolution: info } },
+  ] }, sampleSession);
+  assert.ok(valid(resolution));
+  for (const patch of [{ boundAnalysis: { width: 0, height: 960 } }, { boundPreview: 'invalid' },
+    { cropTier: '1280-plus' }, { fallback: 1 }, { lumaSharpness: Infinity }]) {
+    assert.equal(valid({ ...resolution, ...patch }), false);
+  }
+  const image = { ...frame.image, width: 1280, height: 960, crop: { x: 128, y: 0, width: 704, height: 1280 } };
+  assert.ok(valid({ ...resolution, cropTier: '1280-plus' }, image));
+  assert.ok(valid({ ...resolution, cropTier: '641-1279' }, { ...image, crop: { ...image.crop, height: 1200 } }));
+  assert.equal(valid({ ...resolution, cropTier: '1280-plus' }, { ...image, width: 640, height: 480 }), false);
+});
+
 test('CAM-05 registration refusal remains a valid result with an explicit reason and no invented points', () => {
   const sample = cam05Capture(sampleSession, '1', true);
   const observation = sample.observations[0];
@@ -242,6 +262,34 @@ test('CAM-05 uses the frozen request ID as a string and accepts the matching PNG
     else await assert.rejects(answer, /зафиксированному кадру/);
     assert.equal(finishes, 1);
   }
+});
+
+test('CAM-05 ABI 1 cannot pass a stale 6 mm result into a different shaft setup', async () => {
+  const capture = cam05Capture(sampleSession, '7', true);
+  const mocked = bridge({ async finish() { return capture; } });
+  const adapter = createNativeVision(mocked.plugin, defaultPlatform);
+  await adapter.start({ ...context, spec: { ...context.spec, shaftDiameterMm: 7 } }, () => {});
+  mocked.emit({ ...envelope, kind: 'finish-request', sequence: 1,
+    cam05: { frameId: 'capture-7', requestId: '7', test: true } });
+  await assert.rejects(adapter.finish(sampleSession), /6 мм/);
+});
+
+test('calibrated CAM-05 without proposals allows manual review and rejects contradictory evidence', () => {
+  const capture = cam05Capture(sampleSession, '7', true);
+  const frame = capture.observations[0];
+  const observation = { ...frame, engineVersion: 'cam05-reference/1.0.0',
+    cam05: { ...frame.cam05!, test: false, status: 'ok' as const, reason: null, mode: 'ridge' as const } };
+  const result = { ...capture, observations: [observation] };
+  assert.ok(isVisionResult(result, sampleSession));
+  const draft = createDraft(result, DEFAULT_TARGET);
+  assert.deepEqual(draftMarks(draft), []);
+  const point = { x: .1, y: .2 };
+  assert.deepEqual(draftMarks(editDraft(draft, { type: 'add', point, frame: null }, DEFAULT_TARGET))[0].point, point);
+  for (const patch of [{ status: 'unregistered', scoringEligible: false }, { bgrSha256: 'bad' }, { pngBytes: -1 }]) {
+    assert.equal(isVisionResult({ ...result, observations: [{ ...observation, cam05: { ...observation.cam05, ...patch } }] }, sampleSession), false);
+  }
+  assert.equal(isVisionResult({ ...result, observations: [{ ...observation,
+    calibration: { quality: 'unreliable', uncertaintyRadius: null } }] }, sampleSession), false);
 });
 
 test('CAM-05 exposes an unassigned contact separately and requires a manual point for a hidden contact', () => {

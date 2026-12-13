@@ -15,11 +15,22 @@ export type Cam05Evidence = {
   scoreBasis: string | null;
 };
 export type Cam05Frame = { frameId: string; requestId: string; test: boolean };
+type StreamSize = { width: number; height: number };
+export type Cam05Resolution = {
+  boundAnalysis: StreamSize | null;
+  boundPreview: StreamSize | null;
+  fallback: boolean;
+  cropTier: 'up-to-640' | '641-1279' | '1280-plus';
+  lumaSharpness: number;
+};
 type Cam05Observation = Omit<Cam05Frame, 'frameId'> & {
   scoringEligible: boolean;
   status?: 'ok' | 'unregistered';
   reason?: string | null;
   mode?: 'original' | 'ridge' | null;
+  bgrSha256?: string;
+  pngBytes?: number;
+  resolution?: Cam05Resolution;
   unassigned: readonly { id: string; point: Point; scoreRange: Cam05ScoreRange | null }[];
 };
 export type FrameGeometry = {
@@ -127,15 +138,32 @@ function isCam05Evidence(value: unknown) {
   return (value.state === 'bundle' || value.state === 'uncertain') && value.region === null && value.scoreRange === null;
 }
 
-function isCam05Observation(value: Record<string, unknown>, candidates: Candidate[]) {
-  const { cam05, engineVersion, frameId } = value;
+function isStreamSize(value: unknown) {
+  return value === null || record(value) && integer(value.width) && value.width > 0 && integer(value.height) && value.height > 0;
+}
+
+function isCam05Resolution(value: unknown, image: FrameGeometry) {
+  const edge = Math.max(image.crop.width, image.crop.height);
+  return record(value) && isStreamSize(value.boundAnalysis) && isStreamSize(value.boundPreview) &&
+    typeof value.fallback === 'boolean' && nonnegative(value.lumaSharpness) &&
+    value.cropTier === (edge <= 640 ? 'up-to-640' : edge < 1280 ? '641-1279' : '1280-plus');
+}
+
+function isCam05Observation(value: Record<string, unknown>, candidates: Candidate[], image: FrameGeometry) {
+  const { cam05, engineVersion, frameId, calibration } = value;
   if (cam05 === undefined) return engineVersion !== 'cam05-test-only/1.0.0' && engineVersion !== 'cam05-reference/1.0.0' &&
     candidates.every(candidate => candidate.cam05 === undefined);
   return record(cam05) && requestId(cam05.requestId) && frameId === `capture-${cam05.requestId}` &&
     typeof cam05.test === 'boolean' &&
     engineVersion === (cam05.test ? 'cam05-test-only/1.0.0' : 'cam05-reference/1.0.0') &&
-    typeof cam05.scoringEligible === 'boolean' &&
-    (cam05.status === undefined || cam05.status === 'ok' || cam05.status === 'unregistered' && !cam05.scoringEligible) &&
+    typeof cam05.scoringEligible === 'boolean' && record(calibration) &&
+    (!cam05.scoringEligible || calibration.quality === 'usable') &&
+    (cam05.status === undefined || cam05.status === 'ok' ||
+      cam05.status === 'unregistered' && calibration.quality === 'unregistered' && cam05.mode == null &&
+      candidates.length === 0 && Array.isArray(cam05.unassigned) && cam05.unassigned.length === 0) &&
+    (cam05.bgrSha256 === undefined || typeof cam05.bgrSha256 === 'string' && /^[a-f0-9]{64}$/.test(cam05.bgrSha256)) &&
+    (cam05.pngBytes === undefined || integer(cam05.pngBytes) && cam05.pngBytes > 0) &&
+    (cam05.resolution === undefined || isCam05Resolution(cam05.resolution, image)) &&
     (cam05.reason === undefined || cam05.reason === null || typeof cam05.reason === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(cam05.reason)) &&
     (cam05.mode === undefined || cam05.mode === null || cam05.mode === 'original' || cam05.mode === 'ridge') &&
     Array.isArray(cam05.unassigned) &&
@@ -171,7 +199,7 @@ export function isFrameObservation(value: unknown): value is FrameObservation {
       Array.from(candidate.edgeSupport).every(segment) &&
       (candidate.ending === 'visible-contact' || candidate.ending === 'interrupted' || candidate.ending === 'unknown') &&
       (candidate.occlusion === 'clear' || candidate.occlusion === 'occluded' || candidate.occlusion === 'unknown')) &&
-    unique(candidates.map(candidate => candidate.id)) && isCam05Observation(value, candidates) &&
+    unique(candidates.map(candidate => candidate.id)) && isCam05Observation(value, candidates, value.image) &&
     record(timingsMs) && Object.values(timingsMs).every(nonnegative);
 }
 

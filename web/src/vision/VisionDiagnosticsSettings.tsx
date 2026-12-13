@@ -68,7 +68,8 @@ export function VisionDiagnosticsSettings() {
       <button type="button" className="primary" data-testid="vision-diagnostic-export" disabled={busy || !summary?.cases} onClick={() => void run('export')}>Выгрузить ZIP</button>
       <button type="button" className="secondary" data-testid="vision-diagnostic-clear" disabled={busy || !summary?.cases} onClick={() => confirmClear.current?.showModal()}>Очистить</button>
     </div>
-    {(message || summary?.error) && <p role="status">{message || summary?.error}</p>}
+    {message && <p role="status">{message}</p>}
+    {summary?.error && <p role="alert">{summary.error}</p>}
     <dialog ref={dialog} className="preferences-help-dialog" aria-label="Разрешить диагностику">
       <h2>Диагностика камеры</h2><p>Сохраняются выбранные кадры мишени и результаты проверки, включая ошибки. В кадре могут оказаться окружающие предметы или люди — направляй камеру только на мишень. Ничего не отправляется автоматически. Перед передачей ZIP проверь содержимое. Выключение остановит сбор, очистка удалит накопленные данные.</p>
       <div className="preference-row"><button type="button" className="secondary" onClick={() => dialog.current?.close()}>Отмена</button>

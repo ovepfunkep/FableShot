@@ -2,6 +2,7 @@ package app.fableshot.android.webpilot;
 
 import android.graphics.Rect;
 import android.net.Uri;
+import android.util.Size;
 import com.getcapacitor.JSObject;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +15,19 @@ import org.json.JSONObject;
 
 /** Adapts the private ABI reply. Only review evidence is sent to the WebView. */
 final class Cam05Result {
+    private static Object dimensions(Size size) {
+        return size == null ? JSONObject.NULL : new JSObject().put("width", size.getWidth()).put("height", size.getHeight());
+    }
+
+    // Bound streams may differ from each other and from the delivered image. Never infer
+    // detail from a requested size. The tier describes the long edge of the exact PNG.
+    static JSObject resolution(VisionFrameCapture.Sample sample, Size analysis, Size preview, boolean fallback) {
+        int edge = Math.max(sample.crop().width(), sample.crop().height());
+        return new JSObject().put("boundAnalysis", dimensions(analysis)).put("boundPreview", dimensions(preview))
+            .put("fallback", fallback).put("lumaSharpness", sample.sharpness())
+            .put("cropTier", edge <= 640 ? "up-to-640" : edge < 1280 ? "641-1279" : "1280-plus");
+    }
+
     static JSObject adapt(byte[] utf8, boolean test, String sessionId, String frameId, long requestId,
                           long started, VisionFrameCapture.Sample sample, File file) throws JSONException {
         JSONObject reply = new JSONObject(new String(utf8, StandardCharsets.UTF_8));
@@ -39,9 +53,11 @@ final class Cam05Result {
         JSONArray h = calibration.optJSONArray("H");
         boolean scoringEligible = calibration.getBoolean("scoringEligible");
         String coreQuality = calibration.optString("quality", "unregistered");
+        // Eligibility is necessary, but must never override an unknown or unreliable calibration.
+        boolean supported = (test ? "usable" : "supported_arc_geometry").equals(coreQuality);
         String quality = !registered || h == null || "unregistered".equals(coreQuality) ? "unregistered"
-            : "usable".equals(coreQuality) || scoringEligible ? "usable" : "unreliable";
-        boolean canPropose = "usable".equals(quality) && scoringEligible;
+            : supported && scoringEligible ? "usable" : "unreliable";
+        boolean canPropose = "usable".equals(quality);
         Object matrix = JSONObject.NULL;
         if (!"unregistered".equals(quality)) {
             if (h.length() != 9) throw new JSONException("Invalid CAM-05 homography");
@@ -69,7 +85,7 @@ final class Cam05Result {
                 JSONArray contact = entry.optJSONArray("contactPx");
                 if ("visible_unassigned".equals(state)) {
                     if (contact != null) unassigned.put(new JSObject().put("id", id)
-                        .put("point", sensorPoint(contact, geometry)).put("scoreRange", scoreRange(entry)));
+                        .put("point", sensorPoint(contact, geometry)).put("scoreRange", canPropose ? scoreRange(entry) : JSONObject.NULL));
                     continue;
                 }
                 boolean visible = "visible".equals(state) && contact != null;
@@ -81,7 +97,7 @@ final class Cam05Result {
                 JSObject evidence = new JSObject().put("state", state)
                     .put("contact", visible ? sensorPoint(contact, geometry) : JSONObject.NULL)
                     .put("region", visible || crossing ? sensorRegion(entry.optJSONArray("regionPx"), geometry) : JSONObject.NULL)
-                    .put("scoreRange", visible || crossing ? scoreRange(entry) : JSONObject.NULL)
+                    .put("scoreRange", canPropose && (visible || crossing) ? scoreRange(entry) : JSONObject.NULL)
                     .put("scoreBasis", crossing ? "occlusion_location" : entry.isNull("scoreBasis")
                         ? JSONObject.NULL : entry.getString("scoreBasis"));
                 Object paperRegion = visible || crossing

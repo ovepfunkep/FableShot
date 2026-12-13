@@ -29,7 +29,6 @@ import androidx.camera.core.Preview;
 import androidx.camera.core.TorchState;
 import androidx.camera.core.UseCaseGroup;
 import androidx.camera.core.ViewPort;
-import androidx.camera.core.resolutionselector.ResolutionSelector;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
 import androidx.core.content.ContextCompat;
@@ -48,9 +47,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.Map;
@@ -294,33 +291,60 @@ public final class FableShotVisionPlugin extends Plugin {
                         abort(attempt, "camera-unavailable", true);
                         return;
                     }
-                    attachUseCases(attempt, binding);
+                    attachUseCases(attempt, binding, false);
                 } catch (Exception error) { abort(attempt, "camera-error", true); }
             }, ContextCompat.getMainExecutor(getContext()));
         } catch (RuntimeException error) { abort(attempt, "camera-error", true); }
     }
 
-    private void attachUseCases(Attempt attempt, int binding) {
+    // Retry an incompatible stream pair at most once, within the original startup deadline.
+    private void streamFailed(Attempt attempt, int binding) {
+        if (active != attempt || attempt.binding != binding || attempt.frozen != null) return;
+        if (!attempt.cam05 || attempt.fallback || attempt.ready) {
+            abort(attempt, "camera-error", true);
+            return;
+        }
+        try {
+            int next = ++attempt.binding;
+            stopCamera(attempt);
+            attempt.hasFrame = false;
+            attempt.view.opening();
+            attachUseCases(attempt, next, true);
+        } catch (RuntimeException error) { abort(attempt, "camera-error", true); }
+    }
+
+    private void attachUseCases(Attempt attempt, int binding, boolean fallback) {
         int rotation = attempt.rotation;
-        attempt.preview = new Preview.Builder().setTargetRotation(rotation).build();
-        attempt.preview.setSurfaceProvider(attempt.view.preview.getSurfaceProvider());
-        ResolutionSelector sizes = new ResolutionSelector.Builder().setResolutionFilter((choices, degrees) -> {
-            List<Size> bounded = new ArrayList<>();
-            for (Size size : choices) if ((long) size.getWidth() * size.getHeight() <= VisionFrameCapture.MAX_PIXELS) bounded.add(size);
-            return bounded;
-        }).build();
+        attempt.fallback = fallback;
+        var sizes = VisionFrameCapture.selector(attempt.previewWidth, attempt.previewHeight, attempt.cam05, fallback);
+        // Preview can take priority during joint negotiation. Keep its stream bounded too.
+        var preview = new Preview.Builder().setTargetRotation(rotation);
+        if (attempt.cam05) preview.setResolutionSelector(sizes);
+        attempt.preview = preview.build();
         attempt.analysis = new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(sizes)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
+        attempt.preview.setSurfaceProvider(attempt.view.preview.getSurfaceProvider());
         attempt.capture = new VisionFrameCapture(() -> getActivity().runOnUiThread(() -> {
             if (active != attempt || attempt.binding != binding || attempt.frozen != null) return;
             attempt.hasFrame = true;
             publishReady(attempt);
-        }));
+        }), () -> getActivity().runOnUiThread(() -> streamFailed(attempt, binding)));
         attempt.analysis.setAnalyzer(cameraWorker, attempt.capture);
         UseCaseGroup.Builder group = new UseCaseGroup.Builder().addUseCase(attempt.preview).addUseCase(attempt.analysis);
         ViewPort viewport = attempt.view.preview.getViewPort();
         if (viewport == null) throw new IllegalStateException("Camera viewport unavailable");
-        Camera camera = attempt.provider.bindToLifecycle(getActivity(), CameraSelector.DEFAULT_BACK_CAMERA, group.setViewPort(viewport).build());
+        Camera camera;
+        try {
+            camera = attempt.provider.bindToLifecycle(getActivity(), CameraSelector.DEFAULT_BACK_CAMERA, group.setViewPort(viewport).build());
+        } catch (IllegalArgumentException incompatibleStreams) {
+            streamFailed(attempt, binding);
+            return;
+        }
+        var info = attempt.analysis.getResolutionInfo();
+        if (info != null && (long) info.getResolution().getWidth() * info.getResolution().getHeight() > VisionFrameCapture.MAX_PIXELS) {
+            streamFailed(attempt, binding);
+            return;
+        }
         attempt.camera = camera;
         attempt.streamObserver = state -> {
             if (active != attempt || attempt.binding != binding || attempt.frozen != null) return;
@@ -333,12 +357,18 @@ public final class FableShotVisionPlugin extends Plugin {
         };
         attempt.view.preview.getPreviewStreamState().observe(getActivity(), attempt.streamObserver);
         attempt.cameraObserver = state -> {
-            if (active == attempt && attempt.frozen == null && state.getError() != null) abort(attempt, "camera-error", true);
+            if (active != attempt || attempt.binding != binding || attempt.frozen != null || state.getError() == null) return;
+            if (state.getError().getCode() == CameraState.ERROR_STREAM_CONFIG) {
+                attempt.view.post(() -> streamFailed(attempt, binding));
+            } else abort(attempt, "camera-error", true);
         };
         // LiveData can deliver immediately. Install torch controls before observing camera errors.
         if (camera.getCameraInfo().hasFlashUnit()) {
             attempt.view.torch.setVisibility(View.VISIBLE);
-            attempt.torchObserver = state -> attempt.view.torchState(state != null && state == TorchState.ON);
+            attempt.torchObserver = state -> {
+                if (active == attempt && attempt.binding == binding && attempt.frozen == null)
+                    attempt.view.torchState(state != null && state == TorchState.ON);
+            };
             camera.getCameraInfo().getTorchState().observe(getActivity(), attempt.torchObserver);
         }
         camera.getCameraInfo().getCameraState().observe(getActivity(), attempt.cameraObserver);
@@ -355,12 +385,13 @@ public final class FableShotVisionPlugin extends Plugin {
 
     private void toggleTorch(Attempt attempt) {
         Camera camera = attempt.camera;
+        int binding = attempt.binding;
         if (active != attempt || camera == null || attempt.frozen != null) return;
         try {
             boolean on = Integer.valueOf(TorchState.ON).equals(camera.getCameraInfo().getTorchState().getValue());
             var changed = camera.getCameraControl().enableTorch(!on);
             changed.addListener(() -> {
-                if (active != attempt || attempt.camera != camera) return;
+                if (active != attempt || attempt.binding != binding || attempt.camera != camera) return;
                 try { changed.get(); }
                 catch (Exception error) { attempt.view.torch.setVisibility(View.GONE); }
             }, ContextCompat.getMainExecutor(getContext()));
@@ -400,6 +431,11 @@ public final class FableShotVisionPlugin extends Plugin {
         }
         try {
             if (attempt.cam05) {
+                attempt.frozenAt = SystemClock.elapsedRealtime();
+                var analysis = attempt.analysis.getResolutionInfo();
+                var preview = attempt.preview.getResolutionInfo();
+                attempt.boundAnalysis = analysis == null ? null : analysis.getResolution();
+                attempt.boundPreview = preview == null ? null : preview.getResolution();
                 attempt.job = new Cam05Native.Job(CAM05_REQUESTS.incrementAndGet());
                 attempt.view.fixingFrame();
                 VisionFrameCapture.Sample sample = attempt.frozen;
@@ -454,6 +490,7 @@ public final class FableShotVisionPlugin extends Plugin {
         String failure = "analysis-error";
         try {
             Rect crop = sample.crop();
+            String digest = Cam05Raster.bgrSha256(prepared.bgr(), crop.width(), crop.height(), prepared.stride());
             byte[] answer = attempt.job.analyze(prepared.bgr(), crop.width(), crop.height(), prepared.stride());
             JSObject result = Cam05Result.adapt(answer, Cam05Build.TEST, attempt.id, attempt.frameId(),
                 attempt.job.requestId, attempt.started, sample, file);
@@ -463,6 +500,12 @@ public final class FableShotVisionPlugin extends Plugin {
                 if (!prepared.bitmap().compress(Bitmap.CompressFormat.PNG, 100, stream))
                     throw new IOException("Cannot encode frozen frame");
             }
+            JSONObject observation = result.getJSONArray("observations").getJSONObject(0);
+            observation.getJSONObject("cam05").put("bgrSha256", digest).put("pngBytes", file.length())
+                .put("resolution", Cam05Result.resolution(sample, attempt.boundAnalysis, attempt.boundPreview, attempt.fallback));
+            observation.getJSONObject("timingsMs")
+                .put("frameAgeAtFreeze", attempt.frozenAt - sample.time())
+                .put("freezeToPng", SystemClock.elapsedRealtime() - attempt.frozenAt);
             getActivity().runOnUiThread(() -> complete(attempt, result, directory));
             return;
         } catch (CancellationException error) {
@@ -538,8 +581,10 @@ public final class FableShotVisionPlugin extends Plugin {
         }
         if (attempt.camera != null) {
             var info = attempt.camera.getCameraInfo();
-            info.getCameraState().removeObserver(attempt.cameraObserver);
+            if (attempt.cameraObserver != null) info.getCameraState().removeObserver(attempt.cameraObserver);
             if (attempt.torchObserver != null) info.getTorchState().removeObserver(attempt.torchObserver);
+            attempt.cameraObserver = null;
+            attempt.torchObserver = null;
             attempt.camera = null;
         }
         if (attempt.analysis != null) {
@@ -659,7 +704,9 @@ public final class FableShotVisionPlugin extends Plugin {
         final long started = SystemClock.elapsedRealtime();
         int sequence;
         boolean webHidden, showStatus, showNavigation, hasFrame, ready;
-        boolean frozenReady;
+        boolean frozenReady, fallback;
+        Size boundAnalysis, boundPreview;
+        long frozenAt;
         int barsBehavior, webAccessibility, binding, previewWidth, previewHeight;
         int rotation = -1;
         VisionCameraView view;

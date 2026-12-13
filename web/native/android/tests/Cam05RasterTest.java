@@ -20,6 +20,8 @@ public final class Cam05RasterTest {
         Arrays.fill(nv21, 0, area, (byte) 16);
         Arrays.fill(nv21, area, nv21.length, (byte) 128);
         nv21[width - 1] = (byte) 235;
+        nv21[1] = 0;
+        nv21[2] = (byte)255;
         nv21[2 * width] = (byte) 81; // BT.601 red.
         nv21[area + width] = (byte) 240;
         nv21[area + width + 1] = (byte) 90;
@@ -27,6 +29,12 @@ public final class Cam05RasterTest {
         var strided = Cam05Raster.fromNv21(nv21, width, height, 3 * width + 16);
         check(packed.bgr().isDirect() && strided.bgr().position() == 0);
         check(packed.argb()[0] == 0xff000000 && packed.argb()[width - 1] == 0xffffffff);
+        check(packed.argb()[1] == 0xff000000 && packed.argb()[2] == 0xffffffff);
+        String digest = Cam05Raster.bgrSha256(packed.bgr(), width, height, packed.rowStride());
+        check(digest.matches("[0-9a-f]{64}"));
+        strided.bgr().put(width * 3, (byte) 99);
+        check(digest.equals(Cam05Raster.bgrSha256(strided.bgr(), width, height, strided.rowStride())));
+        check(packed.bgr().position() == 0 && strided.bgr().position() == 0);
         check(packed.argb()[2 * width] == 0xffff0000);
         check(Arrays.equals(packed.argb(), strided.argb()));
         for (int y = 0; y < height; y++) {

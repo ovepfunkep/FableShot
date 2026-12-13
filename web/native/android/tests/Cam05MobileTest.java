@@ -8,14 +8,21 @@ import static org.junit.Assume.assumeTrue;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageFormat;
 import android.graphics.Rect;
+import android.util.Size;
+import androidx.camera.core.ImageProxy;
+import androidx.camera.core.resolutionselector.AspectRatioStrategy;
+import androidx.camera.core.resolutionselector.ResolutionStrategy;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -23,6 +30,176 @@ import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public final class Cam05MobileTest {
+    @Test public void selectorRanksRealBuffersByRotatedViewportAndBreaksTiesDeterministically() {
+        var target = new Size(1280, 960);
+        var portrait = new Size(960, 1280);
+        var hd = new Size(1280, 720);
+        var vga = new Size(640, 480);
+        var large = new Size(1920, 1080);
+        var wide = new Size(1536, 800); // Same area as target, limited to 1280 in core.
+        var selector = VisionFrameCapture.selector(704, 1280, true, false);
+        assertEquals(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY, selector.getAspectRatioStrategy());
+        assertEquals(target, selector.getResolutionStrategy().getBoundSize());
+        assertEquals(ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+            selector.getResolutionStrategy().getFallbackRule());
+        var filter = selector.getResolutionFilter();
+        var choices = Arrays.asList(vga, large, hd, portrait, wide, target);
+        for (int degrees : new int[]{90, 270}) {
+            var expected = Arrays.asList(target, wide, hd, portrait, vga);
+            assertEquals(expected, filter.filter(choices, degrees));
+            assertEquals(expected, filter.filter(Arrays.asList(target, portrait, hd, vga, wide), degrees));
+        }
+        for (int degrees : new int[]{0, 180}) assertEquals(portrait, filter.filter(choices, degrees).get(0));
+        assertEquals(vga, choices.get(0));
+        // A 16:9 view retains more samples from HD than from a larger, square buffer.
+        var square = new Size(1080, 1080);
+        assertEquals(Arrays.asList(hd, square), VisionFrameCapture.rank(Arrays.asList(square, hd), 0, 1600, 900, true, false));
+        assertEquals(Arrays.asList(square, hd), VisionFrameCapture.rank(Arrays.asList(hd, square), 0, 900, 900, true, false));
+        assertEquals(Arrays.asList(vga, hd, target),
+            VisionFrameCapture.rank(Arrays.asList(vga, large, hd, target), 90, 704, 1280, false, false));
+    }
+
+    @Test public void fallbackUsesOnlyAdvertisedSizesEvenWithoutVgaOrAnyBoundedSize() {
+        var vga = new Size(640, 480);
+        var hd = new Size(1280, 720);
+        var medium = new Size(800, 600);
+        var small = new Size(320, 240);
+        var large = new Size(1920, 1080);
+        var primary = VisionFrameCapture.selector(704, 1280, true, false).getResolutionFilter();
+        assertEquals(Arrays.asList(vga), primary.filter(Arrays.asList(vga), 90));
+        assertEquals(Arrays.asList(large), primary.filter(Arrays.asList(new Size(4000, 3000), large), 90));
+        var retry = VisionFrameCapture.selector(704, 1280, true, true);
+        assertEquals(vga, retry.getResolutionStrategy().getBoundSize());
+        var filter = retry.getResolutionFilter();
+        assertEquals(Arrays.asList(vga, small), filter.filter(Arrays.asList(small, hd, vga), 90));
+        assertEquals(Arrays.asList(medium), filter.filter(Arrays.asList(large, hd, medium), 90));
+        assertEquals(Arrays.asList(large), filter.filter(Arrays.asList(large), 90));
+        assertTrue(filter.filter(Arrays.<Size>asList(), 90).isEmpty());
+    }
+
+    @Test public void oversizedDeliveryClosesWithoutReadingPlanesOrWaitingForReadiness() {
+        var closed = new AtomicInteger();
+        var failures = new AtomicInteger();
+        var capture = new VisionFrameCapture(() -> fail("Oversized stream became ready"), failures::incrementAndGet);
+        for (int i = 0; i < 2; i++) {
+            var image = (ImageProxy) Proxy.newProxyInstance(ImageProxy.class.getClassLoader(), new Class<?>[]{ImageProxy.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getFormat" -> ImageFormat.YUV_420_888;
+                    case "getWidth" -> 1920;
+                    case "getHeight" -> 1080;
+                    case "close" -> { closed.incrementAndGet(); yield null; }
+                    default -> throw new AssertionError(method.getName());
+                });
+            capture.analyze(image);
+        }
+        assertEquals(2, closed.get());
+        assertEquals(1, failures.get());
+        assertTrue(capture.takeFresh() == null);
+    }
+
+    @Test public void boundSizeCannotPromoteDeliveredVgaOrEnlargeTheCrop() throws Exception {
+        var sample = VisionFrameCapture.copy(new ImageProxy.PlaneProxy[]{
+            plane(640, 1, 480), plane(320, 1, 240), plane(320, 1, 240)
+        }, 640, 480, new Rect(0, 64, 640, 416), 90, 1, 123.5);
+        assertEquals(640, sample.width());
+        assertEquals(480, sample.height());
+        assertEquals(new Rect(64, 0, 416, 640), sample.crop());
+        assertEquals(352 * 640 * 3 / 2, sample.upright().length);
+        var info = Cam05Result.resolution(sample, new Size(1280, 960), null, false);
+        assertEquals(1280, info.getJSONObject("boundAnalysis").getInt("width"));
+        assertTrue(info.isNull("boundPreview"));
+        assertEquals("up-to-640", info.getString("cropTier"));
+        assertEquals(123.5, info.getDouble("lumaSharpness"), 0);
+        var full = new VisionFrameCapture.Sample(1280,960,90,new Rect(128,0,832,1280),1,0,new byte[0]);
+        assertEquals("1280-plus", Cam05Result.resolution(full, null, null, false).getString("cropTier"));
+        assertTrue(Cam05Result.resolution(sample, null, null, true).getBoolean("fallback"));
+    }
+
+    private static ImageProxy.PlaneProxy plane(int row, int pixel, int height) {
+        ByteBuffer data = ByteBuffer.allocateDirect(row * height + 5);
+        data.position(5);
+        return new ImageProxy.PlaneProxy() {
+            public ByteBuffer getBuffer() { return data; }
+            public int getRowStride() { return row; }
+            public int getPixelStride() { return pixel; }
+        };
+    }
+
+    @Test public void cameraCropAndVuSurvivePaddedPlanarAndInterleavedStrides() {
+        int width = 1280, height = 960;
+        Rect crop = new Rect(24, 106, 1256, 824);
+        for (int step : new int[]{1, 2}) {
+            var y = plane(width + 16, 1, height);
+            var u = plane(width / 2 * step + 8, step, height / 2);
+            var v = plane(width / 2 * step + 8, step, height / 2);
+            // A red 2 x 2 block at a known sensor position, on a neutral black field.
+            for (var p : new ImageProxy.PlaneProxy[]{u, v}) {
+                var data = p.getBuffer();
+                for (int i = data.position(); i < data.limit(); i++) data.put(i, (byte)128);
+                data.put(data.position() + 70*p.getRowStride() + 44*step, (byte)(p == v ? 240 : 90));
+            }
+            for (int j = 140; j < 142; j++) for (int i = 88; i < 90; i++)
+                y.getBuffer().put(5 + j*y.getRowStride() + i, (byte)81);
+            for (int rotation : new int[]{0, 90, 180, 270}) {
+                var sample = VisionFrameCapture.copy(new ImageProxy.PlaneProxy[]{y,u,v}, width, height, crop, rotation, 1, 0);
+                Rect r = sample.crop();
+                int w = r.width(), h = r.height();
+                assertEquals(rotation % 180 == 0 ? 1232 : 718, w);
+                assertEquals(1232 * 718, w * h);
+                var raster = Cam05Raster.fromNv21(sample.upright(), w, h, w*3);
+                var geometry = new Cam05Raster.Geometry(width, height, rotation, r.left, r.top);
+                int red = 0;
+                for (int index = 0; index < w*h; index++) {
+                    if (raster.argb()[index] == 0xff000000) continue;
+                    assertEquals(0xffff0000, raster.argb()[index]);
+                    double[] sensor = geometry.sensorEdge(index % w, index / w);
+                    assertTrue(sensor[0] >= 88 && sensor[0] < 90 && sensor[1] >= 140 && sensor[1] < 142);
+                    red++;
+                }
+                assertEquals(4, red);
+            }
+        }
+    }
+
+    @Test public void realArm64CoreRejectsBlankMobileFrameThroughJni() throws Exception {
+        assumeTrue(Cam05Build.ENABLED && !Cam05Build.TEST);
+        int w = 720, h = 1280;
+        byte[] nv21 = new byte[w*h*3/2];
+        Arrays.fill(nv21, 0, w*h, (byte)235);
+        Arrays.fill(nv21, w*h, nv21.length, (byte)128);
+        var sample = new VisionFrameCapture.Sample(h, 960, 90, new Rect(120,0,840,h), 25, 0, nv21);
+        var raster = Cam05Raster.fromNv21(nv21, w, h, 3*w + 16);
+        byte[] answer = new Cam05Native.Job(7).analyze(raster.bgr(), w, h, raster.rowStride());
+        JSONObject result = Cam05Result.adapt(answer, false, "synthetic", "capture-7", 7, 0, sample, new File("capture.png"));
+        var observation = result.getJSONArray("observations").getJSONObject(0);
+        assertEquals("cam05-reference/1.0.0", observation.getString("engineVersion"));
+        assertEquals("unregistered", observation.getJSONObject("cam05").getString("status"));
+        assertEquals("no_supported_arc_model", observation.getJSONObject("cam05").getString("reason"));
+        assertTrue(observation.getJSONObject("image").isNull("originalToPaper"));
+        assertEquals(0, result.getJSONArray("tracks").length());
+    }
+
+    @Test public void onlySupportedEligibleCalibrationCanProposeAPoint() throws Exception {
+        String abi = """
+            {"abi":1,"engine":"cam05-reference/1.0.0","requestId":"7","status":"ok","mode":"ridge",
+             "image":{"width":320,"height":480},
+             "calibration":{"quality":"supported_arc_geometry","H":[0.01,0,-1.6,0,0.01,-2.4,0,0,1],"scoringEligible":true},
+             "timingsMs":{"total":0},"candidates":[{"id":1,"axisPx":[[10,10],[160,240]],"edgeSupportPx":[],
+             "contactState":"visible","contactPx":[160,240],"pointPaper":[0,0],"scoreRange":[10,10]}]}
+            """;
+        var sample = new VisionFrameCapture.Sample(640,480,90,new Rect(80,80,400,560),25,0,new byte[0]);
+        for (String json : new String[]{abi, abi.replace("supported_arc_geometry","unreliable"), abi.replace("true","false")}) {
+            boolean usable = json.equals(abi);
+            var result = Cam05Result.adapt(json.getBytes(StandardCharsets.UTF_8), false, "synthetic", "capture-7", 7, 0,
+                sample, new File("capture.png"));
+            var observation = result.getJSONArray("observations").getJSONObject(0);
+            assertEquals(usable ? "usable" : "unreliable", observation.getJSONObject("calibration").getString("quality"));
+            assertEquals(usable, observation.getJSONObject("cam05").getBoolean("scoringEligible"));
+            assertEquals(!usable, result.getJSONArray("tracks").getJSONObject(0).isNull("point"));
+            assertEquals(!usable, observation.getJSONArray("candidates").getJSONObject(0).getJSONObject("cam05").isNull("scoreRange"));
+        }
+    }
+
     @Test public void mapsCrossingAndUnassignedIndependentlyOfPaperProjection() throws Exception {
         String abi = """
             {"abi":1,"engine":"cam05-test-only/1.0.0","requestId":"9007199254740993","status":"ok","mode":"ridge",

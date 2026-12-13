@@ -1,6 +1,8 @@
 package app.fableshot.android.webpilot;
 
 import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 /** Coordinate conversion at the ABI boundary. Crop coordinates are upright pixel edges. */
 final class Cam05Raster {
@@ -38,6 +40,25 @@ final class Cam05Raster {
     }
 
     record Pixels(ByteBuffer bgr, int[] argb, int rowStride) {}
+
+    // Hash only analyzed bytes, without touching the direct buffer's position or including padding.
+    static String bgrSha256(ByteBuffer bgr, int width, int height, int stride) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            ByteBuffer rows = bgr.duplicate();
+            for (int y = 0; y < height; y++) {
+                rows.limit(y * stride + width * 3).position(y * stride);
+                digest.update(rows);
+            }
+            StringBuilder hex = new StringBuilder(64);
+            for (byte b : digest.digest()) {
+                hex.append(Character.forDigit((b & 255) >> 4, 16)).append(Character.forDigit(b & 15, 16));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
 
     static Pixels fromNv21(byte[] nv21, int width, int height, int rowStride) {
         if (width < 32 || height < 32 || width > 8192 || height > 8192 ||

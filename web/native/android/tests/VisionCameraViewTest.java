@@ -33,11 +33,34 @@ public final class VisionCameraViewTest {
             assertSame(bitmap, ((BitmapDrawable) ((ImageView) matches.get(0)).getDrawable()).getBitmap());
             assertEquals(View.INVISIBLE, camera.preview.getVisibility());
             matches.clear();
+            camera.findViewsWithText(matches, "Распознаём · 32×48", View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1, matches.size());
+            matches.clear();
             camera.findViewsWithText(matches, "Отмена", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
             assertEquals(1, matches.size());
             assertTrue(matches.get(0).performClick());
             assertEquals(1, clicks.get());
             camera.clearFrozen();
+        });
+    }
+
+    @Test public void wrappingReadyHintDoesNotAlternateViewportHeightOnRebind() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            var context = instrumentation.getTargetContext();
+            var camera = new VisionCameraView(context, 3, () -> {}, () -> {}, () -> {});
+            float density = context.getResources().getDisplayMetrics().density;
+            int width = View.MeasureSpec.makeMeasureSpec(Math.round(240 * density), View.MeasureSpec.EXACTLY);
+            int height = View.MeasureSpec.makeMeasureSpec(Math.round(680 * density), View.MeasureSpec.EXACTLY);
+            camera.frameReady();
+            camera.measure(width, height);
+            camera.layout(0, 0, camera.getMeasuredWidth(), camera.getMeasuredHeight());
+            int readyHeight = camera.preview.getHeight();
+            assertTrue(readyHeight > 0);
+            camera.opening();
+            camera.measure(width, height);
+            camera.layout(0, 0, camera.getMeasuredWidth(), camera.getMeasuredHeight());
+            assertEquals(readyHeight, camera.preview.getHeight());
         });
     }
 

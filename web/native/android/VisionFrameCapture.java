@@ -4,30 +4,96 @@ import android.graphics.ImageFormat;
 import android.graphics.Rect;
 import android.graphics.YuvImage;
 import android.os.SystemClock;
+import android.util.Size;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageProxy;
+import androidx.camera.core.resolutionselector.AspectRatioStrategy;
+import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.core.resolutionselector.ResolutionStrategy;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Owns one sharp, recent YUV sample. ImageProxy never leaves the analyzer. */
 final class VisionFrameCapture implements ImageAnalysis.Analyzer {
-    static final int MAX_PIXELS = 1280 * 960;
+    private static final int TARGET_WIDTH = 1280, TARGET_HEIGHT = 960;
+    static final int MAX_PIXELS = TARGET_WIDTH * TARGET_HEIGHT;
     private static final long SAMPLE_INTERVAL_MS = 100;
     private static final long FRESH_MS = 850;
     private final Runnable frameReady;
+    private final Runnable unsupportedSize;
     private Sample best;
     private volatile boolean stopped;
     private long lastSample = -SAMPLE_INTERVAL_MS;
 
-    VisionFrameCapture(Runnable frameReady) { this.frameReady = frameReady; }
+    VisionFrameCapture(Runnable frameReady, Runnable unsupportedSize) {
+        this.frameReady = frameReady;
+        this.unsupportedSize = unsupportedSize;
+    }
+
+    static ResolutionSelector selector(int viewWidth, int viewHeight, boolean cam05, boolean fallback) {
+        var builder = new ResolutionSelector.Builder();
+        if (cam05) {
+            Size target = fallback ? new Size(640, 480) : new Size(TARGET_WIDTH, TARGET_HEIGHT);
+            builder.setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(new ResolutionStrategy(target, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER));
+        }
+        return builder.setResolutionFilter((choices, degrees) ->
+            rank(choices, degrees, viewWidth, viewHeight, cam05, fallback)).build();
+    }
+
+    private static long area(Size size) { return (long) size.getWidth() * size.getHeight(); }
+    private static boolean fourThree(Size size) {
+        return 3L * Math.max(size.getWidth(), size.getHeight()) == 4L * Math.min(size.getWidth(), size.getHeight());
+    }
+
+    // ResolutionFilter receives buffer sizes. Rotate only for the FILL_CENTER estimate.
+    // min(w/viewW, h/viewH, 1280/longView) scaled by viewW*viewH avoids rounding
+    // ties and accounts for the core's working long edge. Only ImageProxy knows the real crop.
+    private static long usefulScale(Size size, int degrees, int viewWidth, int viewHeight) {
+        boolean swap = degrees == 90 || degrees == 270;
+        long w = swap ? size.getHeight() : size.getWidth();
+        long h = swap ? size.getWidth() : size.getHeight();
+        return Math.min(Math.min(w * viewHeight, h * viewWidth), (long) TARGET_WIDTH * Math.min(viewWidth, viewHeight));
+    }
+
+    static List<Size> rank(List<Size> choices, int degrees, int viewWidth, int viewHeight,
+                           boolean cam05, boolean fallback) {
+        List<Size> bounded = new ArrayList<>();
+        int limit = cam05 && fallback ? 640 * 480 : MAX_PIXELS;
+        Size smallest = null;
+        for (Size size : choices) {
+            if (area(size) <= limit) bounded.add(size);
+            if (smallest == null || area(size) < area(smallest) ||
+                area(size) == area(smallest) && size.getWidth() > smallest.getWidth()) smallest = size;
+        }
+        // Never invent a supported size or return an empty filter for a nonempty input.
+        // An over-budget stream must fail explicitly before sampling, even on a broken HAL.
+        if (bounded.isEmpty() && smallest != null) bounded.add(smallest);
+        if (!cam05) return bounded; // Keep CameraX's legacy order.
+        bounded.sort((a, b) -> {
+            int scale = Long.compare(usefulScale(b, degrees, viewWidth, viewHeight),
+                                     usefulScale(a, degrees, viewWidth, viewHeight));
+            if (scale != 0) return scale;
+            if (fourThree(a) != fourThree(b)) return fourThree(a) ? -1 : 1;
+            int pixels = Long.compare(area(b), area(a));
+            return pixels != 0 ? pixels : Integer.compare(b.getWidth(), a.getWidth());
+        });
+        return bounded;
+    }
 
     @Override public void analyze(ImageProxy image) {
         try {
             long now = SystemClock.elapsedRealtime();
-            if (stopped || now - lastSample < SAMPLE_INTERVAL_MS || image.getFormat() != ImageFormat.YUV_420_888 ||
-                (long) image.getWidth() * image.getHeight() > MAX_PIXELS) return;
+            if (stopped || now - lastSample < SAMPLE_INTERVAL_MS || image.getFormat() != ImageFormat.YUV_420_888) return;
+            if ((long) image.getWidth() * image.getHeight() > MAX_PIXELS) {
+                stop();
+                unsupportedSize.run();
+                return;
+            }
             lastSample = now;
             Rect crop = image.getCropRect();
             // NV21 needs an even crop origin and extent to keep chroma aligned.
@@ -86,8 +152,8 @@ final class VisionFrameCapture implements ImageAnalysis.Analyzer {
         return (double) score / count;
     }
 
-    private static Sample copy(ImageProxy.PlaneProxy[] planes, int width, int height, Rect crop,
-                               int rotation, long time, double sharpness) {
+    static Sample copy(ImageProxy.PlaneProxy[] planes, int width, int height, Rect crop,
+                       int rotation, long time, double sharpness) {
         int area = crop.width() * crop.height();
         byte[] upright = new byte[area + area / 2];
         copyPlane(planes[0], crop, rotation, upright, 0, 1);

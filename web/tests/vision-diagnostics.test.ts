@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { unzipSync, strFromU8 } from 'fflate';
-import { diagnosticParts, diagnosticReview, diagnosticZip, retainDiagnosticCases, DIAGNOSTIC_LIMITS, diagnosticConsent, copyDiagnosticFrame } from '../src/vision/diagnostics.ts';
+import { diagnosticParts, diagnosticReview, diagnosticZip, fitDiagnosticCase, retainDiagnosticCases, DIAGNOSTIC_LIMITS, diagnosticConsent, copyDiagnosticFrame, observationCopy } from '../src/vision/diagnostics.ts';
 import type { DiagnosticCase } from '../src/vision/diagnostics.ts';
 import type { DraftMark } from '../src/vision/review.ts';
 import { nativeAxisCapture, cam05Capture, sampleSession, sampleCache } from './vision-native-sample.ts';
@@ -50,14 +50,29 @@ test('zip preserves original observation and user review without local file path
 });
 
 test('CAM-05 diagnostics accept exact local PNG bytes and retain registration evidence', async () => {
-  const png = new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]);
+  // Generated 32 x 32 black RGB image. Digest covers 3072 zero bytes.
+  const png = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAZSURBVEhL7cExAQAAAMKg9U/tYQ2gAAAAbgwgAAF6/EsuAAAAAElFTkSuQmCC', 'base64'));
+  const bgrSha256 = 'e80232b4d18d0bb7e794be263ba937626f383f9917d4b8a737ba893a8f752293';
   const origin = 'https://localhost';
   const url = `${origin}/_capacitor_file_${sampleCache}/${sampleSession}/capture.png`;
   let requests = 0;
   const fetchFrame = async () => { requests++; return new Response(png); };
-  const capture = cam05Capture(sampleSession);
+  const capture = cam05Capture(sampleSession, '1', true);
+  const source = capture.observations[0];
+  const observation = { ...source, engineVersion: 'cam05-reference/1.0.0', registrationVersion: 0,
+    image: { ...source.image, crop: { x: 20, y: 30, width: 32, height: 32 }, originalToPaper: null },
+    calibration: { quality: 'unregistered' as const, uncertaintyRadius: null },
+    timingsMs: { total: 15, registration: 14, axes: 0, contacts: 0, frameAgeAtFreeze: 90, freezeToPng: 105 },
+    cam05: { ...source.cam05!, test: false, scoringEligible: false, status: 'unregistered' as const,
+      reason: 'no_supported_arc_model', mode: null, pngBytes: png.length, bgrSha256,
+      resolution: { boundAnalysis: { width: 640, height: 480 }, boundPreview: null, fallback: true,
+        cropTier: 'up-to-640' as const, lumaSharpness: 0 } } };
+  assert.equal(observationCopy(source).cam05?.resolution, undefined);
+  const extra = { ...observation.cam05.resolution, path: 'private', boundAnalysis: { width: 640, height: 480, serial: 'private' } };
+  const copied = observationCopy({ ...observation, cam05: { ...observation.cam05, resolution: extra } });
+  assert.deepEqual(copied.cam05?.resolution, observation.cam05.resolution);
   const frameId = capture.frames[0].frameId;
-  const frame = await copyDiagnosticFrame(url, sampleSession, frameId, true, origin, fetchFrame);
+  const frame = await copyDiagnosticFrame(url, sampleSession, frameId, true, origin, fetchFrame, observation);
   assert.ok(frame?.png);
   assert.deepEqual(new Uint8Array(await frame.png.arrayBuffer()), png);
   assert.equal(await copyDiagnosticFrame(url, sampleSession, frameId, false, origin, fetchFrame), null);
@@ -65,14 +80,37 @@ test('CAM-05 diagnostics accept exact local PNG bytes and retain registration ev
   assert.equal(await copyDiagnosticFrame(url + '?private=1', sampleSession, frameId, true, origin, fetchFrame), null);
   assert.equal(requests, 1);
   assert.equal(await copyDiagnosticFrame(url, sampleSession, frameId, true, origin, async () => new Response(new Uint8Array([255,216,255,217]))), null);
-  const observation = capture.observations[0];
+  const errors: string[] = [];
+  for (const bad of [png.slice(0, -1), new Uint8Array(DIAGNOSTIC_LIMITS.pngFrameBytes + 1)]) {
+    assert.equal(await copyDiagnosticFrame(url, sampleSession, frameId, true, origin, async () => new Response(bad),
+      observation, reason => errors.push(reason)), null);
+  }
+  assert.equal(await copyDiagnosticFrame(url, sampleSession, frameId, true, origin, fetchFrame, source, reason => errors.push(reason)), null);
+  assert.deepEqual(errors, ['invalid_png', 'size_limit', 'invalid_png']);
   const item: DiagnosticCase = { ...data('png-case', 1000), attempts: [{ sessionId: sampleSession, expectedCount: 3,
-    observations: [{ ...observation, engineVersion: 'cam05-reference/1.0.0', cam05: { ...observation.cam05!, test: false, status: 'ok', mode: 'ridge', reason: null } }],
+    observations: [copied],
     tracks: [...capture.tracks], frames: [frame], missingFrames: 0 }] };
   const archive = unzipSync(await diagnosticZip([item], 1, 1));
   const metadata = JSON.parse(strFromU8(archive['cases/png-case/case.json']));
   assert.equal(metadata.attempts[0].frames[0].pngBytes, png.length);
-  assert.equal(metadata.attempts[0].observations[0].cam05.mode, 'ridge');
+  assert.deepEqual(metadata.attempts[0].observations[0], observation);
   const path = Object.keys(archive).find(path => path.endsWith('.png'))!;
   assert.deepEqual(archive[path], png);
+});
+
+test('review metadata exceeding the case limit discards only older attempts or fails explicitly', () => {
+  const attempt = (sessionId: string, size: number) => ({ sessionId, expectedCount: 3, observations: [], tracks: [],
+    frames: [{ frameId: 'capture-1', png: new Blob([new Uint8Array(size)]) }], missingFrames: 0 });
+  const item = fitDiagnosticCase({ ...data('oversize', 0), attempts: [
+    attempt('older', 1024 * 1024 - 1024), attempt('latest', DIAGNOSTIC_LIMITS.pngFrameBytes),
+  ] });
+  assert.equal(item.attempts.length, 2);
+  const review = [{ markId: 'x'.repeat(2048), point: null, miss: true, frame: null, prediction: null,
+    label: 'user-added' as const, points: 0, code: 'M' }];
+  const saved = fitDiagnosticCase({ ...item, review });
+  assert.equal(saved.discardedAttempts, 1);
+  assert.equal(saved.attempts[0].sessionId, 'latest');
+  assert.equal(saved.review, review);
+  assert.throws(() => fitDiagnosticCase({ ...saved, review: [{ ...review[0], markId: 'x'.repeat(1024 * 1024) }] }), /6 МБ/);
+  assert.equal(item.attempts.length, 2);
 });

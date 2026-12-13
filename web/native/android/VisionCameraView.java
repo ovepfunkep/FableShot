@@ -105,7 +105,13 @@ final class VisionCameraView extends LinearLayout {
         finishReady(false);
     }
 
-    void opening() { hint.setText("Открываем камеру…"); torch.setVisibility(GONE); finishReady(false); }
+    void opening() {
+        // A wrapping ready hint can resize PreviewView. Don't shrink it again on rebind.
+        hint.setMinHeight(hint.getMeasuredHeight());
+        hint.setText("Открываем камеру…");
+        torch.setVisibility(GONE);
+        finishReady(false);
+    }
     void frameReady() { hint.setText("Умести мишень целиком и держи телефон ровно"); finishReady(true); }
     void waitingForFrame() { hint.setText("Удерживай телефон спокойно"); finishReady(false); }
     void finishing() { hint.setText("Проверяем кольца мишени…"); finishReady(false); torch.setEnabled(false); }
@@ -132,7 +138,7 @@ final class VisionCameraView extends LinearLayout {
         frozen.setImageBitmap(bitmap);
         frozen.setVisibility(VISIBLE);
         preview.setVisibility(INVISIBLE);
-        hint.setText("Распознаём стрелы…");
+        hint.setText("Распознаём · " + bitmap.getWidth() + "×" + bitmap.getHeight());
     }
     void clearFrozen() { frozen.setImageDrawable(null); }
     void torchState(boolean on) {
