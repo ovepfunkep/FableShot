@@ -3,6 +3,7 @@ import type { Point, Shot, TargetSpec } from '../target.ts';
 import type { FrameObservation, PaperRegion, Track, VisionResult } from './contracts.ts';
 
 export type FrameReference = { sessionId: string; frameId: string };
+export type RejectedPrediction = { sessionId: string; trackId: string };
 export type DraftFrame = FrameReference & { observation: FrameObservation; url: string };
 export type DraftMark = {
   id: string;
@@ -13,6 +14,7 @@ export type DraftMark = {
   state: Track['state'] | 'confirmed';
   prediction?: { sessionId: string; track: Track };
   requiresConfirmation?: boolean;
+  reviewOrigin?: 'photo' | 'target' | 'miss';
   miss: boolean;
   number?: number;
 };
@@ -39,6 +41,11 @@ export function draftMarks(draft: ReviewDraft): DraftMark[] {
     const mark = edit?.mark ?? draft.proposals.get(id);
     return mark && !edit?.deleted ? [mark] : [];
   });
+}
+
+export function rejectedPredictions(draft: ReviewDraft): RejectedPrediction[] {
+  return [...draft.edits.values()].flatMap(edit => edit.deleted && edit.mark.prediction
+    ? [{ sessionId: edit.mark.prediction.sessionId, trackId: edit.mark.prediction.track.id }] : []);
 }
 
 export function reviewShot(mark: DraftMark, spec: TargetSpec): Shot | null {
@@ -104,8 +111,8 @@ export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSess
 
 export type ReviewAction =
   | { type: 'select'; id: string }
-  | { type: 'confirm' | 'delete'; id: string }
-  | { type: 'move'; id: string; point: Point; frame?: FrameReference }
+  | { type: 'confirm' | 'delete' | 'miss'; id: string }
+  | { type: 'move'; id: string; point: Point; frame?: FrameReference; origin?: 'photo' | 'target' }
   | { type: 'number'; id: string; value: number | undefined }
   | { type: 'reorder'; id: string; direction: -1 | 1 }
   | { type: 'add'; point: Point | null; frame: FrameReference | null }
@@ -148,14 +155,15 @@ export function editDraft(draft: ReviewDraft, action: ReviewAction, spec: Target
   if (adding) {
     if (action.point && !markTargetPoint(action.point, spec)) return draft;
     mark = { id, point: action.point, region: null, uncertaintyRadius: null, frame: action.frame,
-      state: 'confirmed', miss: action.point === null };
+      state: 'confirmed', miss: action.point === null, reviewOrigin: action.point === null ? 'miss' : action.frame ? 'photo' : 'target' };
   } else {
     if (!original) return draft;
     mark = original;
     if (action.type === 'move') {
       if (!markTargetPoint(action.point, spec)) return draft;
-      mark = { ...mark, point: action.point, miss: false, state: 'confirmed', frame: action.frame ?? mark.frame };
+      mark = { ...mark, point: action.point, miss: false, state: 'confirmed', frame: action.frame ?? mark.frame, reviewOrigin: action.origin ?? (action.frame ? 'photo' : 'target') };
     }
+    if (action.type === 'miss') mark = { ...mark, point: null, miss: true, state: 'confirmed', reviewOrigin: 'miss' };
     if (action.type === 'confirm') {
       if (!mark.miss && !(mark.point && isOnTargetInput(mark.point, spec))) return draft;
       mark = { ...mark, state: 'confirmed' };
@@ -173,7 +181,7 @@ export function editDraft(draft: ReviewDraft, action: ReviewAction, spec: Target
   const index = marks.findIndex(mark => mark.id === id);
   const next = [...remaining.slice(action.type === 'delete' ? index : index + 1), ...remaining.slice(0, index + 1)]
     .find(mark => mark.state !== 'confirmed');
-  const selected = action.type === 'confirm' ? next?.id ?? id : action.type === 'delete'
+  const selected = action.type === 'confirm' || action.type === 'miss' ? next?.id ?? id : action.type === 'delete'
     ? next?.id ?? remaining[Math.min(index, remaining.length - 1)]?.id ?? null : id;
   return { ...updated, selected };
 }

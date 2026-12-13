@@ -43,6 +43,36 @@ export function isGroupTraining(entry: Pick<DiaryEntry, 'groupRoomName' | 'group
   return !!(entry.groupRoomName || entry.groupRoomHistory);
 }
 
+export function previousPersonalSeriesAverage(diary: Diary, personalContext = true): number | undefined {
+  if (!personalContext) return undefined;
+  const grouped = new Set(diary.groupSeries?.map(journal => journal.trainingId));
+  let latest: DiaryEntry | undefined;
+  let latestFinish = -Infinity;
+  let average: number | undefined;
+  for (const entry of diary.entries) {
+    if (!entry.practice.savedAt || entry.paused || entry.deletedAt || entry.id === 'pilot' ||
+        entry.id.startsWith('demo-') || isGroupTraining(entry) || grouped.has(entry.id)) continue;
+    const finished = Date.parse(entry.practice.savedAt);
+    if (!Number.isFinite(finished) || finished < latestFinish ||
+        finished === latestFinish && latest && compareDiaryDate(entry, latest) >= 0) continue;
+    let arrows = 0;
+    let completedSeries = 0;
+    for (const round of entry.practice.rounds) {
+      for (const series of round.series) {
+        if (!series.shots.length) continue;
+        arrows += series.shots.length;
+        completedSeries++;
+      }
+    }
+    if (completedSeries) {
+      latest = entry;
+      latestFinish = finished;
+      average = Math.round(arrows / completedSeries);
+    }
+  }
+  return average;
+}
+
 export function trainingConditions(entry: DiaryEntry): Conditions[] {
   const series = entry.practice.rounds.flatMap(round => round.series);
   const used = series.filter(item => item.shots.length > 0);

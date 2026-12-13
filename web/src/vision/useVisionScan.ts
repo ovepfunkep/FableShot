@@ -41,11 +41,15 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
   const [frozen, setFrozen] = useState<Cam05Frame>();
   const current = useRef<Attempt | null>(null);
   const retained = useRef(new Set<string>());
+  const captures = useRef(new Map<string, Promise<void>>());
   const resultHandler = useRef(onResult);
   useEffect(() => { resultHandler.current = onResult; }, [onResult]);
 
   function release(sessionId: string) {
-    void adapter.release(sessionId).catch(() => {});
+    // Keep the native raster alive until its opted-in diagnostic copy settles.
+    const pending = captures.current.get(sessionId);
+    const dispose = () => adapter.release(sessionId).catch(() => {});
+    if (pending) void pending.then(dispose, dispose); else void dispose();
   }
 
   function stop() {
@@ -81,8 +85,11 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
         if (!url) throw new Error('Кадр проверки недоступен локально.');
         return { ...frame, url };
       });
-      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05?.test))
-        await collectVisionDiagnostics(snapshot, { ...result, frames }, attempt.expectedCount);
+      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05?.test)) {
+        const pending = collectVisionDiagnostics(snapshot, { ...result, frames }, attempt.expectedCount);
+        captures.current.set(attempt.id, pending);
+        void pending.then(() => captures.current.delete(attempt.id), () => captures.current.delete(attempt.id));
+      }
       if (current.current !== attempt) return;
       attempt.phase = 'review';
       retained.current.add(attempt.id);

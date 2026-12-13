@@ -62,7 +62,7 @@ import { STAGE_RANK_ENROLLMENT_VERSION } from './stage-rank-achievements.ts';
 import { DiaryNotesSheet } from './DiaryNotesSheet.tsx';
 import { NotebookScreen } from './NotebookScreen.tsx';
 import type { DiaryNoteScope } from './diary-notes.ts';
-import { compareDiaryDate, DEFAULT_HISTORY_FILTERS, frequentTrainingTitles, renameDiaryEntry, setDiaryDeleted } from './diary-history.ts';
+import { compareDiaryDate, DEFAULT_HISTORY_FILTERS, frequentTrainingTitles, previousPersonalSeriesAverage, renameDiaryEntry, setDiaryDeleted } from './diary-history.ts';
 import { finishTrainingTime, hasTrainingShots, recordTrainingShot, resetEmptyTrainingTime, startTrainingTime, stopTrainingTime } from './training-time.ts';
 import { equipmentSnapshot, loadEquipment } from './equipment.ts';
 import { PhysicalArrowPicker } from './PhysicalArrowPicker.tsx';
@@ -89,7 +89,7 @@ import { GroupLeaderboard } from './GroupLeaderboard.tsx';
 import { RoomHelp, RoomHelpButton } from './RoomHelp.tsx';
 import type { Diary, DiaryEntry } from './persistence.ts';
 import { advanceSeries, appendShot, applyConditions, attachProgressBaseline, bindTechnique, completePractice, currentSeries, deleteRound, deleteSeries,
-  emptyPractice, findSeries, isRoundFull, removeShot, replaceShot, resumePractice,
+  emptyPractice, findSeries, isRoundFull, newPracticeWithTarget, removeShot, replaceShot, resumePractice,
   startRound, usedArrowNumbers } from './practice.ts';
 import type { Practice } from './practice.ts';
 import type { Shot } from './target.ts';
@@ -105,7 +105,7 @@ import type { VisionSnapshot } from './vision/commit.ts';
 import { HitReview } from './vision/HitReview.tsx';
 import { useVisionAccess } from './vision/useVisionAccess.ts';
 import { VisionDiagnosticsSettings } from './vision/VisionDiagnosticsSettings.tsx';
-import { confirmVisionDiagnostics, diagnosticConsent } from './vision/diagnostics.ts';
+import { confirmVisionDiagnostics, diagnosticConsent, syncVisionDiary } from './vision/diagnostics.ts';
 import './style.css';
 import './interaction-motion.css';
 
@@ -241,6 +241,7 @@ function App() {
   const [quickNote, setQuickNote] = useState(false);
   const [memoSnapshot, setMemoSnapshot] = useState<TechniqueSelection | null>(null);
 
+  useEffect(() => { if (diaryRef.current) void syncVisionDiary(diaryRef.current); }, []);
   useEffect(() => {
     const pending = new AbortController();
     enableOffline(pending.signal).then(() => {
@@ -295,6 +296,7 @@ function App() {
           known.has(`${grant.id}:${grant.scope}`) ? grant : { ...grant, noticeMoment,
             ...(!showAchievementNotices ? { notifiedAt: new Date().toISOString() } : {}) }) } };
       await saveDiary(next, previous);
+      void syncVisionDiary(next, previous);
       diaryRef.current = next;
       setState({ diary: next, error: '' });
       if (removingEvidence) {
@@ -604,7 +606,10 @@ function App() {
         ...candidate, paused: true,
         ...(candidate.trainingTime ? { trainingTime: stopTrainingTime(candidate.trainingTime, Date.parse(startedAt)) } : {}),
       } : candidate) : previous.entries;
-      const draft = { ...previous, achievementLedger, lastSetup: trainingSetup(next), entries: [...existing, item] };
+      const newEntry = {
+        ...item, practice: newPracticeWithTarget(item.practice, previousPersonalSeriesAverage(previous, !roomSetup && !demoMode)),
+      };
+      const draft = { ...previous, achievementLedger, lastSetup: trainingSetup(next), entries: [...existing, newEntry] };
       if (roomSetup) draft.groupSeries = [...(previous.groupSeries ?? []), { ...newGroupSeriesJournal(roomSetup.roomId, roomSetup.entryId, item.practice, { tableV2: roomSetup.tableV2, category: preferences.rankCategory }), trainingId: id }];
       return tournament ? linkTournamentSession(draft, tournament, id) : draft;
     })) return false;
@@ -783,9 +788,16 @@ function App() {
   const roundFull = isRoundFull(practice);
   const canAppend = !seriesEditor && !!entry && !past && !completed && !(practice.roundRule.unit === 'arrows' && roundFull);
   const canInput = !pendingShot && (editing !== null || canAppend);
-  const visionContext = useMemo(() => visionAccess && preferences.visionExperiment && page === 'training' &&
-    canAppend && !editing && !pendingShot && entry && state.diary ? visionSnapshot(state.diary, entry) : null,
-  [visionAccess, preferences.visionExperiment, page, canAppend, editing, pendingShot, entry, state.diary]);
+  const initialTargetCount = series.initialTargetCount;
+  const visionContext = useMemo(() => {
+    if (!visionAccess || !preferences.visionExperiment || page !== 'training' ||
+        !canAppend || editing || pendingShot || !entry || !state.diary) return null;
+    const snapshot = visionSnapshot(state.diary, entry);
+    if (!snapshot || initialTargetCount === undefined || series.shots.length ||
+        roomJournal || entry.groupRoomName || entry.groupRoomHistory || !snapshot.capacity) return snapshot;
+    return { ...snapshot, expectedCount: Math.min(initialTargetCount, snapshot.capacity) };
+  }, [visionAccess, preferences.visionExperiment, page, canAppend, editing, pendingShot, entry, state.diary,
+    initialTargetCount, series.shots.length, roomJournal]);
   const visibleVision = visionReview && visionReview.revision === visionContext?.revision ? visionReview : null;
   useLayoutEffect(() => {
     if (visionReview && !visibleVision) setVisionReview(null);
@@ -866,12 +878,15 @@ function App() {
 
   function cleanSeriesMotion(index: number, savedShots: readonly Shot[]): CleanSeriesMotion | undefined {
     const arrows = index + 1;
-    if (!sessionId || preferences.celebrationEffects === false || !canPlayTrainingMotion() || arrows !== shotStripCapacity(arrows, previousVolume)
+    const capacity = shotStripCapacity(arrows, previousVolume, initialTargetCount);
+    const target = initialTargetCount !== undefined && arrows <= initialTargetCount ? Math.min(initialTargetCount, capacity) : capacity;
+    if (!sessionId || preferences.celebrationEffects === false || !canPlayTrainingMotion() || arrows !== target
       || !savedShots.slice(0, arrows).every(shot => shot.points === 10)) return;
     const key = `${sessionId}:${series.id}`;
     if (arrows <= (cleanSeriesMilestones.current.get(key) ?? 0)) return;
     cleanSeriesMilestones.current.set(key, arrows);
-    return arrows === shotStripCapacity(0, previousVolume) ? 'jump' : 'glint';
+    const emptyCapacity = shotStripCapacity(0, previousVolume, initialTargetCount);
+    return arrows === Math.min(initialTargetCount ?? emptyCapacity, emptyCapacity) ? 'jump' : 'glint';
   }
 
   async function mark(shot: Shot, screenPoint?: { x: number; y: number }) {
@@ -1656,7 +1671,7 @@ function App() {
       roundShots={roundShown} seriesShots={shots} onRound={() => openPicker('round')} onSeries={() => openPicker('series')}
       roundRank={currentRanks && <RankTag rank={currentRanks.round} testId="rank-round" onOpen={() => setRankScope({ kind: 'round', id: round.id })} />}
       seriesRank={currentRanks && <RankTag rank={currentRanks.series} testId="rank-series" onOpen={() => setRankScope({ kind: 'series', id: series.id })} />} />}
-    <TrainingShotStrip key={series.id} shots={shots} previousVolume={previousVolume} selected={editing?.index ?? null}
+    <TrainingShotStrip key={series.id} shots={shots} previousVolume={previousVolume} initialTargetCount={initialTargetCount} selected={editing?.index ?? null}
       flyingShots={showTrainingMotion && preferences.scoreFlight !== false ? flyingShots : undefined}
       entering={!editing && canAppend ? shots.length : null} onPick={chooseShot}
       feedback={activeShotFeedback} direction={seriesTransition?.id === series.id ? seriesTransition.direction : undefined}
@@ -1692,10 +1707,11 @@ function App() {
       </button>}
       undoEnabled={!pendingShot && (seriesEditor ? dirty : editing !== null || (!completed && !past && shots.length > 0))} onUndo={undo} />
     {visionAccess && visibleVision && <HitReview access={visionAccess} snapshot={visibleVision} onClose={() => setVisionReview(null)}
-      onSave={async (marks, active) => {
+      onDiscard={(marks, rejected) => { if (visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks, rejected, 'abandoned'); }}
+      onSave={async (marks, active, rejected) => {
         const result = await commitVisionReview(visibleVision, marks, writeDiary, () => diaryRef.current, active);
         if (result === 'saved') {
-          if (visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks);
+          if (visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks, rejected);
           if (preferences.haptics) performTrainingHaptic();
         }
         return result;

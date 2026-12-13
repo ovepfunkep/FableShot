@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { summarize } from './target.ts';
 import { scoreColor } from './score-appearance.ts';
@@ -104,13 +104,14 @@ export function TrainingSummary({ roundNumber, seriesNumber, roundShots, seriesS
   </section>;
 }
 
-export function shotStripCapacity(shots: number, previousVolume: number) {
-  const volume = Math.max(shots, previousVolume);
+export function shotStripCapacity(shots: number, previousVolume: number, initialTargetCount = 0) {
+  const volume = Math.max(shots, previousVolume, initialTargetCount);
   return volume > 6 ? 12 : volume > 3 ? 6 : 3;
 }
 
-export function TrainingShotStrip({ shots, previousVolume, selected, entering, onPick, feedback, direction, removing, flyingShots, review }: {
+export function TrainingShotStrip({ shots, previousVolume, initialTargetCount, selected, entering, onPick, feedback, direction, removing, flyingShots, review }: {
   shots: readonly (Shot | null)[]; previousVolume: number; selected: number | null; entering: number | null;
+  initialTargetCount?: number;
   onPick: (index: number) => void;
   feedback?: ShotMotionEvent;
   direction?: 'previous' | 'next';
@@ -121,11 +122,21 @@ export function TrainingShotStrip({ shots, previousVolume, selected, entering, o
   const { preferences } = useTrainingPreferences();
   const strip = useRef<HTMLDivElement>(null);
   const [fade, setFade] = useState({ left: false, right: false });
-  const capacity = shotStripCapacity(shots.length, previousVolume);
-  const cleanSeries = feedback?.index === capacity - 1 && shots.length === capacity ? feedback.cleanSeries : undefined;
-  const pageCount = Math.max(1, Math.ceil(shots.length / capacity));
+  const [visiblePage, setVisiblePage] = useState(0);
+  const capacity = shotStripCapacity(shots.length, previousVolume, initialTargetCount);
+  const recordedPages = Math.max(1, Math.ceil(shots.length / capacity));
+  const slotCount = initialTargetCount !== undefined && shots.length <= initialTargetCount
+    ? initialTargetCount : recordedPages * capacity;
+  const firstPageSize = Math.min(capacity, slotCount);
+  const cleanSeries = feedback?.index === firstPageSize - 1 && shots.length === firstPageSize ? feedback.cleanSeries : undefined;
+  const pageCount = Math.ceil(slotCount / capacity);
   const scrollable = pageCount > 1;
   const focusedPage = Math.floor((selected ?? Math.max(0, shots.length - 1)) / capacity);
+  // Keep recorded shots mounted and render only nearby pages of empty slots.
+  const emptyFrom = Math.min(pageCount, Math.max(recordedPages, visiblePage - 1));
+  const emptyTo = Math.min(pageCount, Math.max(emptyFrom, visiblePage + 2));
+  const pages = Array.from({ length: recordedPages }, (_, page) => page)
+    .concat(Array.from({ length: emptyTo - emptyFrom }, (_, page) => page + emptyFrom));
 
   function updateFade() {
     const list = strip.current;
@@ -133,6 +144,11 @@ export function TrainingShotStrip({ shots, previousVolume, selected, entering, o
     const left = list.scrollLeft > 1;
     const right = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
     setFade(previous => previous.left === left && previous.right === right ? previous : { left, right });
+    if (list.clientWidth) setVisiblePage(Math.round(list.scrollLeft / list.clientWidth));
+  }
+
+  function emptyPageSpace(count: number) {
+    return count > 0 && <div aria-hidden="true" style={{ flex: `0 0 ${100 * count}%` }} />;
   }
 
   useLayoutEffect(() => {
@@ -148,37 +164,41 @@ export function TrainingShotStrip({ shots, previousVolume, selected, entering, o
   return <div className="training-hit-strip training-series-motion" data-direction={direction}>
     <div className="arrow-panel" data-testid="arrow-panel">
       <div ref={strip} className={`arrow-list${scrollable ? ' arrow-list-scroll' : ''}`} onScroll={updateFade}>
-        {Array.from({ length: pageCount }, (_, page) => <ol key={page} className={`arrow-page arrow-page-${capacity}`}
-          data-clean-series={page === 0 ? cleanSeries : undefined}
-          aria-label={pageCount > 1 ? `Стрелы серии · ${page + 1}/${pageCount}` : 'Стрелы серии'}>
-          {Array.from({ length: capacity }, (_, slot) => {
-            const index = page * capacity + slot;
-            const shot = shots[index];
-            const proposed = review?.[index];
-            const marked = !!shot || !!proposed;
-            const number = shot?.physicalArrowNumber ?? proposed?.number;
-            const active = index === selected || index === entering;
-            const compact = capacity > 3;
-            const background = shot && !preferences.hideScores ? scoreColor(shot.points) : undefined;
-            const color = preferences.hideScores ? undefined : shot && (shot.points === 0 || (shot.points >= 3 && shot.points <= 4)) ? '#fff' : shot ? '#111811' : undefined;
-            const effect = shot && !feedback?.cleanSeries && index === feedback?.index ? feedback : undefined;
-            return <li key={index} data-shot-shifted={shot && removing !== undefined && index >= removing ? true : undefined}>
-              <button type="button" className={`arrow-slot${compact ? ' compact' : ''}${active ? ' arrow-entering' : ''}${marked ? ' arrow-entered' : ''}`}
-                data-score-flying={shot && flyingShots?.includes(shot) || undefined}
-                data-shot-slot={index} data-testid={`shot-${index + 1}`} data-score-ten={shot?.points === 10 && !preferences.hideScores || undefined} disabled={!marked} aria-pressed={index === selected}
-                aria-label={`Стрела ${index + 1}: ${shot ? preferences.hideScores ? 'отмечена' : shot.code : 'не отмечена'}${number !== undefined ? `, физическая стрела №${number}` : ''}${proposed ? `, ${proposed.status}` : ''}`} onClick={() => onPick(index)}>
-                <ShotFace key={effect?.id ?? 'static'} points={effect?.points} style={preferences.shotMotionStyle ?? DEFAULT_SHOT_MOTION_STYLE}
-                  background={background} color={color}>
-                  <span className="arrow-number" aria-hidden="true">{index + 1}</span>
-                  <span className="arrow-score">{shot ? preferences.hideScores ? '✓' : shot.code : '—'}</span>
-                  {number !== undefined && <small className="arrow-physical-number" aria-hidden="true">№{number}</small>}
-                  {proposed && <span className="vision-strip-state" aria-hidden="true">{proposed.symbol}</span>}
-                </ShotFace>
-              </button>
-            </li>;
-          })}
-          {page === 0 && cleanSeries && <CleanSeriesEffects key={feedback?.id} as="li" landing={cleanSeries === 'jump'} />}
-        </ol>)}
+        {pages.map(page => <Fragment key={page}>
+          {page === emptyFrom && emptyPageSpace(emptyFrom - recordedPages)}
+          <ol className={`arrow-page arrow-page-${capacity}`}
+            data-clean-series={page === 0 ? cleanSeries : undefined}
+            aria-label={pageCount > 1 ? `Стрелы серии · ${page + 1}/${pageCount}` : 'Стрелы серии'}>
+            {Array.from({ length: Math.min(capacity, slotCount - page * capacity) }, (_, slot) => {
+              const index = page * capacity + slot;
+              const shot = shots[index];
+              const proposed = review?.[index];
+              const marked = !!shot || !!proposed;
+              const number = shot?.physicalArrowNumber ?? proposed?.number;
+              const active = index === selected || index === entering;
+              const compact = capacity > 3;
+              const background = shot && !preferences.hideScores ? scoreColor(shot.points) : undefined;
+              const color = preferences.hideScores ? undefined : shot && (shot.points === 0 || (shot.points >= 3 && shot.points <= 4)) ? '#fff' : shot ? '#111811' : undefined;
+              const effect = shot && !feedback?.cleanSeries && index === feedback?.index ? feedback : undefined;
+              return <li key={index} data-shot-shifted={shot && removing !== undefined && index >= removing ? true : undefined}>
+                <button type="button" className={`arrow-slot${compact ? ' compact' : ''}${active ? ' arrow-entering' : ''}${marked ? ' arrow-entered' : ''}`}
+                  data-score-flying={shot && flyingShots?.includes(shot) || undefined}
+                  data-shot-slot={index} data-testid={`shot-${index + 1}`} data-score-ten={shot?.points === 10 && !preferences.hideScores || undefined} disabled={!marked} aria-pressed={index === selected}
+                  aria-label={`Стрела ${index + 1}: ${shot ? preferences.hideScores ? 'отмечена' : shot.code : 'не отмечена'}${number !== undefined ? `, физическая стрела №${number}` : ''}${proposed ? `, ${proposed.status}` : ''}`} onClick={() => onPick(index)}>
+                  <ShotFace key={effect?.id ?? 'static'} points={effect?.points} style={preferences.shotMotionStyle ?? DEFAULT_SHOT_MOTION_STYLE}
+                    background={background} color={color}>
+                    <span className="arrow-number" aria-hidden="true">{index + 1}</span>
+                    <span className="arrow-score">{shot ? preferences.hideScores ? '✓' : shot.code : '—'}</span>
+                    {number !== undefined && <small className="arrow-physical-number" aria-hidden="true">№{number}</small>}
+                    {proposed && <span className="vision-strip-state" aria-hidden="true">{proposed.symbol}</span>}
+                  </ShotFace>
+                </button>
+              </li>;
+            })}
+            {page === 0 && cleanSeries && <CleanSeriesEffects key={feedback?.id} as="li" landing={cleanSeries === 'jump'} />}
+          </ol>
+        </Fragment>)}
+        {emptyPageSpace(pageCount - (pages.at(-1)! + 1))}
       </div>
       {scrollable && fade.left && <span className="arrow-fade fade-left" aria-hidden="true" />}
       {scrollable && fade.right && <span className="arrow-fade fade-right" aria-hidden="true" />}

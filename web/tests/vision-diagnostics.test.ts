@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { unzipSync, strFromU8 } from 'fflate';
-import { diagnosticParts, diagnosticReview, diagnosticZip, fitDiagnosticCase, retainDiagnosticCases, DIAGNOSTIC_LIMITS, diagnosticConsent, copyDiagnosticFrame, observationCopy } from '../src/vision/diagnostics.ts';
+import { diagnosticActualSeries, diagnosticParts, diagnosticPredictions, diagnosticReview, diagnosticZip, fitDiagnosticCase, retainDiagnosticCases, DIAGNOSTIC_LIMITS, diagnosticConsent, copyDiagnosticFrame, observationCopy } from '../src/vision/diagnostics.ts';
 import type { DiagnosticCase } from '../src/vision/diagnostics.ts';
+import type { Diary } from '../src/persistence.ts';
+import { emptyPractice, currentSeries } from '../src/practice.ts';
+import { rejectedPredictions, createDraft, editDraft } from '../src/vision/review.ts';
 import type { DraftMark } from '../src/vision/review.ts';
 import { nativeAxisCapture, cam05Capture, sampleSession, sampleCache } from './vision-native-sample.ts';
 
@@ -113,4 +116,41 @@ test('review metadata exceeding the case limit discards only older attempts or f
   assert.equal(saved.review, review);
   assert.throws(() => fitDiagnosticCase({ ...saved, review: [{ ...review[0], markId: 'x'.repeat(1024 * 1024) }] }), /6 МБ/);
   assert.equal(item.attempts.length, 2);
+});
+
+test('diagnostic actual scores follow the identified diary series, without exporting private links or arrow numbers', async () => {
+  const practice = emptyPractice();
+  const { round, series } = currentSeries(practice)!;
+  const privateLink = { entryId: crypto.randomUUID(), roundId: round.id, seriesId: series.id, token: crypto.randomUUID() };
+  const makeDiary = (points: number[]) => ({entries:[{id:privateLink.entryId,practice:{...practice,rounds:[{...round,series:[{...series,
+    shots:points.map(p=>({point:{x:.15,y:0},points:p,code:String(p),physicalArrowNumber:7}))}]}]}}]}) as unknown as Diary;
+  const first = diagnosticActualSeries(makeDiary([8,8,9]),privateLink);
+  const revised = diagnosticActualSeries(makeDiary([9,9,9]),privateLink);
+  assert.equal(first.total,25);
+  assert.equal(revised.total,27);
+  assert.deepEqual(revised.shots,[{points:9,code:'9'},{points:9,code:'9'},{points:9,code:'9'}]);
+  assert.equal(diagnosticActualSeries(makeDiary([]),privateLink).status,'empty');
+  assert.equal(diagnosticActualSeries({entries:[]} as unknown as Diary,privateLink).status,'removed');
+  const item:DiagnosticCase={...data('actual',100), localSeries:privateLink,actualSeries:revised,reviewStatus:'abandoned',
+    rejectedPredictions:[{sessionId:sampleSession,trackId:'false-hit'}]};
+  const archive=unzipSync(await diagnosticZip([item],1,1));
+  const raw=strFromU8(archive['cases/actual/case.json']);
+  assert.ok(!raw.includes(privateLink.entryId)&&!raw.includes(privateLink.token)&&!raw.includes('physicalArrowNumber'));
+  const parsed=JSON.parse(raw);
+  assert.deepEqual(parsed.actualSeries,revised);
+  assert.equal(parsed.reviewStatus,'abandoned');
+  assert.deepEqual(parsed.rejectedPredictions,item.rejectedPredictions);
+});
+
+test('deleting a machine proposal is distinct from a confirmed miss and undo restores the rejection state',()=>{
+  const capture=cam05Capture();
+  const original=createDraft(capture,spec);
+  assert.deepEqual(diagnosticPredictions(capture,spec).map(mark=>mark.points),[10,null,null]);
+  const id=original.order[0];
+  const deleted=editDraft(original,{type:'delete',id},spec);
+  assert.deepEqual(rejectedPredictions(deleted),[{sessionId:capture.sessionId,trackId:capture.tracks[0].id}]);
+  assert.deepEqual(rejectedPredictions(editDraft(deleted,{type:'undo'},spec)),[]);
+  const miss=editDraft(original,{type:'miss',id},spec);
+  assert.deepEqual(rejectedPredictions(miss),[]);
+  assert.equal(miss.edits.size,1);
 });

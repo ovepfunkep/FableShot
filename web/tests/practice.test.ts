@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ROUND_LIMIT, advanceSeries, appendShot, completePractice, currentSeries, deleteRound, deleteSeries,
-  emptyPractice, findSeries, removeShot, replaceShot, resumePractice, roundShots, startRound, applyConditions, isRoundFull,
+  emptyPractice, findSeries, newPracticeWithTarget, removeShot, replaceShot, resumePractice, roundShots, startRound, applyConditions, isRoundFull,
   preparePracticeConditionsCorrection,
 } from '../src/practice.ts';
 import type { Practice } from '../src/practice.ts';
-import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
+import { DEFAULT_CONDITIONS, MAX_SERIES_ARROWS } from '../src/conditions.ts';
 import { scoreOutline } from '../src/score-appearance.ts';
 
 import { DEFAULT_LENS_SHAFT_GUIDE, DEFAULT_PREFERENCES } from '../src/preferences.ts';
@@ -18,6 +18,32 @@ const nine = { point: { x: .17, y: 0 }, points: 9, code: '9' };
 const ten = { point: { x: 0, y: 0 }, points: 10, code: '10' };
 const miss = { point: null, points: 0, code: 'M' };
 const savedAt = '2026-11-11T10:00:00.000Z';
+
+test('series target keeps the default without history and uses the existing arrow capacities', () => {
+  const practice = emptyPractice();
+  assert.equal(newPracticeWithTarget(practice, undefined), practice);
+  const shortRound = applyConditions(practice, DEFAULT_CONDITIONS, { unit: 'arrows', limit: 2 });
+  const targeted = newPracticeWithTarget(shortRound, 6);
+  assert.equal(currentSeries(targeted)!.series.initialTargetCount, 2);
+  assert.deepEqual(currentSeries(targeted)!.series.shots, []);
+  assert.equal(isDiary({ version: 1, entries: [{ id: 'targeted', startedAt: savedAt, practice: targeted }] }), true);
+  const unlimited = applyConditions(practice, DEFAULT_CONDITIONS, { unit: 'unlimited', limit: null });
+  assert.equal(currentSeries(newPracticeWithTarget(unlimited, MAX_SERIES_ARROWS + 1))!.series.initialTargetCount,
+    MAX_SERIES_ARROWS);
+});
+
+test('resuming a training keeps its original target and actual shots', () => {
+  const first = newPracticeWithTarget(emptyPractice(), 6);
+  assert.equal(newPracticeWithTarget(resumePractice(first), 8), first);
+  const active = appendShot(first, miss);
+  const resumed = resumePractice(completePractice(active, savedAt));
+  assert.equal(newPracticeWithTarget(resumed, 8), resumed);
+  assert.equal(resumed.rounds[0].series[0].initialTargetCount, 6);
+  assert.deepEqual(resumed.rounds[0].series[0].shots, [miss]);
+  assert.equal(currentSeries(advanceSeries(active))!.series.initialTargetCount, undefined);
+  const legacy = appendShot(emptyPractice(), ten);
+  assert.equal(newPracticeWithTarget(legacy, 8), legacy);
+});
 
 test('a ten has a separate outline color alongside nines', () => {
   const paint = scoreOutline([nine, nine, nine, ten], true);

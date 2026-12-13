@@ -91,12 +91,14 @@ function isLegacyPractice(value: unknown): value is LegacyPractice {
 
 function isSeries(value: unknown, legacy = false): value is Series {
   if (value === null || typeof value !== 'object') return false;
-  const { id, shots, conditions, plannedCount } = value as Partial<Series>;
+  const { id, shots, conditions, plannedCount, initialTargetCount } = value as Partial<Series>;
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 ||
     !Array.isArray(shots) || shots.length > (legacy ? ROUND_LIMIT : MAX_SERIES_ARROWS) ||
     !Array.from(shots).every(isShot)) return false;
   if (legacy) return true;
   if (plannedCount !== undefined && (!Number.isSafeInteger(plannedCount) || plannedCount < Math.max(3, shots.length) || plannedCount > MAX_SERIES_ARROWS)) return false;
+  if (initialTargetCount !== undefined && (!Number.isSafeInteger(initialTargetCount) ||
+      initialTargetCount < 1 || initialTargetCount > MAX_SERIES_ARROWS)) return false;
   if (!isConditions(conditions)) return false;
   const used = new Set<number>();
   const target = { profileId: conditions.targetProfileId, diameterMm: conditions.targetDiameterMm,

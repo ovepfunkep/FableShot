@@ -9,7 +9,7 @@ import type { PracticeDisplay } from './practice-ui-settings.ts';
 import type { ProgressBaseline } from './progress-scoring.ts';
 import { progressConditionKey } from './progress-scoring.ts';
 
-export type Series = { id: number; shots: Shot[]; conditions: Conditions; plannedCount?: number; progressBaselineId?: number };
+export type Series = { id: number; shots: Shot[]; conditions: Conditions; plannedCount?: number; initialTargetCount?: number; progressBaselineId?: number };
 export type Round = { id: number; series: Series[] };
 export type TechniqueUse = { seriesId: number; arrowsBefore: number | null; selection: TechniqueSelection };
 export type Practice = { rounds: Round[]; savedAt: string | null; nextId: number; roundRule: RoundRule; numberedArrows?: boolean | null; techniqueUses?: TechniqueUse[]; techniqueReflections?: TechniqueReflections; progressBaselines?: Record<string, ProgressBaseline> } & PracticeDisplay;
@@ -56,6 +56,17 @@ export function currentSeries(practice: Practice): { round: Round; series: Serie
   const round = practice.rounds.at(-1);
   const series = round?.series.at(-1);
   return round && series ? { round, series } : null;
+}
+
+export function newPracticeWithTarget(practice: Practice, average: number | undefined): Practice {
+  const current = currentSeries(practice);
+  if (average === undefined || !Number.isSafeInteger(average) || average < 1 ||
+      !current || practice.savedAt !== null || practice.rounds.length !== 1 ||
+      current.round.series.length !== 1 || current.series.shots.length ||
+      current.series.plannedCount !== undefined || current.series.initialTargetCount !== undefined) return practice;
+  const capacity = practice.roundRule.unit === 'arrows' ? practice.roundRule.limit! : MAX_SERIES_ARROWS;
+  const initialTargetCount = Math.min(average, capacity, MAX_SERIES_ARROWS);
+  return { ...practice, rounds: [{ ...current.round, series: [{ ...current.series, initialTargetCount }] }] };
 }
 
 export function findSeries(practice: Practice, id: number): { round: Round; series: Series } | null {

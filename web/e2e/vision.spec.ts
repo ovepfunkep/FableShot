@@ -70,7 +70,7 @@ async function openReview(page: Page) {
   await expect(review).toContainText('Синтетический пример');
   await expect(review.getByTestId('vision-camera-preview').getByRole('img')).toBeVisible();
   await review.getByRole('button', { name: 'Проверить найденные' }).click();
-  await expect(review.getByRole('heading', { name: 'Проверка попаданий' })).toBeVisible();
+  await expect(review.getByRole('heading', { name: 'Стрела 1 из 3' })).toBeVisible();
   return review;
 }
 
@@ -81,19 +81,22 @@ test('developer replay corrects 27 to 28 on the selected rotated frame and commi
   const practice = original.entries[0].practice;
   const review = await openReview(page);
   await expect(review.getByTestId('vision-score')).toHaveText('27/30');
-  await review.getByTestId('shot-1').click();
   await expect(review.getByRole('heading', { name: 'Стрела 1 из 3' })).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Исправить', exact: true })).toBeVisible();
   await review.getByRole('button', { name: 'Подтвердить', exact: true }).click();
   await expect(review.getByTestId('shot-2')).toHaveAttribute('aria-pressed', 'true');
-  await review.getByTestId('shot-3').click();
+  await review.getByRole('button', { name: 'Подтвердить', exact: true }).click();
+  await expect(review.getByTestId('shot-3')).toHaveAttribute('aria-pressed', 'true');
   await review.getByRole('button', { name: 'Кадр', exact: true }).click();
   await expect(review.getByRole('combobox', { name: 'Ракурс' })).toHaveValue('turned');
   await review.getByRole('button', { name: 'Весь кадр' }).click();
+  await review.getByRole('button', { name: 'Исправить', exact: true }).click();
   const image = (await review.getByRole('img', { name: 'Кадр мишени' }).boundingBox())!;
   await page.mouse.click(image.x + image.width * 220 / 520, image.y + image.height / 2);
   await expect(review.getByTestId('vision-score')).toHaveText('28/30');
   expect(await readDiary(page)).toEqual(original);
-  await review.getByRole('button', { name: 'К обзору серии', exact: true }).last().click();
+  await review.getByRole('button', { name: 'Далее', exact: true }).click();
+  await expect(review.getByRole('heading', { name: 'Проверка попаданий' })).toBeVisible();
   await review.getByTestId('vision-save').evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
   await expect(review).toHaveCount(0);
   await expect(page.getByTestId('series-score')).toHaveText('28/30');
@@ -114,6 +117,7 @@ test('hidden scores, edit and replay stay local to the draft until Back', async 
   await expect(review.getByTestId('shot-1').locator('.arrow-score')).toHaveText('✓');
   await review.getByTestId('shot-1').click();
   await review.getByRole('button', { name: 'Мишень', exact: true }).click();
+  await review.getByRole('button', { name: 'Исправить', exact: true }).click();
   const target = await review.getByTestId('target').boundingBox();
   await page.mouse.move(target!.x + target!.width / 2, target!.y + target!.height / 2);
   await page.mouse.down();
@@ -123,6 +127,7 @@ test('hidden scores, edit and replay stay local to the draft until Back', async 
   await review.getByTestId('shot-2').click();
   await review.getByRole('button', { name: 'Действия серии', exact: true }).click();
   await review.getByRole('button', { name: 'Удалить попадание' }).click();
+  await review.getByRole('button', { name: 'К обзору серии', exact: true }).last().click();
   await expect(review.getByTestId('vision-save')).toContainText('Короткая серия');
   await review.getByRole('button', { name: '+ Добавить попадание', exact: true }).click();
   const image = (await review.getByRole('img', { name: 'Кадр мишени' }).boundingBox())!;
@@ -138,6 +143,7 @@ test('hidden scores, edit and replay stay local to the draft until Back', async 
   await review.getByRole('button', { name: 'Проверить найденные' }).click();
   await expect(review.getByTestId('shot-1')).toHaveAccessibleName(/проверена/);
   await expect(review.getByTestId('shot-2')).toHaveAccessibleName(/спорная/);
+  await review.getByRole('button', { name: 'К обзору серии', exact: true }).last().click();
   await expect(review.getByTestId('vision-save')).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(review).toHaveCount(0);
@@ -181,6 +187,7 @@ test('a failed journal transaction keeps the draft open and permits a single ret
       return transaction.call(this, storeNames, mode, options);
     };
   });
+  for (let i = 0; i < 3; i++) await review.getByRole('button', { name: 'Подтвердить', exact: true }).click();
   const save = review.getByTestId('vision-save');
   await save.click();
   await expect(review.getByRole('alert')).toContainText('Дневник не подтвердил запись');
@@ -245,12 +252,16 @@ test('CAM-05 review shows a conditional range and a standalone contact on the ca
   await cameraComplete(page);
   const photo = review.getByRole('img', { name: 'Кадр мишени' });
   await expect(photo).toHaveAttribute('src', /\/capture\.png$/);
+  await expect(review.getByRole('heading', { name: 'Стрела 1 из 3' })).toBeVisible();
+  await expect(review.getByText('10 очков', { exact: true })).toBeVisible();
+  await review.getByRole('button', { name: 'Весь кадр' }).click();
   await expect(review.getByRole('img', { name: 'Видимый контакт без привязки' })).toBeVisible();
   await expect(review.locator('.vision-photo-mark:not(.vision-unassigned-mark)')).toHaveCount(1);
   await expect(review.getByTestId('shot-4')).toHaveCount(0);
   await review.getByTestId('shot-2').click();
   await expect(review.getByText('Место перекрытия · возможные очки 8–9')).toBeVisible();
   await expect(review.getByRole('button', { name: 'Подтвердить' })).toBeDisabled();
+  await review.getByRole('button', { name: 'Исправить', exact: true }).click();
   await photo.evaluate((img: HTMLImageElement) => img.decode());
   const image = (await photo.boundingBox())!;
   await page.mouse.click(image.x + image.width * .55, image.y + image.height * .55);
@@ -406,6 +417,7 @@ test('a native axis requires manual placement on the registered photo before sho
   await review.getByTestId('shot-1').click();
   await expect(review.getByRole('img', { name: 'Предполагаемая ось древка' })).toBeVisible();
   await expect(review.getByRole('button', { name: 'Подтвердить', exact: true })).toBeDisabled();
+  await review.getByRole('button', { name: 'Исправить', exact: true }).click();
   const photo = (await review.getByRole('img', { name: 'Кадр мишени' }).boundingBox())!;
   await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2);
   await review.getByRole('button', { name: 'Далее', exact: true }).click();
@@ -414,4 +426,78 @@ test('a native axis requires manual placement on the registered photo before sho
   await review.getByRole('button', { name: 'Записать короткую серию · 1 стрелу' }).click();
   await expect(review).toHaveCount(0);
   expect(currentSeries((await readDiary(page)).entries[0].practice)!.series.shots).toHaveLength(1);
+});
+
+test('guided CAM-05 opens before diagnostic copy and records later manual diary scores', async ({ page }) => {
+  const sample = cam05Capture(sampleSession, '42');
+  const observation = sample.observations[0];
+  const candidates = [{x: .25,y:0},{x:0,y:.25},{x:-.15,y:0}].map((point, index) => {
+    const contact = { x: 320.5 + 180 * point.y, y: 239.5 - 180 * point.x };
+    return { ...observation.candidates[0], id: 'hit-' + index, point,
+      axis: [{ x: contact.x + 80, y: contact.y + 70 }, contact] as const,
+      cam05: { ...observation.candidates[0].cam05!, contact, scoreRange: [index === 2 ? 9 : 8,index === 2 ? 9 : 8] as const } };
+  });
+  const capture = { ...sample,
+    observations: [{ ...observation, engineVersion: 'cam05-reference/1.0.0', candidates,
+      cam05: { ...observation.cam05!, test: false, scoringEligible: true, unassigned: [] } }],
+    tracks: candidates.map((candidate,index) => ({ ...sample.tracks[0], id: 'track-' + index, point: candidate.point,
+      observations: [{ frameId: observation.frameId, candidateId: candidate.id }] })) };
+  await enableMockCamera(page, capture);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = 440; canvas.height = 580;
+    canvas.getContext('2d')!.fillRect(0,0,440,580);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  let diagnosticFetch = false;
+  await page.route('**/_capacitor_file_/**/capture.png', async route => {
+    if (route.request().resourceType() === 'fetch') { diagnosticFetch = true; await wait; }
+    await route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') });
+  });
+  const diagnosticsPath = '/src/vision/diagnostics.ts';
+  await page.evaluate(async path => (await import(path)).setDiagnosticConsent(true), diagnosticsPath);
+  const review = page.getByTestId('vision-dialog');
+  try {
+    await page.getByTestId('vision-open').click();
+    await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+    await cameraEvent(page, { kind:'finish-request', cam05:{frameId:'capture-42',requestId:'42',test:false} });
+    await expect(review.getByRole('heading',{name:'Стрела 1 из 3'})).toBeVisible({timeout:2000});
+    await expect.poll(() => diagnosticFetch).toBe(true);
+    await expect(review.getByText('8 очков',{exact:true})).toBeVisible();
+    await review.getByRole('button',{name:'Подтвердить',exact:true}).click();
+    await expect(review.getByRole('heading',{name:'Стрела 2 из 3'})).toBeVisible();
+  } finally { release(); }
+  await review.getByRole('button',{name:'Исправить',exact:true}).click();
+  await review.getByRole('button',{name:'Мишень',exact:true}).click();
+  const target = (await review.getByTestId('target').boundingBox())!;
+  await page.mouse.click(target.x+target.width/2+Math.min(target.width,target.height)*.44*.15,target.y+target.height/2);
+  await expect(review.getByText('9 очков',{exact:true})).toBeVisible();
+  await review.getByRole('button',{name:'Далее',exact:true}).click();
+  await expect(review.getByRole('heading',{name:'Стрела 3 из 3'})).toBeVisible();
+  await review.getByRole('button',{name:'Исправить',exact:true}).click();
+  await review.getByRole('button',{name:'Лишнее попадание',exact:true}).click();
+  await expect(review.getByRole('heading',{name:'Проверка попаданий'})).toBeVisible();
+  await review.getByRole('button',{name:'Вернуться к тренировке',exact:true}).click();
+  await expect(review).toHaveCount(0);
+  for(let i=0;i<3;i++){
+    const board=(await page.getByTestId('target').boundingBox())!;
+    await page.mouse.click(board.x+board.width/2+Math.min(board.width,board.height)*.44*.15,board.y+board.height/2);
+    await expect.poll(async()=>currentSeries((await readDiary(page)).entries[0].practice)!.series.shots.length).toBe(i+1);
+  }
+  expect(currentSeries((await readDiary(page)).entries[0].practice)!.series.shots.map(shot=>shot.points)).toEqual([9,9,9]);
+  const saved = await page.evaluate(async path => {
+    const { readDiagnosticCases } = await import(path);
+    const cases=await readDiagnosticCases();
+    const item=cases[0];
+    return { predictions: item.attempts[0].predictions.map((p: {points:number|null})=>p.points),
+      review: item.review.map((r: {label:string;points:number|null;coordinateSource:string})=>({label:r.label,points:r.points,coordinateSource:r.coordinateSource})),
+      reviewStatus:item.reviewStatus, rejected:item.rejectedPredictions, actual:item.actualSeries };
+  }, diagnosticsPath);
+  expect(saved.predictions).toEqual([8,8,9]);
+  expect(saved.review).toEqual([{label:'accepted-prediction',points:8,coordinateSource:'prediction'},
+    {label:'user-corrected',points:9,coordinateSource:'target'}]);
+  expect(saved.reviewStatus).toBe('abandoned');
+  expect(saved.rejected).toEqual([expect.objectContaining({trackId:'track-2'})]);
+  expect(saved.actual).toMatchObject({source:'diary',status:'recorded',count:3,total:27,shots:[{points:9},{points:9},{points:9}]});
 });

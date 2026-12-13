@@ -30,7 +30,10 @@
 .vision-quiet:disabled { opacity: .45; }
 .vision-single-info { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .vision-single-label { flex: 1; text-align: center; display: grid; gap: 4px; }
-.vision-single-label strong { font-size: 1rem; }
+.vision-single-label strong { font-size: 1.2rem; }
+.vision-decision { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.vision-secondary { min-height: 52px; border: 1px solid var(--edge); border-radius: 14px; padding: 8px 10px; background: var(--raised); color: inherit; font-size: .92rem; font-weight: 650; }
+.vision-secondary:disabled { opacity: .45; }
 .vision-single-label small, .vision-message { font-size: .76rem; color: var(--muted); margin: 0; }
 .vision-message[role=alert] { color: var(--danger, #e59b82); }
 .vision-frame { position: relative; overflow: hidden; background: var(--raised); }

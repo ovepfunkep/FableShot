@@ -1,11 +1,52 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_HISTORY_FILTERS, calendarPeriodRange, entryCalendarDate, filterDiary, historyFilterOptions, homeActivityCounts, setDiaryDeleted } from '../src/diary-history.ts';
+import { DEFAULT_HISTORY_FILTERS, calendarPeriodRange, entryCalendarDate, filterDiary, historyFilterOptions, homeActivityCounts, previousPersonalSeriesAverage, setDiaryDeleted } from '../src/diary-history.ts';
 import { appendShot, emptyPractice } from '../src/practice.ts';
+import { newGroupSeriesJournal } from '../src/group-series.ts';
 import type { DiaryEntry } from '../src/persistence.ts';
 
 const entry = (id: string, date: string) => ({ id, startedAt: date, title: `Занятие ${id}`,
   practice: { ...emptyPractice(), savedAt: '2026-11-11T10:00:00Z' } });
+
+function countedTraining(id: string, savedAt: string, counts: number[]): DiaryEntry {
+  const practice = emptyPractice();
+  const [round] = practice.rounds;
+  const [series] = round.series;
+  return { id, startedAt: savedAt, practice: { ...practice, savedAt, nextId: series.id + counts.length,
+    rounds: [{ ...round, series: counts.map((count, index) => ({
+      ...series, id: series.id + index, plannedCount: Math.max(12, count),
+      shots: Array.from({ length: count }, () => ({ point: null, points: 0, code: 'M' })),
+    })) }] } };
+}
+
+test('the most recently finished personal training supplies the rounded actual count, ignoring empty series', () => {
+  const old = countedTraining('old', '2026-11-10T10:00:00Z', [2]);
+  const previous = countedTraining('previous', '2026-11-11T10:00:00Z', [6, 6, 5, 6, 6, 6, 0]);
+  old.startedAt = '2026-11-09T10:00:00Z';
+  previous.startedAt = '2026-11-08T10:00:00Z';
+  assert.equal(previousPersonalSeriesAverage({ version: 1, entries: [previous, old] }), 6);
+  assert.equal(previousPersonalSeriesAverage({ version: 1, entries: [old] }), 2);
+});
+
+test('unfinished, deleted, empty, demo and group entries do not supply a personal target', () => {
+  const latest = '2026-11-12T10:00:00Z';
+  const group = countedTraining('group-journal-only', latest, [7]);
+  const draft = countedTraining('draft', latest, [7]);
+  const activeDiary = { version: 1 as const, entries: [
+    { ...draft, practice: { ...draft.practice, savedAt: null }, paused: true },
+    { ...countedTraining('deleted', latest, [7]), deletedAt: latest },
+    { ...countedTraining('named-group', latest, [7]), groupRoomName: 'Клуб' },
+    countedTraining('empty', latest, [0]), countedTraining('demo-example', latest, [7]),
+    countedTraining('pilot', latest, [7]), group,
+  ], groupSeries: [{ ...newGroupSeriesJournal('room', 'member', { ...group.practice, savedAt: null }), trainingId: group.id }] };
+  assert.equal(previousPersonalSeriesAverage(activeDiary), undefined);
+  const personal = countedTraining('personal', '2026-11-11T10:00:00Z', [4]);
+  const ownDiary = { ...activeDiary, entries: [...activeDiary.entries, personal] };
+  assert.equal(previousPersonalSeriesAverage(ownDiary), 4);
+  assert.equal(previousPersonalSeriesAverage(ownDiary, false), undefined);
+  // The account with no personal history cannot inherit the other diary's target.
+  assert.equal(previousPersonalSeriesAverage({ version: 1, entries: [] }), undefined);
+});
 test('history sorts known dates newest first, puts unknown dates last and filters search/dates/trash', () => {
   const entries = [entry('old', '2025-01-02T10:00:00Z'), entry('unknown', ''), entry('new', '2026-11-11T10:00:00Z')];
   assert.deepEqual(filterDiary(entries, DEFAULT_HISTORY_FILTERS).map(entry => entry.id), ['new', 'old', 'unknown']);

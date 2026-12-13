@@ -2,7 +2,10 @@ import { zipSync, strToU8 } from 'fflate';
 import { localFrameUrl } from './adapter.ts';
 import type { VisionResult, FrameObservation, Track, Cam05Resolution } from './contracts.ts';
 import type { VisionSnapshot } from './commit.ts';
-import type { DraftMark } from './review.ts';
+import type { DraftMark, RejectedPrediction } from './review.ts';
+import type { Diary } from '../persistence.ts';
+import { targetSpecForConditions } from '../conditions.ts';
+import { markTargetPoint } from '../target.ts';
 import { reviewShot } from './review.ts';
 
 export const DIAGNOSTIC_LIMITS = { bytes: 150 * 1024 * 1024, caseBytes: 6 * 1024 * 1024,
@@ -18,12 +21,20 @@ type SavedFrame = { frameId: string; jpeg: Blob; png?: never } | { frameId: stri
 const frameBlob = (frame: SavedFrame) => frame.png ?? frame.jpeg;
 const frameExtension = (frame: SavedFrame) => frame.png ? 'png' : 'jpg';
 type AttemptData = { sessionId: string; expectedCount: number; observations: FrameObservation[]; tracks: Track[];
+  predictions?: { trackId: string; points: number | null; code: string | null }[];
   frames: SavedFrame[]; missingFrames: number; frameError?: 'size_limit' | 'invalid_png' | 'read_failed' };
 type ReviewData = { markId: string; point: DraftMark['point']; miss: boolean; frame: DraftMark['frame'];
   prediction: { sessionId: string; trackId: string } | null; label: 'accepted-prediction' | 'user-corrected' | 'user-added';
-  points: number | null; code: string | null };
+  points: number | null; code: string | null;
+  coordinateSource?: 'prediction' | 'photo' | 'target' | 'miss' | 'unspecified' };
+// The diary link is stored only in local IndexedDB, never in the diagnostic export.
+export type DiagnosticSeriesLink = Pick<VisionSnapshot, 'entryId' | 'roundId' | 'seriesId'> & { token: string };
+export type DiagnosticActualSeries = { source: 'diary'; status: 'recorded' | 'empty' | 'removed';
+  shots: { points: number; code: string }[]; count: number; total: number; target: VisionSnapshot['spec'] | null };
 export type DiagnosticCase = { id: string; createdAt: number; spec: VisionSnapshot['spec']; attempts: AttemptData[];
-  discardedAttempts: number; review: ReviewData[] | null; bytes: number };
+  discardedAttempts: number; review: ReviewData[] | null; bytes: number;
+  localSeries?: DiagnosticSeriesLink; actualSeries?: DiagnosticActualSeries | null;
+  reviewStatus?: 'committed' | 'abandoned'; rejectedPredictions?: RejectedPrediction[] };
 const links = new WeakMap<VisionSnapshot, CaptureLink>();
 let tail: Promise<unknown> = Promise.resolve();
 let failure = '';
@@ -98,7 +109,11 @@ function describeAttempt(attempt: AttemptData) {
 }
 function caseMetadata(item: DiagnosticCase) {
   return { id: item.id, date: new Date(item.createdAt).toISOString().slice(0, 10), target: item.spec,
-    discardedAttempts: item.discardedAttempts, review: item.review, attempts: item.attempts.map(describeAttempt) };
+    discardedAttempts: item.discardedAttempts, review: item.review,
+    ...(item.reviewStatus ? { reviewStatus: item.reviewStatus } : {}),
+    ...(item.rejectedPredictions ? { rejectedPredictions: item.rejectedPredictions.map(({sessionId, trackId}) => ({sessionId, trackId})) } : {}),
+    ...(item.actualSeries !== undefined ? { actualSeries: item.actualSeries } : {}),
+    attempts: item.attempts.map(describeAttempt) };
 }
 function measured(item: DiagnosticCase): DiagnosticCase {
   const bytes = strToU8(JSON.stringify(caseMetadata(item))).length +
@@ -138,7 +153,8 @@ export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapsh
       frame: mark.frame && { sessionId: mark.frame.sessionId, frameId: mark.frame.frameId },
       prediction: prediction ? { sessionId: prediction.sessionId, trackId: prediction.track.id } : null,
       label: prediction ? unchanged ? 'accepted-prediction' : 'user-corrected' : 'user-added',
-      points: shot?.points ?? null, code: shot?.code ?? null };
+      points: shot?.points ?? null, code: shot?.code ?? null,
+      coordinateSource: mark.reviewOrigin ?? (unchanged ? 'prediction' : 'unspecified') };
   });
 }
 function resolutionCopy({ boundAnalysis, boundPreview, fallback, cropTier, lumaSharpness }: Cam05Resolution) {
@@ -209,6 +225,10 @@ export async function collectVisionDiagnostics(snapshot: VisionSnapshot, result:
   const link = links.get(snapshot);
   if (!link || !permitted(link) || result.observations.some(observation => observation.cam05?.test)) return;
   try {
+    // Start copying immediately and reserve the write order synchronously. A
+    // quick review or diary write cannot overtake the attempt in storage.
+    const pending = (async () => {
+    if (!permitted(link)) return;
     const frames: SavedFrame[] = [];
     let frameError: AttemptData['frameError'];
     for (const frame of result.frames.slice(0, DIAGNOSTIC_LIMITS.frames)) {
@@ -222,29 +242,76 @@ export async function collectVisionDiagnostics(snapshot: VisionSnapshot, result:
     }
     const attempt: AttemptData = { sessionId: result.sessionId, expectedCount,
       observations: result.observations.map(observationCopy), tracks: result.tracks.map(trackCopy),
+      predictions: diagnosticPredictions(result, snapshot.spec),
       frames, missingFrames: result.frames.length - frames.length, frameError };
-    await serial(() => updateCases(previous => {
+    return attempt;
+    })();
+    await serial(async () => {
+    const attempt = await pending;
+    if (!attempt || !permitted(link)) return;
+    await updateCases(previous => {
       if (!permitted(link)) return { next: previous, value: undefined };
       const old = previous.find(item => item.id === link.caseId);
       const attempts = [...(old?.attempts ?? []).filter(a => a.sessionId !== attempt.sessionId), attempt];
       const spec = { profileId: snapshot.spec.profileId, diameterMm: snapshot.spec.diameterMm, shaftDiameterMm: snapshot.spec.shaftDiameterMm };
-      const item = fitDiagnosticCase({ id: link.caseId, createdAt: old?.createdAt ?? Date.now(), spec, attempts,
-        discardedAttempts: old?.discardedAttempts ?? 0, review: old?.review ?? null, bytes: 0 });
+      const item = fitDiagnosticCase({ ...old, id: link.caseId, createdAt: old?.createdAt ?? Date.now(), spec, attempts,
+        localSeries: { entryId: snapshot.entryId, roundId: snapshot.roundId, seriesId: snapshot.seriesId, token: link.token },
+        actualSeries: old?.actualSeries ?? null, discardedAttempts: old?.discardedAttempts ?? 0, review: old?.review ?? null, bytes: 0 });
       return { next: retainDiagnosticCases([...previous.filter(p => p.id !== item.id), item]), value: undefined };
-    }));
+    });
+    });
     failure = '';
   } catch (error) { failure = error instanceof DiagnosticLimitError ? error.message : 'Не удалось сохранить часть диагностических данных.'; }
 }
-export async function confirmVisionDiagnostics(snapshot: VisionSnapshot, marks: readonly DraftMark[]) {
+export async function confirmVisionDiagnostics(snapshot: VisionSnapshot, marks: readonly DraftMark[],
+  rejected: readonly RejectedPrediction[] = [], status: 'committed' | 'abandoned' = 'committed') {
   const link = links.get(snapshot);
   if (!link || !permitted(link)) return;
   try {
     await serial(() => updateCases(previous => {
       if (!permitted(link)) return { next: previous, value: undefined };
-      const next = previous.map(item => item.id === link.caseId ? fitDiagnosticCase({ ...item, review: diagnosticReview(marks, snapshot.spec) }) : item);
+      const next = previous.map(item => item.id === link.caseId ? fitDiagnosticCase({ ...item, review: diagnosticReview(marks.filter(mark => mark.state === 'confirmed'), snapshot.spec),
+        reviewStatus: status, rejectedPredictions: rejected.map(({sessionId, trackId}) => ({sessionId, trackId})) }) : item);
       return { next: retainDiagnosticCases(next), value: undefined };
     }));
   } catch (error) { failure = error instanceof DiagnosticLimitError ? error.message : 'Не удалось сохранить подтверждение диагностики.'; }
+}
+export function diagnosticPredictions(result: VisionResult, spec: VisionSnapshot['spec']) {
+  return result.tracks.map(track => {
+    const observation = result.observations.find(item => item.frameId === track.bestFrameId);
+    const shot = observation?.calibration.quality === 'usable' && track.point ? markTargetPoint(track.point, spec) : null;
+    return { trackId: track.id, points: shot?.points ?? null, code: shot?.code ?? null };
+  });
+}
+export function diagnosticActualSeries(diary: Diary, link: DiagnosticSeriesLink): DiagnosticActualSeries {
+  const entry = diary.entries.find(item => item.id === link.entryId && !item.deletedAt);
+  const series = entry?.practice.rounds.find(round => round.id === link.roundId)?.series.find(item => item.id === link.seriesId);
+  const shots = (series?.shots ?? []).map(({ points, code }) => ({ points, code }));
+  const target = series ? targetSpecForConditions(series.conditions) : null;
+  return { source: 'diary', status: !series ? 'removed' : shots.length ? 'recorded' : 'empty', shots,
+    count: shots.length, total: shots.reduce((sum, shot) => sum + shot.points, 0), target };
+}
+export async function syncVisionDiary(diary: Diary, before?: Diary) {
+  const consent = diagnosticConsent();
+  if (!consent.enabled || diary === before || diary.entries === before?.entries) return;
+  // Only successful diary writes feed this path. The private key never leaves IndexedDB.
+  const oldEntries = new Map(before?.entries.map(entry => [entry.id, entry]) ?? []);
+  const currentIds = new Set(diary.entries.map(entry => entry.id));
+  const changed = before ? new Set([...diary.entries.filter(entry => oldEntries.get(entry.id) !== entry).map(entry => entry.id),
+    ...before.entries.filter(entry => !currentIds.has(entry.id)).map(entry => entry.id)]) : null;
+  if (changed && !changed.size) return;
+  try {
+    await serial(() => updateCases(previous => {
+      if (!permitted({ caseId: '', token: consent.token })) return { next: previous, value: undefined };
+      const next = previous.map(item => {
+        if (!item.localSeries || item.localSeries.token !== consent.token || changed && !changed.has(item.localSeries.entryId)) return item;
+        const actualSeries = diagnosticActualSeries(diary, item.localSeries);
+        if (JSON.stringify(actualSeries) === JSON.stringify(item.actualSeries)) return item;
+        return fitDiagnosticCase({ ...item, actualSeries });
+      });
+      return { next: retainDiagnosticCases(next), value: undefined };
+    }));
+  } catch (error) { failure = error instanceof DiagnosticLimitError ? error.message : 'Не удалось сохранить фактическую серию в диагностике.'; }
 }
 export async function readDiagnosticCases() {
   return serial(() => updateCases(previous => {
@@ -292,7 +359,7 @@ export async function diagnosticZip(cases: readonly DiagnosticCase[], part: numb
   }
   files['manifest.json'] = strToU8(JSON.stringify({ schemaVersion: 1, product: 'FableShot Vision',
     part, parts, cases: cases.map(item => item.id),
-    truth: 'User review is not independently measured ground truth; accepted predictions may be biased.',
+    truth: 'Predictions are machine estimates. User review may be biased; actualSeries contains current diary scores, not independently measured contact coordinates. Rejected predictions and abandoned reviews are explicit.',
     units: 'Paper coordinates: x right, y down, nominal radius = 1. Images are upright cropped JPEGs (legacy) or exact lossless CAM-05 PNGs; observation geometry maps original raster.',
     cam05: 'ABI 1, 400 mm face, 6 mm shaft. Optional bgrSha256 hashes packed BGR8 rows of the upright crop before JNI (NV21, BT.601 limited). frameAgeAtFreeze and freezeToPng are Android durations, separate from core total.',
     resolution: 'image gives delivered pixels and upright crop. Optional cam05.resolution records CameraX bound sizes, explicit bind retry (fallback), crop long edge tier in pixels and sampled mean squared luma Laplacian.',
