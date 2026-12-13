@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import type { Locator, Page } from '@playwright/test';
 import { readStoredJournal } from './stored-journal.ts';
 
@@ -94,4 +95,48 @@ test('damaged local event stays isolated when a new one is created', async ({ pa
   await button(arena, 'Создать турнир').click();
   await expect(arena.getByLabel('Имя участника')).toBeVisible();
   expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe('{bad');
+});
+
+test('legacy Android room supplies only the roster, and Arena never publishes to it', async ({ page }) => {
+  const invitation = 'FS1:192.168.43.1:2345:' + 'a'.repeat(32);
+  const roomId = createHash('sha256').update(Buffer.from('a'.repeat(32), 'base64url')).digest('hex');
+  const publish: unknown[] = [];
+  await page.exposeFunction('arenaRoomCall', (method: string, options: unknown) => {
+    if (method === 'status') return { invitation, roomId, roomName: 'Клуб' };
+    if (method === 'snapshot') return { tableV2: true, participants: [
+      { entryId: 'b'.repeat(64), displayName: 'Саша' },
+    ], series: [{ entryId: 'c'.repeat(64), displayName: 'Без регистрации' }] };
+    publish.push(options);
+    throw new Error('Unexpected room operation');
+  });
+  await page.addInitScript(() => {
+    Object.assign(window, { androidBridge: {}, Capacitor: {
+      PluginHeaders: [{ name: 'LocalRoomProbe', methods: ['status', 'snapshot', 'publish'].map(name => ({ name, rtype: 'promise' })) }],
+      nativePromise: (_plugin: string, method: string, options?: object) =>
+        (window as unknown as { arenaRoomCall: (method: string, options?: object) => Promise<unknown> }).arenaRoomCall(method, options),
+    } });
+  });
+  const arena = await openArena(page);
+  await button(arena, 'Войти по приглашению').click();
+  await arena.getByLabel('Код приглашения').fill(invitation);
+  await button(arena, 'Войти в турнир').click();
+  await expect(arena.getByRole('alert')).toContainText('не поддерживает обмен Arena');
+  await button(arena, 'Назад').click();
+  await button(arena, 'Новый турнир').click();
+  await arena.getByLabel('Название турнира').fill('Локальный клуб');
+  await button(arena, 'Создать турнир').click();
+  await arena.getByText('Комната организатора').click();
+  await button(arena, 'Обновить из комнаты').click();
+  await expect(arena.getByAltText('QR приглашения в комнату')).toBeVisible();
+  await expect(arena).toContainText('только список участников');
+  await expect(arena).not.toContainText('Без регистрации');
+  await arena.getByRole('button', { name: /Добавить · Саша/ }).click();
+  await expect(arena).toContainText('Комната · bbbbbbbbbbbb');
+  await register(arena, ['Саша']);
+  await button(arena, 'Назад').click();
+  await arena.getByRole('button', { name: /Локальный клуб/ }).click();
+  await expect(arena).toContainText('Готовы · 2');
+  await button(arena, 'Начать квалификацию').click();
+  await expect(arena).toContainText('Подтверждено · 0 из 2');
+  expect(publish).toEqual([]);
 });

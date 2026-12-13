@@ -29,6 +29,7 @@ export function Registration({ enough, ...controls }: Controls & { enough: boole
       <strong>{name(p.id)}</strong>
       {p.exit ? <small>{exits[p.exit]}</small> : <ExitForm label="Снять" submit={(status, reason) =>
         send({ type: 'exit', participantId: p.id, status, reason })} />}
+      {p.entryId && <small>Комната · {p.entryId.slice(0, 12)}</small>}
     </div>)}
     {state.config.mode === 'duels' ? enough && <SeedEditor {...controls} key={state.version} pending={!!guest.trim()} /> : <>
       <small>После старта регистрация закроется.</small>

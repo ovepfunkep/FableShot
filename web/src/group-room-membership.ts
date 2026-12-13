@@ -3,11 +3,12 @@ import { exchangeBrowserRoom } from './browser-room-probe.ts';
 import { demoMode } from './demo-mode.ts';
 import type { GroupSeriesRevision, GroupSeriesTransport } from './group-series.ts';
 
-type RoomCapabilities = { cg3?: boolean; pg1?: boolean; shotPositions?: boolean; tableV2?: boolean };
+import { signRoomRequest } from './room-signing.ts';
+import type { RoomCapabilities, RoomMembership } from './room-signing.ts';
+export { createRoomMembership } from './room-signing.ts';
+export type { RoomMembership } from './room-signing.ts';
 export type RoomStatus = RoomCapabilities & { invitation?: string; roomId?: string; checks?: number; acceptedSeries?: number;
   participantCount?: number; finishedCount?: number; roomName?: string; restorable?: boolean; finalizedAt?: number; trainingCompletion?: true };
-export type RoomMembership = RoomCapabilities & { roomId: string; entryId: string; invitation: string; publicKey: string; privateKey: string; displayName?: string; roomName?: string };
-
 export const roomBridge = registerPlugin<{
   addresses(): Promise<{ addresses: string[] }>;
   start(options: { address: string; roomName?: string }): Promise<RoomStatus>;
@@ -24,37 +25,7 @@ export function supportsLocalRoom() {
     ['https://ovepfunkep.github.io', 'http://localhost:4173'].includes(window.location.origin));
 }
 
-const encode = (buffer: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
-const decode = (value: string) => Uint8Array.from(atob(value), char => char.charCodeAt(0));
-const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('');
 const storageKey = 'app.fableshot.room-membership.v1';
-
-function derSignature(raw: ArrayBuffer) {
-  function integer(bytes: Uint8Array) {
-    let start = 0;
-    while (start < bytes.length - 1 && bytes[start] === 0) start++;
-    const value = bytes.subarray(start);
-    return value[0] & 0x80 ? [2, value.length + 1, 0, ...value] : [2, value.length, ...value];
-  }
-  const values = [...integer(new Uint8Array(raw, 0, 32)), ...integer(new Uint8Array(raw, 32, 32))];
-  return Uint8Array.of(0x30, values.length, ...values);
-}
-
-export async function createRoomMembership(invitation: string, name = '', roomName?: string, capabilities: RoomCapabilities = {}): Promise<RoomMembership> {
-  if (demoMode) throw new Error('Подключение к комнатам недоступно в демо.');
-  const fields = /^FS1:[\d.]+:\d+:([\w-]{32})$/.exec(invitation);
-  if (!fields) throw new Error('Нужен код приглашения из комнаты FableShot.');
-  const secret = decode(fields[1].replace(/-/g, '+').replace(/_/g, '/'));
-  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-  const [room, publicKey, privateKey] = await Promise.all([
-    crypto.subtle.digest('SHA-256', secret),
-    crypto.subtle.exportKey('spki', pair.publicKey),
-    crypto.subtle.exportKey('pkcs8', pair.privateKey),
-  ]);
-  return { roomId: hex(room), entryId: hex(await crypto.subtle.digest('SHA-256', publicKey)), invitation,
-    publicKey: encode(publicKey), privateKey: encode(privateKey), displayName: name.trim().slice(0, 60) || undefined, roomName,
-    cg3: capabilities.cg3, pg1: capabilities.pg1, shotPositions: capabilities.shotPositions, tableV2: capabilities.tableV2 };
-}
 
 export function saveRoomMembership(value: RoomMembership) {
   localStorage.setItem(`${storageKey}.${value.entryId}`, JSON.stringify(value));
@@ -62,6 +33,20 @@ export function saveRoomMembership(value: RoomMembership) {
 
 export function loadRoomMembership(entryId: string): RoomMembership | null {
   return JSON.parse(localStorage.getItem(`${storageKey}.${entryId}`) ?? 'null') as RoomMembership | null;
+}
+
+export function membershipsInRoom(roomId: string) {
+  const entries: RoomMembership[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(storageKey + '.')) continue;
+    const id = key.slice(storageKey.length + 1);
+    try {
+      const membership = loadRoomMembership(id);
+      if (membership?.roomId === roomId && membership.entryId === id) entries.push(membership);
+    } catch { /* Leave unreadable membership records untouched. */ }
+  }
+  return entries;
 }
 
 export function roomSnapshot(invitation: string) {
@@ -74,12 +59,8 @@ export function readRoomName(snapshot: unknown): string | undefined {
   return typeof snapshot.roomName === 'string' && snapshot.roomName.length <= 60 ? snapshot.roomName.trim() || undefined : undefined;
 }
 
-async function signedRoomRequest(value: RoomMembership, operation: object) {
-  if (demoMode) throw new Error('Подключение к комнатам недоступно в демо.');
-  const payload = JSON.stringify({ roomId: value.roomId, entryId: value.entryId, ...operation });
-  const key = await crypto.subtle.importKey('pkcs8', decode(value.privateKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-  const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(payload));
-  const request = { payload, publicKey: value.publicKey, signature: encode(derSignature(signature)) };
+export async function signedRoomRequest(value: RoomMembership, operation: object) {
+  const request = await signRoomRequest(value, operation);
   return Capacitor.isPluginAvailable('LocalRoomProbe')
     ? roomBridge.publish({ invitation: value.invitation, ...request }) : exchangeBrowserRoom(value.invitation, request);
 }

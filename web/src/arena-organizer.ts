@@ -4,7 +4,7 @@ import type { Match } from './arena-bracket.ts';
 import type { Arrow, DuelCard, Pair } from './arena-scoring.ts';
 import { scoreDuel } from './arena-scoring.ts';
 
-export function roster(state: Arena) {
+export function roster(state: Pick<Arena, 'participants'>) {
   const names = new Map(state.participants.map((p, index) => [p.id, '№' + (index + 1) + ' · ' + p.name]));
   return (id: string) => names.get(id)!;
 }
