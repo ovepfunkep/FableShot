@@ -1,4 +1,5 @@
 import { ChoicePicker } from './ChoicePicker.tsx';
+import { ArenaLauncher } from './ArenaScreen.tsx';
 import { useMemo, useRef, useState } from 'react';
 import { BottomSheet } from './ConditionsScreen.tsx';
 import { Icon } from './TrainingChrome.tsx';
@@ -126,6 +127,7 @@ export function TournamentsScreen({ tournaments, entries, onBack, onSave, onRemo
     <div className="conditions-content tournament-list">
       {!passportId && <button type="button" className="primary" onClick={() => edit({ id: crypto.randomUUID(), title: '', from: localDate.format(new Date()),
         to: null, venue: '', protocol: '', note: '', starts: [emptyTournamentStart()] })}>Добавить турнир</button>}
+      {!passportId && <ArenaLauncher />}
       {!visibleTournaments.length && <p className="tournament-empty">{passportId
         ? 'Турнир больше недоступен.' : 'Здесь появятся твои турниры, категории и места.'}</p>}
       {visibleTournaments.map(item => <article key={item.id} className="tournament-card" data-testid="tournament-card"
