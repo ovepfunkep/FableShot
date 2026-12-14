@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { Icon } from './TrainingChrome.tsx';
+import { scoreColor } from './score-appearance.ts';
 import { ArenaClubTimer } from './ArenaClubTimer.tsx';
 import { AutoPreview, ClubRoster, ClubSetup } from './ArenaClubSetup.tsx';
 import type { Dispatch } from './ArenaClubSetup.tsx';
@@ -14,10 +16,12 @@ function ScoreCard({club,stage,end,p,send}:{club:Club;stage:string;end:number;p:
   const [shots,setShots] = useState<Mark[]>(prior?.shots ?? []);
   const [reason,setReason] = useState('');
   const count = stage === 'Q' ? club.rules.arrows : club.rules.duelArrows;
-  return <details className="arena-side"><summary>{p.name} · {p.team} · {p.shield}/{p.face} · {prior ? prior.shots.join(' ')+' → '+points(club,p,prior.shots) : 'Ввести стрелы'}</summary>
-    <div className="arena-stack"><strong>{shots.join(' · ') || 'Стрелы'} ({shots.length}/{count}) → {points(club,p,shots)} очк.</strong>
-      <div className="arena-pad">{marks.map(m => <button key={m} disabled={shots.length >= count} onClick={() => setShots([...shots,m])}>{m}</button>)}</div>
-      <button className="arena-action" disabled={!shots.length} onClick={() => setShots(shots.slice(0,-1))}>Убрать стрелу</button>
+  return <details className="arena-side arena-scorecard"><summary><span className="arena-scorecard-person"><strong>{p.name}</strong><small>{[p.team,p.shield && p.shield+'/'+p.face].filter(Boolean).join(' · ')}</small></span><span className="arena-scorecard-score">{prior ? <><small>{prior.shots.join(' · ')}</small><b>→ {points(club,p,prior.shots)}</b></> : <small>Ввод</small>}</span></summary>
+    <div className="arena-stack arena-scorecard-body"><div className="arena-line"><div className="arena-shot-chips">{Array.from({length:count},(_,i) => {
+        const mark=shots[i], raw=mark === 'M' ? 0 : mark === 'X' ? 10 : Number(mark);
+        return <span key={i} style={mark ? {background:scoreColor(raw),color:[0,3,4].includes(raw) ? '#fff' : '#111811'} : undefined}>{mark ?? '—'}</span>;
+      })}</div><b className="arena-total">{points(club,p,shots)}</b><button className="arena-icon-action" aria-label="Убрать стрелу" disabled={!shots.length} onClick={() => setShots(shots.slice(0,-1))}><Icon name="undo"/></button></div>
+      <div className="arena-pad">{marks.map(m => { const raw=m === 'M' ? 0 : m === 'X' ? 10 : Number(m); return <button key={m} style={{background:scoreColor(raw),color:[0,3,4].includes(raw) ? '#fff' : '#111811'}} disabled={shots.length >= count} onClick={() => setShots([...shots,m])}>{m}</button>; })}</div>
       {prior && <label>Причина исправления<input value={reason} maxLength={80} onChange={e => setReason(e.target.value)}/></label>}
       <button className="primary" disabled={shots.length !== count || (!!prior && !reason.trim())}
         onClick={() => void send({type:'card',card:{stage,end,athlete:p.id,shots},...(prior && {reason:reason.trim()})})}>Сохранить серию</button>
@@ -42,14 +46,14 @@ function SeedForm({club,send}:{club:Club;send:Dispatch}) {
     setSource(mode); setOrder(next); setReason('');
   }
   const preview = matches({...club,seeds:order});
-  return <section className="arena-stack">
+  return <section className="arena-stack arena-form-section arena-seeding">
     {combined || !skipped ? <label>{combined ? 'Посев' : 'Места'}<select value={source} onChange={e => choose(e.target.value as SeedSource)}>
       {!skipped && <option value="scores">Авто по очкам</option>}
       <option value="manual">Вручную</option>
       {combined && <option value="random">Жеребьёвка</option>}
     </select></label> : <h3>Места вручную</h3>}
-    {order.map((id,i) => <div key={id} className="arena-line">
-      <strong>{i+1}. {entryName(club,id)}</strong>{!skipped && table.find(r => r.id === id)?.total}
+    {order.map((id,i) => <div key={id} className="arena-line arena-seed-row">
+      <b className="arena-rank">{i+1}</b><strong>{entryName(club,id)}</strong>{!skipped && <b>{table.find(r => r.id === id)?.total}</b>}
       {i>0 && (source === 'manual' || (source === 'scores' && table[i].total === table[i-1].total)) &&
         <button className="arena-action" aria-label={'Поднять '+entryName(club,id)} onClick={() => {
           const next = [...order]; [next[i-1],next[i]] = [next[i],next[i-1]]; setOrder(next);
@@ -58,7 +62,7 @@ function SeedForm({club,send}:{club:Club;send:Dispatch}) {
       <input value={reason} maxLength={80} onChange={e => setReason(e.target.value)}/></label>}
     {combined && <><h3>Первый круг</h3>
       {preview.filter(m => m.id.split('-')[0] === preview[0].id.split('-')[0]).map(m =>
-        <div key={m.id}>{m.players.map(id => id ? entryName(club,id) : 'BYE').join(' / ')}</div>)}</>}
+        <div className="arena-pair-preview" key={m.id}>{m.players.map(id => id ? entryName(club,id) : 'BYE').join(' / ')}</div>)}</>}
     <button className="primary" disabled={needsReason && !reason.trim()}
       onClick={() => void send({type:'seed',source,order,reason:reason.trim()})}>
       {combined ? 'Зафиксировать посев' : 'Зафиксировать итоги'}</button>
@@ -81,7 +85,7 @@ function Aggregate({club,id,send,value,change}:{club:Club;id:string;send:Dispatc
   const total = parseTotal(value);
   const name = entryName(club,id);
   const changed = value !== String(prior?.total ?? '');
-  return <div className="arena-stack">
+  return <div className="arena-stack arena-aggregate">
     <div className="arena-line">
       <strong>{name}</strong>
       <input aria-label={'Итог · '+name} inputMode="numeric" placeholder="—" value={value}
@@ -107,13 +111,13 @@ function Qualification({club,send}:{club:Club;send:Dispatch}) {
     <ol>{club.seeds.map(id => <li key={id}>{entryName(club,id)}
       {mode !== 'skip' && ' · '+table.find(row => row.id === id)?.total+' очк.'}</li>)}</ol>
   </details>;
-  return <><h2>Квалификация</h2>
+  return <><h2>Результаты</h2>
     {!club.cards.length && !club.aggregates?.length && <label>Ввод квалификации
       <select value={mode} disabled={drafts.size > 0} onChange={e => void send({type:'qualification',mode:e.target.value as QualificationMode})}>
         <option value="cards">По стрелам</option><option value="aggregate">Итоговые очки</option>
         <option value="skip">Без очков</option>
       </select></label>}
-    {mode === 'aggregate' && <><h3>Суммы с учётом поправок</h3>
+    {mode === 'aggregate' && <><h3>Итоговые очки</h3>
       {entries(club).map(id => {
         const saved = club.aggregates?.find(a => a.entrant === id)?.total;
         const update = (value?:string) => setDrafts(previous => {
@@ -130,7 +134,7 @@ function Qualification({club,send}:{club:Club;send:Dispatch}) {
           }}/>;
       })}</>}
     {mode === 'cards' && <>
-      {table.map(r => <div key={r.id} className="arena-line"><strong>{entryName(club,r.id)}</strong>{r.count ? r.total : '—'} очк. · {r.count}/{club.rules.ends*club.rules.size} карточек</div>)}
+      <div className="arena-scoreboard">{table.map((r,i) => <div key={r.id} className="arena-line arena-table-row"><b className="arena-rank">{table.every(row => row.complete) ? i+1 : '—'}</b><span className="arena-table-name"><strong>{entryName(club,r.id)}</strong><small>{r.count}/{club.rules.ends*club.rules.size} карточек</small></span><b className="arena-score-value">{r.count ? r.total : '—'} очк.</b></div>)}</div>
       <ArenaClubTimer phase="Квалификация" ends={club.rules.ends} seconds={club.rules.seconds} onEndChange={setEnd}/>
       <Cards club={club} stage="Q" people={club.people} send={send} end={end} setEnd={setEnd}/>
     </>}
@@ -158,8 +162,8 @@ function MatchEditor({club,match,send}:{club:Club;match:ClubMatch;send:Dispatch}
     tied ? club.seeds.find(id => match.players.includes(id)) : match.players[Number(b>a)];
   const players = match.players.filter((id):id is string => id !== null);
   const scoring = club.rules.scoring;
-  return <section className="arena-stack">
-    <h3>{match.id} · {players.map(id => entryName(club,id)).join(' / ')}</h3>
+  return <section className="arena-stack arena-form-section arena-match-editor">
+    <h3>{players.map(id => entryName(club,id)).join(' / ')}</h3>
     {!detailed && <label>Результат дуэли<select value={mode} onChange={e => {
       setMode(e.target.value); choose(''); setReason('');
     }}>
@@ -200,23 +204,26 @@ function Duels({club,send}:{club:Club;send:Dispatch}) {
   const [selected,select] = useState('');
   const match = bracket.find(m => m.id === selected);
   const locked = (m:ClubMatch) => m.players.includes(null) || club.finished || dependentStarted(club,m.id);
-  return <><h2>Дуэли</h2>
-    {bracket.map(m => {
-      const result = club.results?.find(r => r.match === m.id);
-      return <button className="arena-row" key={m.id} disabled={locked(m)} onClick={() => select(m.id)}>
-        <strong>{m.id} · {m.players.map(id => id ? entryName(club,id) : m.winner ? 'BYE' : '…').join(' / ')}</strong>
-        {(m.ends > 0 || m.winner) && <small>
-          {result?.score && result.score.join(' : ')+(result.source === 'sets' ? ' по сетам · ' : ' очк. · ')}
-          {m.ends > 0 && m.totals.join(' : ')+' очк. · '}
-          {m.ends > 0 && club.rules.scoring === 'sets' && 'сеты '+m.sets.join(' : ')+' · '}
-          {m.winner && 'Победа: '+entryName(club,m.winner)}</small>}
-      </button>;
-    })}
-    {match && !locked(match) && <MatchEditor key={match.id} club={club} match={match} send={async action => {
-      const ok = await send(action);
-      if (ok && (action.type === 'result' || action.type === 'decide')) select('');
-      return ok;
-    }}/>}
+  const stages = [...new Set(bracket.map(m => m.id.split('-')[0]))];
+  return <><div className="arena-section-heading"><h2>Дуэли</h2><small>{bracket.filter(m => m.winner).length}/{bracket.length}</small></div>
+    <div className="arena-bracket">
+    {stages.map(stage => <section key={stage} className="arena-stage">
+      <h3>{stage === 'R2' ? 'Финал' : stage === 'R4' ? 'Полуфиналы' : stage === 'R8' ? 'Четвертьфиналы' : '1/'+Number(stage.slice(1))/2+' финала'}</h3>
+      {bracket.filter(m => m.id.split('-')[0] === stage).map(m => {
+        const result = club.results?.find(r => r.match === m.id);
+        return <Fragment key={m.id}><button className="arena-match arena-club-match" data-active={m.id === selected} aria-label={m.id+' · '+m.players.map(id => id ? entryName(club,id) : 'BYE').join(' / ')} disabled={locked(m)} onClick={() => select(selected === m.id ? '' : m.id)}>
+          {m.players.map((id,i) => <span className="arena-line" key={i} data-winner={!!id && id === m.winner}><strong>{id ? entryName(club,id) : m.winner ? 'BYE' : '—'}</strong>
+            {result?.score ? <b>{result.score[i]}</b> : m.ends > 0 ? <b>{club.rules.scoring === 'sets' ? m.sets[i] : m.totals[i]}</b> : null}
+            {id && id === m.winner && <Icon name="check"/>}</span>)}
+          <small>{m.winner ? 'Победа: '+entryName(club,m.winner) : locked(m) ? 'Ожидание' : 'Ввести результат'}</small>
+        </button>
+        {match?.id === m.id && !locked(match) && <MatchEditor key={match.id} club={club} match={match} send={async action => {
+          const ok = await send(action);
+          if (ok && (action.type === 'result' || action.type === 'decide')) select('');
+          return ok;
+        }}/>}</Fragment>;
+      })}
+    </section>)}</div>
   </>;
 }
 function Assignments({club,send}:{club:Club;send:Dispatch}) {
@@ -243,15 +250,16 @@ export function ClubTournament({event,send}:{event:LocalClub;send:Dispatch}) {
   const club = event.state;
   const [editing,setEditing] = useState(false);
   const table = club.finished && club.rules.format === 'qualification' ? standings(club) : [];
-  return <><h2>{club.name}</h2><p>Клубный турнир · устройство организатора</p>
-    <details><summary>Условия турнира</summary>
+  return <><div className="arena-event-stage"><span className="arena-stage-label">{club.finished ? 'Завершён' : club.seeds.length && club.rules.format === 'combined' ? 'Дуэли' : club.started ? 'Квалификация' : 'Регистрация'}</span><small>{club.rules.size === 1 ? 'Личный зачёт' : 'Команды · '+club.rules.size}</small></div>
+    <details className="arena-advanced"><summary>Условия турнира</summary>
       <p>{club.rules.size === 1 ? 'Индивидуально' : 'В команде '+club.rules.size+' участника'} · разминка {club.rules.warmups} сер.</p>
       <p>Квалификация · {club.rules.ends} сер. × {club.rules.arrows} стр. на участника · {club.rules.seconds} с</p>
       {club.rules.format === 'combined' && <p>Дуэли · {club.rules.duelEnds} сер. × {club.rules.duelArrows} стр. на участника · {club.rules.duelSeconds} с ·
         {club.rules.scoring === 'sets' ? ' сетовые очки' : ' сумма'} · при равенстве {club.rules.tie === 'seed' ? 'выше в посеве' : 'решение судьи'}</p>}
+      {!club.started && <button className="arena-add arena-edit-rules" onClick={() => setEditing(!editing)}><Icon name="settings"/>{editing ? 'Закрыть настройки' : 'Изменить правила'}</button>}
+      {!club.started && editing && <ClubSetup current={club} create={async (_,rules) => { if (await send({type:'rules',rules})) setEditing(false); }}/>}
     </details>
-    {!club.started ? <><button className="arena-action" onClick={() => setEditing(!editing)}>{editing ? 'Закрыть настройки' : 'Изменить правила'}</button>
-      {editing && <ClubSetup current={club} create={async (_,rules) => { if (await send({type:'rules',rules})) setEditing(false); }}/>}
+    {!club.started ? <>
       <ClubRoster club={club} send={send}/>
       {club.rules.warmups > 0 && <ArenaClubTimer key={club.rules.seconds+'-'+club.rules.warmups} phase="Разминка без записи" ends={club.rules.warmups} seconds={club.rules.seconds}/>}
       <button className="primary" onClick={() => void send({type:'start'})}>Закрыть состав и начать квалификацию</button>
@@ -259,10 +267,10 @@ export function ClubTournament({event,send}:{event:LocalClub;send:Dispatch}) {
       {club.rules.format === 'combined' && !!club.seeds.length && <Duels club={club} send={send}/>}
       {club.finished ? <h2>Итоги зафиксированы</h2> : !!club.seeds.length && (club.rules.format === 'qualification' || matches(club).at(-1)?.winner) &&
         <button className="primary" onClick={() => void send({type:'finish'})}>Завершить турнир и закрыть карточки</button>}</>}
-    {club.finished && <ol aria-label="Итоговые места">{finalPlaces(club).map(({id,place}) =>
+    {club.finished && <ol className="arena-places" aria-label="Итоговые места">{finalPlaces(club).map(({id,place}) =>
       <li key={id} value={place}>{entryName(club,id)}
         {table.length > 0 && club.qualification !== 'skip' && ' · '+table.find(row => row.id === id)?.total+' очк.'}</li>)}</ol>}
-    <details><summary>Снимок правил и журнал изменений · {event.log.audit.length}</summary>
+    <details className="arena-audit"><summary>Журнал изменений · {event.log.audit.length}</summary>
       <pre className="club-audit">{JSON.stringify(event.log,null,2)}</pre></details>
   </>;
 }

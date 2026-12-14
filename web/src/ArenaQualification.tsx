@@ -14,7 +14,7 @@ export function Registration({ enough, ...controls }: Controls & { enough: boole
   const name = roster(state);
   const minimum = state.config.mode === 'qualification' ? 1 : 2;
   return <>
-    <form className="tournament-form" onSubmit={async e => {
+    <form className="tournament-form arena-form-section" onSubmit={async e => {
       e.preventDefault();
       if (guest.trim() && await send({ type: 'register', entrant: { id: crypto.randomUUID(), name: guest.trim() } })) {
         setGuest('');
@@ -49,12 +49,11 @@ export function Standings({ rows, ...controls }: Controls & { rows: Qualificatio
   const current = rows.find(row => row.id === selected);
   return <section className="arena-stack">
     <h2>Подтверждено · {rows.filter(r => r.place !== null).length} из {state.participants.filter(p => !p.exit).length}</h2>
-    <small>Место после подтверждения · Сумма / десятки / девятки</small>
-    {rows.map(row => <button key={row.id} type="button" className="arena-row" onClick={() => setSelected(row.id)}>
-      <strong>{row.place !== null && <b>{row.place} место · </b>}{name(row.id)}</strong>
-      <b>{row.total} / {row.tens} / {row.nines}</b>
-      <small>{statuses[row.status]} · Стрел {row.count}/{planned} · По раундам {row.roundTotals.join(' + ')}</small>
-    </button>)}
+    <div className="arena-scoreboard">
+    {rows.map(row => <button key={row.id} type="button" className="arena-table-row" onClick={() => setSelected(row.id)}>
+      <b className="arena-rank">{row.place ?? '—'}</b><span className="arena-table-name"><strong>{name(row.id)}</strong><small>{statuses[row.status]} · {row.count}/{planned}</small></span>
+      <span className="arena-table-points"><b>{row.total}</b><small>10: {row.tens} · 9: {row.nines}</small></span>
+    </button>)}</div>
     {current && <Card {...controls} row={current} close={() => setSelected('')} />}
   </section>;
 }
@@ -152,7 +151,7 @@ export function SeedEditor({ state, send, pending }: Controls & { pending?: bool
     [next[i], next[j]] = [next[j], next[i]];
     setOrder(next);
   }
-  return <section className="arena-stack tournament-form">
+  return <section className="arena-stack tournament-form arena-form-section">
     <h2>{method === 'manual' ? 'Ручной посев' : method === 'tie-decision' ? 'Равенство результатов' : 'Посев по квалификации'}</h2>
     {manual && <>
       <small>{method === 'manual' ? 'Укажи порядок посева. Построение сетки закроет регистрацию.'

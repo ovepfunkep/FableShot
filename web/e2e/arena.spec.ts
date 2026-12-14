@@ -72,6 +72,7 @@ test('mobile organizer resolves a qualification tie and resumes a real match wit
   await button(arena, 'Новый турнир').click();
   await arena.getByLabel('Название турнира').fill('Кубок клуба');
   await button(arena, 'Убрать раунд 2').click();
+  await arena.getByText('Раунд 1', { exact: true }).click();
   await arena.getByLabel('Серий', { exact: true }).fill('1');
   await arena.getByLabel('Стрел в серии').fill('2');
   await button(arena, 'Создать турнир').click();
@@ -183,7 +184,7 @@ test('club organizer runs warmups, records member-owned arrows and resumes the f
   const arena = await openArena(page);
   const diary = (await readStoredJournal(page)).diary;
   await button(arena,'Новый турнир').click();
-  await arena.getByLabel('Правила турнира').selectOption('club');
+  await button(arena,'Клубный').click();
   await arena.getByLabel('Название турнира').fill('Парный старт');
   await arena.getByLabel('Серий квалификации').fill('1');
   await arena.getByLabel('Стрел на участника в серии',{exact:true}).fill('1');
@@ -235,7 +236,7 @@ test('club organizer runs warmups, records member-owned arrows and resumes the f
 async function flexClub(page:Page, title:string, size:number) {
   const arena = await openArena(page);
   await button(arena,'Новый турнир').click();
-  await arena.getByLabel('Правила турнира').selectOption('club');
+  await button(arena,'Клубный').click();
   await arena.getByLabel('Название турнира').fill(title);
   await arena.getByRole('combobox',{name:'Участники',exact:true}).selectOption(String(size));
   await button(arena,'Создать клубный турнир').click();
@@ -313,4 +314,29 @@ test('club individual manual seeds without points, bye and mixed match sources',
   await expect(semi).toBeDisabled();
   await button(arena,'Завершить турнир и закрыть карточки').click();
   await expect(arena.getByLabel('Итоговые места').locator('li')).toHaveText(['Борис','Вера','Анна']);
+});
+
+test('arena setup stays compact and usable at narrow mobile widths', async ({page}) => {
+  await page.setViewportSize({width:320,height:680});
+  const arena = await openArena(page);
+  await button(arena,'Новый турнир').click();
+  await expect(arena.locator('.arena-round[open]')).toHaveCount(0);
+  await expect(arena.locator('.arena-round')).toHaveCount(2);
+  await expect(arena.getByText('60 стрел',{exact:true})).toBeVisible();
+  await arena.getByText('Раунд 1',{exact:true}).click();
+  await expect(arena.locator('.arena-round[open]').getByLabel('Серий',{exact:true})).toBeVisible();
+  await expect(arena.locator('.arena-round[open]')).toHaveCount(1);
+  await arena.getByText('Раунд 1',{exact:true}).click();
+  await button(arena,'Клубный').click();
+  await expect(arena.getByLabel('Разминочных серий')).toBeVisible();
+  await expect(arena.getByLabel('Серий квалификации')).toBeVisible();
+  expect(await arena.getByRole('combobox',{name:'Участники',exact:true}).evaluate(el => getComputedStyle(el).backgroundImage)).not.toBe('none');
+  await expect(arena.getByLabel('Серий дуэли')).toBeHidden();
+  await arena.getByText('Расширенные настройки',{exact:true}).click();
+  await expect(arena.getByLabel('Серий дуэли')).toBeVisible();
+  await arena.locator('summary').filter({hasText:/Турнирные очки/}).first().click();
+  await expect(arena.locator('.arena-map-grid').first()).toBeVisible();
+  expect(await arena.locator('.conditions-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await page.setViewportSize({width:390,height:844});
+  expect(await arena.locator('.conditions-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });

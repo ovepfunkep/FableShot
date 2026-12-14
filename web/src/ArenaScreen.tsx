@@ -3,7 +3,9 @@ import { Icon } from './TrainingChrome.tsx';
 import { BottomSheet } from './BottomSheet.tsx';
 import { ArenaStorageError, localArenas } from './arena-local.ts';
 import type { LocalArena } from './arena-local.ts';
-import { ArenaSetup, formats, Plan } from './ArenaSetup.tsx';
+import { ArenaSetup, Plan } from './ArenaSetup.tsx';
+import { ClubSetup } from './ArenaClubSetup.tsx';
+import { ClubTournament } from './ArenaClub.tsx';
 import { clubLibrary, newClub, sendClub } from './arena-club-local.ts';
 import type { LocalClub } from './arena-club-local.ts';
 import { Registration, Standings, SeedEditor } from './ArenaQualification.tsx';
@@ -16,8 +18,6 @@ import './arena.css';
 
 const ArenaRoom = lazy(() => import('./ArenaRoom.tsx').then(m => ({ default: m.ArenaRoom })));
 const Participant = lazy(() => import('./ArenaParticipant.tsx').then(m => ({ default: m.ArenaParticipant })));
-const ClubSetup = lazy(() => import('./ArenaClubSetup.tsx').then(m => ({ default: m.ClubSetup })));
-const ClubTournament = lazy(() => import('./ArenaClub.tsx').then(m => ({ default: m.ClubTournament })));
 
 const phases = { registration: 'Регистрация', qualification: 'Квалификация', seeded: 'Посев',
   matches: 'Дуэли', finalized: 'Итоги' };
@@ -89,7 +89,7 @@ export function ArenaScreen({ close }: { close: () => void }) {
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Не удалось сохранить турнир.'); return false; }
     finally { setBusy(false); }
   }
-  const title = club ? 'Клубный турнир' : event ? phases[event.state.phase] : setup ? 'Новый турнир' : joining ? 'Войти в турнир' : 'FableShot Arena';
+  const title = club ? club.state.name : event ? phases[event.state.phase] : setup ? 'Новый турнир' : joining ? 'Войти в турнир' : 'FableShot Arena';
   return <dialog className="arena" ref={dialog} aria-label="FableShot Arena" data-testid="arena-screen"
     onCancel={e => { if (e.target === e.currentTarget) { e.preventDefault(); back(); } }}>
     <div className="conditions-page">
@@ -99,40 +99,36 @@ export function ArenaScreen({ close }: { close: () => void }) {
         {event && <small>{busy ? 'Сохранение…' : 'На устройстве · v' + event.state.version}</small>}
       </header>
       {error && <p className="arena-error" role="alert">{error}</p>}
-      <div className="conditions-content" key={title}>
+      <div className="conditions-content" key={title} data-arena-page={setup ? 'setup' : club || event ? 'event' : joining ? 'joining' : 'library'}>
         <fieldset className="arena-stack arena-content" disabled={busy}>
-          {club ? <Suspense fallback={<p>Открываем турнир…</p>}><ClubTournament event={club} send={action => saveClub(() => sendClub(club,action))}/></Suspense> : event ? <>
+          {club ? <ClubTournament event={club} send={action => saveClub(() => sendClub(club,action))}/> : event ? <>
             {supportsLocalRoom() && <Suspense fallback={null}><ArenaRoom event={event} save={save} /></Suspense>}
             <Tournament event={event} error={error} busy={busy}
               send={action => save(() => localArenas().send(event, action))} />
           </>
             : joining ? <Suspense fallback={<p>Открываем комнату…</p>}><Participant /></Suspense>
             : setup ? <>
-              <label>Правила турнира <select value={clubMode ? 'club' : 'standard'} onChange={e => setClubMode(e.target.value === 'club')}>
-                <option value="standard">Стандартные</option><option value="club">Клубные · на устройстве организатора</option>
-              </select></label>
-              {clubMode ? <Suspense fallback={null}><ClubSetup create={(name,rules) => void saveClub(() => newClub(name,rules))}/></Suspense>
+              <div className="arena-mode-switch" role="group" aria-label="Правила турнира">
+                <button type="button" aria-pressed={!clubMode} onClick={() => setClubMode(false)}>Стандартный</button>
+                <button type="button" aria-pressed={clubMode} onClick={() => setClubMode(true)}>Клубный</button>
+              </div>
+              {clubMode ? <ClubSetup create={(name,rules) => void saveClub(() => newClub(name,rules))}/>
                 : <ArenaSetup create={(name, plan) => void save(() => localArenas().create(name, plan))} />}
               </>
             : <>
-              <section className="tournament-card">
-                <header><Icon name="trophy" /><h2>Клубный турнир</h2></header>
-                <p>Личные и командные старты. Организатор ведёт карточки на этом устройстве без записи в личный дневник.</p>
-              </section>
-              {saved && <button className="primary" onClick={() => setSetup(true)}>Новый турнир</button>}
+              {saved && <button className="primary arena-create" onClick={() => setSetup(true)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Новый турнир</button>}
               {saved && supportsLocalRoom() && <button className="arena-action" onClick={() => setJoining(true)}>
                 Войти по приглашению</button>}
               {!saved && <p role="alert">Нет доступа к локальному хранилищу. Проверь разрешения браузера.</p>}
               {saved?.damaged.map(id => <p role="alert" key={id}>Турнир {id} повреждён или имеет неизвестную версию. Исходная запись сохранена.</p>)}
               {saved?.club.damaged.map(id => <p role="alert" key={id}>Не удалось прочитать клубный турнир {id}. Исходная запись сохранена.</p>)}
-              {saved && saved.events.length + saved.club.clubs.length > 0 && <h2>На этом устройстве</h2>}
-              {saved?.club.clubs.map(item => <button key={item.log.id} className="arena-row" onClick={() => setClub(item)}>
-                <strong>{item.state.name}</strong><small>Клубные правила · Участников {item.state.people.length}</small></button>)}
-              {saved?.events.map(item => <button key={item.state.config.arenaId} className="arena-row" onClick={() => setEvent(item)}>
-                <strong>{item.name}</strong><b>{phases[item.state.phase]}</b>
-                <small>{new Date(item.created).toLocaleDateString('ru-RU')} · {formats[item.state.config.mode]} · Участников {item.state.participants.length}</small>
+              {saved && <div className="arena-section-heading"><h2>Мои турниры</h2><button type="button" className="arena-icon-action" aria-label="Обновить список" onClick={() => setSaved(library())}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 10a7 7 0 0 1 12-4l3 6M4 12l3 6a7 7 0 0 0 12-4"/></svg></button></div>}
+              {saved && !saved.events.length && !saved.club.clubs.length && <div className="arena-empty"><Icon name="trophy"/><strong>Турниров пока нет</strong></div>}
+              {saved?.club.clubs.map(item => <button key={item.log.id} className="arena-event-row" onClick={() => setClub(item)}>
+                <span className="arena-event-icon"><Icon name="group"/></span><span className="arena-event-info"><strong>{item.state.name}</strong><small>Клубный · {item.state.people.length} уч.</small></span><span className="arena-status" data-done={item.state.finished}>{item.state.finished ? 'Итоги' : item.state.seeds.length && item.state.rules.format === 'combined' ? 'Дуэли' : item.state.started ? 'Квалификация' : 'Состав'}</span><Icon name="right"/></button>)}
+              {saved?.events.map(item => <button key={item.state.config.arenaId} className="arena-event-row" onClick={() => setEvent(item)}>
+                <span className="arena-event-icon"><Icon name="trophy"/></span><span className="arena-event-info"><strong>{item.name}</strong><small>{new Date(item.created).toLocaleDateString('ru-RU')} · {item.state.participants.length} уч.</small></span><span className="arena-status" data-done={item.state.phase === 'finalized'}>{phases[item.state.phase]}</span><Icon name="right"/>
               </button>)}
-              <button className="text-action" onClick={() => setSaved(library())}>Обновить список</button>
             </>}
         </fieldset>
       </div>
@@ -156,9 +152,9 @@ function Tournament({ event, ...actions }: { event: LocalArena } & Omit<Controls
       <header><Icon name="trophy" /><h2>{event.name}</h2></header>
       <Plan config={config} />
     </section>
-    {result && <section className="arena-stack" data-testid="arena-places">
+    {result && <section className="arena-stack arena-results" data-testid="arena-places">
       <h2>Итоговые места</h2>
-      {result.places.map(p => <div key={p.id} className="arena-line">
+      {result.places.map(p => <div key={p.id} className="arena-line arena-place" data-place={p.place}>
         <b>{p.place}</b><strong>{name(p.id)}</strong>
         {config.mode === 'qualification' && <span>{result.qualification.find(row => row.id === p.id)?.total} очк.</span>}
       </div>)}

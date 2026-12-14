@@ -23,14 +23,14 @@ export function ArenaClubTimer({phase,ends,seconds,onEndChange}:{phase:string;en
     setTimer(next);
   }
   function reset() { sound.cancel(); setTimer(initialTimer(settings,'Preparation')); }
-  return <section className="tournament-card arena-stack">
+  return <section className="arena-timer" data-running={timer.status === 'Running'}>
     <h3>{phase} · серия {end} из {ends}</h3>
-    <strong>{timer.phase === 'Preparation' ? 'Подготовка' : 'Стрельба'} · {timerClock(displaySeconds(timer))}</strong>
-    <div className="arena-pad">
-      <button onClick={() => start(true)}>{timer.phase === 'Preparation' && timer.status === 'Running' ? 'Пауза' : 'Подготовка'}</button>
-      <button onClick={() => start(false)}>{timer.phase === 'Series' && timer.status === 'Running' ? 'Пауза' : 'Старт'}</button>
-      <button onClick={reset}>Сброс</button>
-      <button disabled={end >= ends} onClick={() => { reset(); setEnd(end+1); onEndChange?.(end+1); }}>Следующая серия</button>
+    <div className="arena-clock"><span>{timer.phase === 'Preparation' ? 'Подготовка' : 'Стрельба'}</span><strong>{timerClock(displaySeconds(timer))}</strong></div>
+    <div className="arena-timer-controls">
+      <button className="arena-action" onClick={() => start(true)}>{timer.phase === 'Preparation' && timer.status === 'Running' ? 'Пауза' : 'Подготовка'}</button>
+      <button className="primary" onClick={() => start(false)}>{timer.phase === 'Series' && timer.status === 'Running' ? 'Пауза' : 'Старт'}</button>
+      <button className="arena-action" onClick={reset}>Сброс</button>
+      <button className="arena-action" disabled={end >= ends} onClick={() => { reset(); setEnd(end+1); onEndChange?.(end+1); }}>Следующая серия</button>
     </div>
   </section>;
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChoicePicker } from './ChoicePicker.tsx';
+import { Icon } from './TrainingChrome.tsx';
 import { DEFAULT_TARGET, getTargetProfile, TARGET_PROFILES } from './target.ts';
 import { BOW_CATEGORIES, bowCategoryName } from './equipment.ts';
 import type { Category } from './arena.ts';
@@ -62,31 +63,44 @@ export function ArenaSetup({ create }: { create: (name: string, plan: PlanInput)
   function updateRound(index: number, patch: Partial<QualificationRound>) {
     setRounds(rounds.map((r, i) => i === index ? { ...r, ...patch } : r));
   }
-  return <form className="tournament-form" onSubmit={event => {
+  return <form className="tournament-form arena-setup" onInvalid={event => {
+    const field = event.target as HTMLInputElement;
+    const details = field.closest('details');
+    if (details) details.open = true;
+  }} onSubmit={event => {
     event.preventDefault();
     const { distanceMeters, targetProfileId, targetDiameterMm } = separate || !qualifying ? duel : rounds[0];
     create(name, { mode, bow, rounds: qualifying ? rounds : [], ...(matches && {
       bronze, duelConditions: { distanceMeters, targetProfileId, targetDiameterMm } }) });
   }}>
-    <label>Название турнира<input required value={name} onChange={e => setName(e.target.value)} /></label>
-    <div>Формат<ChoicePicker label="Формат" value={mode}
-      options={Object.entries(formats).map(([value, label]) => ({ value, label }))}
-      onChange={value => setMode(value as Category['mode'])} /></div>
-    <div>Тип лука<ChoicePicker label="Тип лука" value={bow}
-      options={BOW_CATEGORIES.filter(c => ['barebow', 'compound', 'recurve'].includes(c.value))}
-      onChange={value => setBow(value as Category['bow'])} /></div>
+    <section className="arena-form-section">
+      <label>Название турнира<input required placeholder="Например, Кубок клуба" value={name} onChange={e => setName(e.target.value)} /></label>
+      <div className="arena-form-fields">
+        <div>Формат<ChoicePicker label="Формат" value={mode}
+          options={Object.entries(formats).map(([value, label]) => ({ value, label }))}
+          onChange={value => setMode(value as Category['mode'])} /></div>
+        <div>Тип лука<ChoicePicker label="Тип лука" value={bow}
+          options={BOW_CATEGORIES.filter(c => ['barebow', 'compound', 'recurve'].includes(c.value))}
+          onChange={value => setBow(value as Category['bow'])} /></div>
+      </div>
+    </section>
     {qualifying && <>
-      {rounds.map((r, i) => <fieldset className="tournament-start tournament-fields" key={i}>
-        <legend>Раунд {i + 1}</legend>
-        <Quantity label="Серий" value={r.series} change={series => updateRound(i, { series })} />
-        <Quantity label="Стрел в серии" value={r.arrowsPerSeries} change={arrowsPerSeries => updateRound(i, { arrowsPerSeries })} />
-        <Conditions value={r} update={patch => updateRound(i, patch)} />
-        {rounds.length > 1 && <button type="button" className="text-action tournament-wide"
-          onClick={() => setRounds(rounds.filter((_, n) => n !== i))}>Убрать раунд {i + 1}</button>}
-      </fieldset>)}
-      <button type="button" className="arena-action" onClick={() => setRounds([...rounds, rounds.at(-1)!])}>Добавить раунд</button>
+      <div className="arena-section-heading"><h2>Квалификация</h2><small>{rounds.reduce((sum,r) => sum + (r.series || 0)*(r.arrowsPerSeries || 0),0)} стрел</small></div>
+      {rounds.map((r, i) => <div className="arena-round-card" key={i}>
+        <details className="arena-round">
+          <summary><span><strong>Раунд {i + 1}</strong><small className="arena-round-meta">{r.series} × {r.arrowsPerSeries} · {r.distanceMeters} м · Ø {r.targetDiameterMm} мм</small></span></summary>
+          <div className="tournament-fields arena-round-fields">
+            <Quantity label="Серий" value={r.series} change={series => updateRound(i, { series })} />
+            <Quantity label="Стрел в серии" value={r.arrowsPerSeries} change={arrowsPerSeries => updateRound(i, { arrowsPerSeries })} />
+            <Conditions value={r} update={patch => updateRound(i, patch)} />
+          </div>
+        </details>
+        {rounds.length > 1 && <button type="button" className="arena-icon-action arena-round-remove" aria-label={'Убрать раунд '+(i+1)}
+          onClick={() => setRounds(rounds.filter((_, n) => n !== i))}><Icon name="delete"/></button>}
+      </div>)}
+      <button type="button" className="arena-add" onClick={() => setRounds([...rounds, rounds.at(-1)!])}>+ Добавить раунд</button>
     </>}
-    {matches && <fieldset className="tournament-start tournament-fields">
+    {matches && <fieldset className="arena-form-section tournament-fields">
       <legend>Дуэли</legend>
       <small className="tournament-wide">{bow === 'compound' ? 'Сумма за 5 серий по 3 стрелы' : 'До 6 сетовых очков · до 5 серий по 3 стрелы'}</small>
       {qualifying && <label className="arena-check tournament-wide"><input type="checkbox" checked={separate}
@@ -95,6 +109,6 @@ export function ArenaSetup({ create }: { create: (name: string, plan: PlanInput)
       <label className="arena-check tournament-wide"><input type="checkbox" checked={bronze}
         onChange={e => setBronze(e.target.checked)} />Матч за бронзу от 4 участников</label>
     </fieldset>}
-    <button className="primary" disabled={!name.trim()}>Создать турнир</button>
+    <div className="arena-form-footer"><button className="primary" disabled={!name.trim()}>Создать турнир</button></div>
   </form>;
 }
