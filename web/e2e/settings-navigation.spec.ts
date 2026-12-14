@@ -300,3 +300,31 @@ for (const colorScheme of ['dark', 'light'] as const) {
     expect(geometry.bottom).toBeLessThan(geometry.middle);
   });
 }
+
+
+test('install QR has one compact copy action and closes without a close button', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (value: string) => { sessionStorage.setItem('test-install-copy', value); },
+    } });
+  });
+  await page.goto('./');
+  await page.getByTestId('open-settings').click();
+  await page.getByRole('button', { name: 'Поделиться ссылкой на установку' }).click();
+  const sheet = page.getByTestId('settings-download-qr');
+  await expect(sheet.getByRole('img')).toBeVisible();
+  await expect(sheet.getByRole('button')).toHaveCount(1);
+  await expect(sheet.getByRole('link')).toHaveCount(0);
+  await expect(sheet.locator('input')).toHaveCount(0);
+  await expect(sheet).not.toContainText('https://');
+  const copy = sheet.getByTestId('settings-copy-install-link');
+  await expect(copy).toHaveAccessibleName('Копировать ссылку');
+  await copy.click();
+  await expect(sheet.getByRole('status')).toHaveText('Ссылка скопирована');
+  expect(await page.evaluate(() => sessionStorage.getItem('test-install-copy')))
+    .toBe('https://github.com/ovepfunkep/FableShot/releases/latest');
+  expect(await sheet.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+});

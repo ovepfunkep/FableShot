@@ -62,3 +62,9 @@
 .recent-practice-stepper input::-webkit-inner-spin-button, .recent-practice-stepper input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
 .settings-notice-choice { display: grid; gap: 6px; margin-bottom: 10px; }
+
+.settings-download-qr { display: grid; justify-items: center; padding: 4px 0 16px; }
+.settings-download-qr img { display: block; width: min(250px, 100%); height: auto; background: #fff; image-rendering: pixelated; border-radius: 12px; }
+.settings-install-copy { flex: 0 0 44px; min-width: 44px; min-height: 44px; color: var(--accent); }
+.settings-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.settings-copy-error { color: var(--danger); text-align: center; font-size: .8125rem; margin-top: 8px; }
