@@ -20,22 +20,36 @@ RADIUS = (np.hypot(X, Y) / SCALE).astype(np.float32)
 BAND = np.minimum((RADIUS / 40).astype(np.uint8), 4)
 
 
-def surface(bgr, H):
+def surface(bgr, H, chroma=False):
     warp = GRID @ np.asarray(H).reshape(3, 3)
     img = cv.warpPerspective(bgr, warp, (SIDE, SIDE))
     valid = cv.warpPerspective(np.ones(bgr.shape[:2], np.uint8), warp, (SIDE, SIDE),
                                flags=cv.INTER_NEAREST) > 0
     value = img.max(axis=2)
     palette = []
+    inks = []
     # Within-sheet colour zones estimate illumination even if much of a ring is hidden.
     for band in range(5):
-        region = value[(BAND == band) & valid & (RADIUS <= 200)]
+        zone = (BAND == band) & valid & (RADIUS <= 200)
+        region = value[zone]
         if len(region) < 100:
             return None
         palette.append(np.percentile(region, 65))
+        if chroma:
+            inks.append(np.median(img[zone], axis=0))
     levels = np.array(palette, np.float32)
     if min(levels) < 30:
         return None
+    if chroma:
+        # A patch can have normal brightness but the wrong colour. Allow either
+        # adjacent ink within registration uncertainty around a printed step.
+        score = np.zeros_like(value, np.float32)
+        for i, ink in enumerate(inks):
+            zone = (RADIUS >= i * 40 - 4) & ((i == 4) | (RADIUS < (i + 1) * 40 + 4))
+            delta = img[zone].astype(np.float32) - ink.astype(np.float32)
+            similarity = 1 - np.linalg.norm(delta, axis=1) / max(np.linalg.norm(ink), 30)
+            score[zone] = np.maximum(score[zone], similarity)
+        return score, valid, np.linalg.inv(warp)
     # Avoid mistaking a printed step in brightness for damaged paper.
     ref = cv.erode(levels[BAND], cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13)))
     return value / ref, valid, np.linalg.inv(warp)
@@ -69,7 +83,8 @@ def measure(sheet, H, threshold=.60):
         return [], []
     _, labels, sizes, _ = cv.connectedComponentsWithStats(mask, connectivity=8)
     areas = sizes[labels[ys, xs], cv.CC_STAT_AREA] / SCALE**2
-    rings = arc_measure(mask, xs, ys)
+    rings = np.concatenate([arc_measure(mask, xs[i:i+2048], ys[i:i+2048])
+                            for i in range(0, len(xs), 2048)], axis=1)
     clarity = rings.mean(axis=0)
     # Centre preference is broad relative to the nominal 3 mm mark radius.
     quality = clarity - .045 * np.abs(depth[ys, xs] - 3.25)
@@ -83,7 +98,8 @@ def measure(sheet, H, threshold=.60):
         if any(math.dist(q['xy'], xy) < 10 for q in marks):
             continue
         note = f'Видимость печати {clarity[i]:.0%}, локальная оценка {quality[i]:.2f}'
-        marks.append(dict(**proposal(H, pt, note), quality=float(quality[i]), area=float(areas[i])))
+        marks.append(dict(**proposal(H, pt, note), quality=float(quality[i]), area=float(areas[i]),
+                          arcs=rings[:, i].tolist()))
     for label in np.flatnonzero((sizes[:, cv.CC_STAT_AREA] >= 12 * SCALE**2) &
                                 (sizes[:, cv.CC_STAT_AREA] < 120 * SCALE**2)):
         x, y, w, h, area = sizes[label]
