@@ -1,7 +1,8 @@
 # Rebuild the existing host score API without patching the source or using Android.
 param([Parameter(Mandatory)][string]$Tools, [Parameter(Mandatory)][string]$Out,
       [string]$MSVC='C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.44.35207',
-      [string]$SDK='C:/Program Files (x86)/Windows Kits/10', [string]$Version='10.0.26100.0')
+      [string]$SDK='C:/Program Files (x86)/Windows Kits/10', [string]$Version='10.0.26100.0',
+      [switch]$KeepReplay)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $vc="$MSVC/bin/HostX64/x64"
@@ -21,4 +22,9 @@ Copy-Item -LiteralPath "$PSScriptRoot/../../ports/cam05-core" -Destination "$tem
 & "$cm/cmake.exe" --build $build --parallel 4
 & "$cm/ctest.exe" --test-dir $build --output-on-failure
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
-Copy-Item -LiteralPath "$build/cam05_replay.exe" -Destination $Out
+if (!$KeepReplay) { Copy-Item -LiteralPath "$build/cam05_replay.exe" -Destination $Out }
+# This probe stops at paper registration, before any score proposals.
+& "$vc/cl.exe" /nologo /EHsc /std:c++17 /O2 /MD /fp:strict "/I$temp/core/src" "/I$temp/core/include" "/I$cv/include" "/Fo$build/register.obj" "/Fe$build/register.exe" "$PSScriptRoot/register.cpp" /link "$build/cam05_core.lib" "$cv/x64/vc16/lib/opencv_world4120.lib"
+Copy-Item -LiteralPath "$build/register.exe" -Destination $Out
+& "$vc/cl.exe" /nologo /EHsc /std:c++17 /O2 /MD /LD "/Fo$build/visibility.obj" "/Fe$build/visibility.dll" "$PSScriptRoot/visibility.cpp" /link "/IMPLIB:$build/visibility.lib"
+Copy-Item -LiteralPath "$build/visibility.dll" -Destination $Out

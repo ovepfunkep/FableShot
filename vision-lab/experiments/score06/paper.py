@@ -72,7 +72,7 @@ def arc_measure(mask, xs, ys):
     return np.array(rings)
 
 
-def measure(sheet, H, threshold=.60):
+def measure(sheet, H, threshold=.60, arc=None):
     light, valid, inverse = sheet
     mask = ((light < threshold) & valid).astype(np.uint8)
     mask = cv.morphologyEx(mask, cv.MORPH_OPEN, cv.getStructuringElement(cv.MORPH_ELLIPSE, (5, 5)))
@@ -83,8 +83,11 @@ def measure(sheet, H, threshold=.60):
         return [], []
     _, labels, sizes, _ = cv.connectedComponentsWithStats(mask, connectivity=8)
     areas = sizes[labels[ys, xs], cv.CC_STAT_AREA] / SCALE**2
-    rings = np.concatenate([arc_measure(mask, xs[i:i+2048], ys[i:i+2048])
-                            for i in range(0, len(xs), 2048)], axis=1)
+    if arc is None:
+        rings = np.concatenate([arc_measure(mask, xs[i:i+2048], ys[i:i+2048])
+                                for i in range(0, len(xs), 2048)], axis=1)
+    else:
+        rings = arc(mask, xs, ys)
     clarity = rings.mean(axis=0)
     # Centre preference is broad relative to the nominal 3 mm mark radius.
     quality = clarity - .045 * np.abs(depth[ys, xs] - 3.25)

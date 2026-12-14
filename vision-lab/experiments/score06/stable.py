@@ -73,7 +73,7 @@ def assess(H, layers, maps):
     return dict(**results, details=details)
 
 
-def analyze(image, H):
+def analyze(image, H, arc=None):
     t = perf_counter()
     sheet = surface(image, H)
     if sheet is None:
@@ -82,7 +82,7 @@ def analyze(image, H):
     maps = sharpness_map(image, H)
     layers = []
     for level in (.60, .50, .70):
-        marks, _ = measure(sheet, H, level)
+        marks, _ = measure(sheet, H, level, arc)
         layers.append(marks)
         if len(layers) == 1:
             single = (perf_counter() - t) * 1000
