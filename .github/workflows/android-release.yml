@@ -65,7 +65,7 @@ jobs:
         working-directory: web
       - run: npm test
         working-directory: web
-      - name: Prepare and build verified CAM-05 native core
+      - name: Build ARM64 PIC registration archive for Score06
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -103,21 +103,19 @@ jobs:
           $build = Join-Path $root 'cam05-build'
           $output = Join-Path $root 'cam05-output'
           $toolchain = Join-Path $ndk 'build/cmake/android.toolchain.cmake'
-          & $cmake -S vision-lab/ports/cam05-core -B $build -G Ninja '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_MAKE_PROGRAM=$ninja" "-DOpenCV_DIR=$openCvDir" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_NDK=$ndk" '-DANDROID_ABI=arm64-v8a' '-DANDROID_PLATFORM=android-24' '-DANDROID_STL=c++_static' '-DBUILD_SHARED_LIBS=ON' '-DCAM05_WITH_OPENCV=ON' '-DOpenCV_STATIC=ON' '-DBUILD_TESTING=OFF' '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF' '-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF' '-DFETCHCONTENT_FULLY_DISCONNECTED=ON' "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=$output"
+          & $cmake -S vision-lab/ports/cam05-core -B $build -G Ninja '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_MAKE_PROGRAM=$ninja" "-DOpenCV_DIR=$openCvDir" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_NDK=$ndk" '-DANDROID_ABI=arm64-v8a' '-DANDROID_PLATFORM=android-24' '-DANDROID_STL=c++_shared' '-DBUILD_SHARED_LIBS=OFF' '-DCAM05_WITH_OPENCV=ON' '-DOpenCV_STATIC=ON' '-DBUILD_TESTING=OFF' '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF' '-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF' '-DFETCHCONTENT_FULLY_DISCONNECTED=ON' "-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=$output"
           if ($LASTEXITCODE -ne 0) { throw 'CAM-05 CMake configuration failed.' }
           & $cmake --build $build --parallel 2 --target cam05_core
           if ($LASTEXITCODE -ne 0) { throw 'CAM-05 core compilation failed.' }
-          $core = Join-Path $output 'libcam05_core.so'
+          $core = Join-Path $output 'libcam05_core.a'
           $readelf = Join-Path $ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-readelf.exe'
-          $elf = (& $readelf --file-header --dynamic --dyn-syms --wide $core) -join "`n"
-          if ($LASTEXITCODE -ne 0 -or $elf -notmatch 'Class:\s+ELF64' -or $elf -notmatch 'Machine:\s+AArch64' -or $elf -notmatch 'Type:\s+DYN' -or $elf -notmatch '\(SONAME\).*\[libcam05_core\.so\]' -or $elf -match '\((?:RPATH|RUNPATH)\)') { throw 'Invalid CAM-05 ARM64 ELF.' }
-          $exports = @([regex]::Matches($elf, '(?m)^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(?:GLOBAL|WEAK)\s+(?:DEFAULT|PROTECTED)\s+(?!UND\b)\d+\s+(\S+)\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
-          $expected = @('cam05_analyze','cam05_cancel','cam05_create','cam05_destroy','cam05_release_reply')
-          if ($exports.Count -ne 5 -or (Compare-Object $expected $exports)) { throw 'CAM-05 public ABI mismatch.' }
-          foreach ($dependency in [regex]::Matches($elf, '\(NEEDED\).*?\[([^\]]+)\]')) {
-            if ($dependency.Groups[1].Value -notmatch '^lib(?:c|m|dl|log|z|android|jnigraphics)\.so$') { throw 'Unexpected dynamic dependency in CAM-05 core.' }
-          }
-          if ($elf -match '(?m)\bUND\s+(?:cam05|Java_|JNI_On)\S*') { throw 'Unresolved CAM-05 ABI import.' }
+          $elf = (& $readelf --file-header --wide $core) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $elf -notmatch 'Machine:\s+AArch64' -or
+              $elf -match 'Machine:\s+(?!\s|AArch64)\S|Class:\s+(?!\s|ELF64)\S|Type:\s+(?!\s|REL)\S') { throw 'Expected an AArch64 ELF64 relocatable archive.' }
+          $nm = Join-Path $ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-nm.exe'
+          $symbols = (& $nm -C --defined-only $core) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $symbols -notmatch ' T .*prepareRegistration\(' -or $symbols -notmatch ' T .*registerTarget\(') { throw 'Missing Score06 registration functions.' }
+          "SCORE06_OPENCV=$openCvDir" >> $env:GITHUB_ENV
           "CAM05_READELF=$readelf" >> $env:GITHUB_ENV
           "CAM05_CORE=$core" >> $env:GITHUB_ENV
           "CAM05_NDK=$ndkVersion" >> $env:GITHUB_ENV
@@ -132,7 +130,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
           if (!$env:CAM05_CORE -or !$env:CAM05_NDK) { throw 'CAM-05 core was not prepared.' }
-          $argsForBuild = @{ JdkHome = $env:JAVA_HOME; Release = $true; UnsignedRelease = $true; GoogleDriveBackup = $true; Cam05CoreLibrary = $env:CAM05_CORE; Cam05NdkVersion = $env:CAM05_NDK }
+          $argsForBuild = @{ JdkHome = $env:JAVA_HOME; Release = $true; UnsignedRelease = $true; GoogleDriveBackup = $true; Score06Beta = $true; Score06RegistrationLibrary = $env:CAM05_CORE; Score06OpenCvDir = $env:SCORE06_OPENCV; Cam05NdkVersion = $env:CAM05_NDK }
           $firebase = 'false'
           $firebasePath = Join-Path $env:RUNNER_TEMP 'fableshot-google-services.json'
           try {
@@ -157,7 +155,7 @@ jobs:
           try {
             $nativeCheck = Join-Path $env:RUNNER_TEMP 'cam05-apk-verification'
             New-Item -ItemType Directory -Path $nativeCheck | Out-Null
-            foreach ($name in @('libcam05_core.so','libfableshot_cam05.so')) {
+            foreach ($name in @('libc++_shared.so','libfableshot_cam05.so')) {
               $entry = @($archive.Entries | Where-Object FullName -CEQ "lib/arm64-v8a/$name")
               if ($entry.Count -ne 1 -or $entry[0].Length -lt 64) { throw "Expected one ARM64 $name in APK." }
               $file = Join-Path $nativeCheck $name
@@ -165,8 +163,9 @@ jobs:
               $headers = (& $env:CAM05_READELF --file-header --dynamic --wide $file) -join [Environment]::NewLine
               if ($LASTEXITCODE -ne 0 -or $headers -notmatch 'Class:\s+ELF64' -or $headers -notmatch 'Machine:\s+AArch64' -or $headers -notmatch 'Type:\s+DYN' -or $headers -match '\((?:RPATH|RUNPATH)\)') { throw "Invalid packaged CAM-05 binary: $name" }
               if ($name -eq 'libfableshot_cam05.so') {
-                if ($headers -notmatch '\(NEEDED\).*?\[libcam05_core\.so\]') { throw 'Packaged JNI does not link the real CAM-05 core.' }
-                if ($headers -match '\(NEEDED\).*?\[libc\+\+_shared\.so\]' -and !$archive.GetEntry('lib/arm64-v8a/libc++_shared.so')) { throw 'Packaged JNI requires libc++_shared.so.' }
+                if ($headers -notmatch '\(NEEDED\).*?\[libc\+\+_shared\.so\]' -or $headers -match '\(NEEDED\).*?\[lib(cam05|opencv)') { throw 'Unexpected Score06 linkage.' }
+                $exports = (& $env:CAM05_READELF --dyn-syms --wide $file) -join "`n"
+                if ($LASTEXITCODE -ne 0 -or $exports -notmatch 'GLOBAL\s+DEFAULT\s+\d+\s+JNI_OnLoad\b') { throw 'Missing JNI_OnLoad.' }
               }
             }
           } finally { $archive.Dispose() }
@@ -275,7 +274,7 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $signedApk = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $output).Path)
           try {
-            foreach ($name in @('libcam05_core.so','libfableshot_cam05.so')) {
+            foreach ($name in @('libc++_shared.so','libfableshot_cam05.so')) {
               if (!$signedApk.GetEntry("lib/arm64-v8a/$name")) { throw "Signed APK is missing $name" }
             }
           } finally { $signedApk.Dispose() }

@@ -1,6 +1,6 @@
-# VISION-SCORE06-RELEASE-01 · локальный пилот
+# Vision Score06 Beta в Android
 
-Изолированный debug-пакет `app.fableshot.android.webpilot`. Обычная сборка оставляет Score06 выключенным. Для возврата к прежнему пилоту уберите параметры Score06. Не устанавливайте поверх обычного пилота без резервной копии данных.
+С версии 0.30.44 основной APK `app.fableshot.android.react` включает нативный Score06. Камера по умолчанию выключена. Прежний выбор пользователя сохраняется. В настройках тренировки её можно включить через «Камера мишени». Обычный ввод остаётся доступным.
 
 ## Границы
 
@@ -17,7 +17,7 @@
 2. Из `web/native/android` нужны также `MainActivity.java`, `VisionCameraView.java`, `DocumentExportPlugin.java`, `PracticeTimerSoundPlugin.java`, `LocalRoomProbe.java`, `LocalRoomProbePlugin.java`, `LocalRoomSeriesStore.java`, `fableshot_icon.png`, тесты `VisionFaceEngineTest.java` и `VisionCameraViewTest.java`.
 3. Заголовки того же `vision-lab/ports/cam05-core` из `src` и `include`, включая `input.hpp`, `preprocess.hpp`, `cam05_core_v1.h` и их зависимости. Нужен собранный с OpenCV архив PIC `libcam05_core.a` для arm64-v8a с доступными функциями регистрации. Совместимость с внутренним C++ API нужно проверить при линковке. Одного публичного ABI 1 `libcam05_core.so` недостаточно.
 4. JDK 21, Android SDK, та же ревизия NDK, CMake 3.22.1, Ninja, OpenCV Android 4.12.0 со статическими core и imgproc, локальные Gradle 8.14.3 и кэш зависимостей Capacitor 8.6.0 и CameraX 1.4.2. Настройки через `.tools/android-toolchain.json` или `ANDROID_HOME` и `GRADLE_USER_HOME`. Задать отдельные TEMP и XDG_CACHE_HOME для сборки.
-5. Параметры скрипта `web/scripts/build-android.ps1` для проверки пилота в полной копии — `-VisionPilot -Score06Beta -Cam05NdkVersion <ревизия> -Score06RegistrationLibrary <путь-к-libcam05_core.a> -Score06OpenCvDir <OpenCV-android-sdk/sdk/native/jni>`. Ветви Release, CAM-05 и тестовый backend с Score06 несовместимы.
+5. Для основного APK используйте `-Release -Score06Beta`. Совместное использование с `-Cam05CoreLibrary` или фикстурами запрещено. В CI применяется `-UnsignedRelease` с отдельной защищённой подписью. Для локальной подписи нужны существующий ключ и переменная окружения `FABLESHOT_ANDROID_SIGNING_PASSWORD`. Значения секретов в команду не вставлять. Для Drive задайте также `VITE_FABLESHOT_GOOGLE_CLIENT_ID`. Для Release требуется локальный `.tools/android-toolchain.json`. Каталог NDK для Bridge должен находиться вне корня состояния Bridge и зарегистрированных проектов.
 
 ## Проверки до использования
 
@@ -37,12 +37,13 @@
 if ($LASTEXITCODE) { throw 'CMake configure failed' }
 & $cmake --build $arm --parallel 4
 if ($LASTEXITCODE) { throw 'Core build failed' }
-./web/scripts/build-android.ps1 -VisionPilot -Score06Beta -Cam05NdkVersion 30.0.16248370 `
-  -Score06RegistrationLibrary "$arm/libcam05_core.a" -Score06OpenCvDir $cvAndroid
+./web/scripts/build-android.ps1 -Release -Score06Beta -Cam05NdkVersion 30.0.16248370 `
+  -Score06RegistrationLibrary "$arm/libcam05_core.a" -Score06OpenCvDir $cvAndroid `
+  -GoogleDriveBackup -FirebaseConfig $firebaseConfig -Keystore $keystore
 ```
 
 PIC включён в CMake ядра. При неполном общем кэше можно добавить `-Score06MavenRepo <локальный-каталог-Maven>`. В использованном репозитории есть CameraX 1.4.2 с зависимостями и полный androidx.lifecycle:lifecycle-livedata:2.6.2 (pom, module, aar). Берите файлы из проверенных кэшей Gradle, сохраняя структуру group/path/artifact/version/filename. Не смешивайте индексы metadata разных кэшей. Для Bridge держите отдельный экземпляр NDK. Gradle может создавать жёсткие ссылки на libc++_shared.so, которые проверка комплекта отклоняет.
 
-Скрипт выводит путь к FableShot-Web-score06-pilot.apk. Проверить ARM64 JNI и libc++_shared.so, отсутствие отдельных библиотек CAM-05 и OpenCV. Пилот и обычный debug используют одно имя пакета.
+Скрипт сохраняет подписанный APK в `artifacts/FableShot-android-<versionCode>.apk`. Проверить пакет, совпадение сертификата с прошлым выпуском, выравнивание на 16 КБ, ARM64 JNI и libc++_shared.so, отсутствие отдельных библиотек CAM-05 и OpenCV. Параметр `-VisionPilot` оставлен только для изолированных debug-тестов.
 
 На ARM64 без сети выполнить Cam05MobileTest. Убедиться, что score06BlankUsesThreeAttemptsAndRequiresManualEntry выполнен без пропуска. Проверить пересъёмку, сохранность правок и ручной ввод для остальных профилей. До подтверждения подсказки не дают очков, пустой ответ не создаёт промах. Проверить отмену, фон, очистку PNG и ресурсы по списку выше. Фото остаются локально.

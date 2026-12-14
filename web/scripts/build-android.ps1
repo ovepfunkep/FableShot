@@ -26,8 +26,9 @@ if ($VisionPilot -and $Release) { throw 'VisionPilot is only available for the d
 $cam05Test = [bool]$Cam05TestFixture
 $cam05Enabled = $cam05Test -or [bool]$Cam05CoreLibrary -or $Score06Beta
 if ($Score06Beta) {
-    if (!$VisionPilot -or $Release -or $cam05Test -or $Cam05CoreLibrary -or $FirebaseConfig -or $GoogleDriveBackup -or $Keystore) {
-        throw 'Score06 requires isolated offline VisionPilot debug without fixtures, other engines or release options.'
+    if ((!$VisionPilot -and !$Release) -or $cam05Test -or $Cam05CoreLibrary -or
+        ($VisionPilot -and ($FirebaseConfig -or $GoogleDriveBackup -or $Keystore))) {
+        throw 'Score06 requires Release or isolated VisionPilot without fixtures or another engine.'
     }
     if (!$Cam05NdkVersion -or !$Score06RegistrationLibrary -or !$Score06OpenCvDir) {
         throw 'Specify -Cam05NdkVersion, -Score06RegistrationLibrary (ARM64 PIC libcam05_core.a) and -Score06OpenCvDir (OpenCV 4.12.0 Android sdk/native/jni).'
@@ -90,7 +91,7 @@ if ($Cam05NdkVersion) {
 $toolchainRoot = [IO.Path]::GetFullPath($toolchain.ToolchainRoot)
 $mirrorName = if ($Release) { 'release-apk-web-vision' } else { 'pilot-apk-web' }
 # Use a fresh release mirror for native CAM-05 so Gradle and generated sources cannot inherit a stale pilot or fixture.
-if ($Release -and $Cam05CoreLibrary) { $mirrorName += '-cam05-' + [guid]::NewGuid().ToString('N') }
+if ($Release -and $cam05Enabled) { $mirrorName += '-cam05-' + [guid]::NewGuid().ToString('N') }
 if ($VisionPilot) {
     $Offline = $true
     $scratchRoot = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { [IO.Path]::GetTempPath() }
@@ -514,7 +515,8 @@ try {
 
 $artifacts = if ($VisionPilot) { $mirror } else { Join-Path $repoRoot 'artifacts' }
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
-$outputName = if ($Score06Beta) { 'FableShot-Web-score06-pilot.apk' }
+$outputName = if ($Score06Beta -and $Release -and !$UnsignedRelease) { "FableShot-android-$versionCode.apk" }
+elseif ($Score06Beta -and $VisionPilot) { 'FableShot-Web-score06-pilot.apk' }
 elseif ($cam05Test) { "FableShot-Web-cam05-test-$Cam05TestFixture.apk" }
 elseif ($cam05Enabled -and $Release -and $UnsignedRelease) { 'FableShot-CAM05-unsigned.apk' }
 elseif ($cam05Enabled -and $Release) { 'FableShot-CAM05.apk' }

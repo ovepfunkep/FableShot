@@ -1,6 +1,6 @@
 import { readDiary } from './stored-journal.ts';
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 import { emptyPractice } from '../src/practice.ts';
 import type { DiaryEntry } from '../src/persistence.ts';
@@ -24,17 +24,18 @@ const makeEntry = (id: string, day: string, twoRounds = false): DiaryEntry => ({
   },
 });
 
-test.beforeEach(async ({ page }) => {
+async function seedDiary(page: Page, entries = [makeEntry('first', '2026-11-01', true), makeEntry('second', '2026-11-03')]) {
   await page.addInitScript(({ entries, equipment }) => {
     if (localStorage.getItem('app.fableshot.practice-diary.v1')) return;
     localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries }));
     localStorage.setItem('app.fableshot.equipment.v1', JSON.stringify({
       bows: [equipment.bow], arrows: [equipment.arrows], kits: [{ id: equipment.id, name: equipment.name, bowId: 'bow', arrowsId: 'arrows' }],
     }));
-  }, { entries: [makeEntry('first', '2026-11-01', true), makeEntry('second', '2026-11-03')], equipment });
-});
+  }, { entries, equipment });
+}
 
 test('a completed report manages rounds and series and repeats the selected conditions in a new entry', async ({ page }) => {
+  await seedDiary(page);
   await page.goto('./');
   await openHistoryEntry(page, 'first');
   const openStructure = async () => {
@@ -71,6 +72,7 @@ test('a completed report manages rounds and series and repeats the selected cond
 });
 
 test('arrow history aggregates saved sessions and progress exports the selected sessions', async ({ page }) => {
+  await seedDiary(page);
   await page.goto('./');
   await page.getByTestId('nav-equipment').click();
   await page.getByTestId('equipment-catalog-tab-arrows').click();
@@ -111,18 +113,29 @@ test('arrow history aggregates saved sessions and progress exports the selected 
 });
 
 test('the ten streak feedback runs on new shots and never replays on reopening a series', async ({ page }) => {
+  // The first series inherits the average series length of the last completed training.
+  const previous = makeEntry('previous', '2026-11-03');
+  previous.practice.rounds[0].series[0].shots.push(hit('9', 9, .15, 3));
+  await seedDiary(page, [previous]);
   await page.goto('./');
   await openTraining(page);
-  const effect = page.getByTestId('arrow-panel').locator('[data-clean-series]');
+  const panel = page.getByTestId('arrow-panel');
+  const effect = panel.locator('[data-clean-series]');
+  await expect(panel.locator('[data-shot-slot]')).toHaveCount(3);
   for (let index = 1; index <= 3; index++) {
+    const slot = page.getByTestId(`shot-${index}`);
     await page.getByTestId('target').click();
+    await expect(slot).toHaveAttribute('data-score-ten', 'true');
     if (index === 3) await expect(effect).toHaveAttribute('data-clean-series', 'jump');
     await page.getByRole('button', { name: `Стрела №${index}`, exact: true }).click();
-    if (index < 3) await expect(page.getByTestId(`shot-${index}`).locator('[data-shot-tier="ten"]')).toHaveCount(1);
+    if (index < 3) await expect(slot.locator('[data-shot-tier="ten"]')).toHaveCount(1);
+    await expect(slot).toHaveAccessibleName(new RegExp(`физическая стрела №${index}$`));
   }
   await page.getByTestId('next-end').click();
+  await expect(page.getByTestId('series-score')).toHaveText('0/0');
   await expect(effect).toHaveCount(0);
   await page.getByRole('button', { name: 'Предыдущая серия' }).click();
+  await expect(page.getByTestId('series-score')).toHaveText('30/30');
   await expect(effect).toHaveCount(0);
-  await expect(page.getByTestId('arrow-panel').locator('[data-shot-motion]')).toHaveCount(0);
+  await expect(panel.locator('[data-shot-motion]')).toHaveCount(0);
 });
