@@ -66,7 +66,7 @@ export type Arena = {
   readonly result?: ArenaResult;
 };
 
-function freeze<T>(value: T): T {
+export function freeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child);
     Object.freeze(value);

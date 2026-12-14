@@ -55,3 +55,6 @@ dialog.arena {
   .arena-line { flex-wrap: wrap; }
   .arena-row { grid-template-columns: minmax(0, 1fr); }
 }
+.arena .club-audit { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 55vh; overflow-y: auto; }
+.arena select { width: 100%; max-width: 100%; min-height: 44px; color: inherit; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--control-radius, 14px); }
+.arena .arena-line input.club-total { width: 7em; min-width: 0; text-align: right; }

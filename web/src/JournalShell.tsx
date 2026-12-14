@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { Conditions } from './conditions.ts';
 import { formatAverage } from './preferences.ts';
@@ -283,6 +283,88 @@ function HomeInsightCard({ recent, notes, today, onOpen, onProgress }: {
   </>;
 }
 
+const QuickArena = lazy(() => import('./ArenaScreen.tsx').then(module => ({ default: module.ArenaScreen })));
+const quickModeKey = 'app.fableshot.home-quick-mode.v1';
+type QuickMode = 'group' | 'arena';
+
+function HomeQuickAction({ onGroup }: { onGroup?: () => void }) {
+  const { preferences } = useTrainingPreferences();
+  const [stored, setStored] = useState<QuickMode>(() => {
+    try { return localStorage.getItem(quickModeKey) === 'arena' ? 'arena' : 'group'; }
+    catch { return 'group'; }
+  });
+  const mode = onGroup ? stored : 'arena';
+  const [choose, setChoose] = useState(false);
+  const [arena, setArena] = useState(false);
+  const press = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const suppress = useRef(false);
+  const clear = () => window.clearTimeout(timer.current);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  function select(next: QuickMode) {
+    if (next === 'group' && !onGroup) return;
+    if (next !== mode && preferences.haptics) navigator.vibrate?.(12);
+    setStored(next);
+    try { localStorage.setItem(quickModeKey, next); } catch { /* selection still works in memory */ }
+  }
+  function toggle() { if (onGroup) select(mode === 'group' ? 'arena' : 'group'); }
+  const label = mode === 'group' ? 'Групповая тренировка' : 'Провести турнир';
+  return <>
+    <button type="button" className="journal-home-mini journal-home-quick" data-testid={mode === 'group' ? 'home-group-room' : 'home-arena'}
+      data-mode={mode} aria-label={label} aria-haspopup={mode === 'arena' ? 'dialog' : undefined}
+      aria-description={onGroup ? 'Свайп вверх или вниз переключает режим. Долгое нажатие открывает выбор.' : undefined}
+      aria-keyshortcuts={onGroup ? 'ArrowUp ArrowDown' : undefined}
+      onPointerDown={event => {
+        if (!event.isPrimary || event.button !== 0) return;
+        clear(); suppress.current = false;
+        press.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+        if (onGroup) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          timer.current = window.setTimeout(() => {
+            if (!press.current || press.current.moved) return;
+            suppress.current = true; setChoose(true);
+          }, 500);
+        }
+      }}
+      onPointerMove={event => {
+        const start = press.current;
+        if (!start || start.id !== event.pointerId) return;
+        const dx = event.clientX - start.x, dy = event.clientY - start.y;
+        if (Math.hypot(dx, dy) > 10) { clear(); start.moved = true; suppress.current = true; }
+      }}
+      onPointerUp={event => {
+        clear();
+        const start = press.current; press.current = null;
+        if (!start || start.id !== event.pointerId || !onGroup) return;
+        const dx = event.clientX - start.x, dy = event.clientY - start.y;
+        if (Math.abs(dy) >= 24 && Math.abs(dy) > 1.4 * Math.abs(dx)) { suppress.current = true; toggle(); }
+      }}
+      onPointerCancel={() => { clear(); press.current = null; suppress.current = true; }}
+      onLostPointerCapture={() => { clear(); press.current = null; }}
+      onContextMenu={event => { if (onGroup) { event.preventDefault(); clear(); suppress.current = true; setChoose(true); } }}
+      onKeyDown={event => {
+        if (onGroup && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) { event.preventDefault(); toggle(); }
+      }}
+      onClick={event => {
+        if (event.detail !== 0 && suppress.current) { suppress.current = false; return; }
+        if (mode === 'group') onGroup?.(); else setArena(true);
+      }}>
+      <span className="journal-home-quick-glyph" key={mode}>{mode === 'group' ? <Icon name="group" /> : <JournalGlyph name="trophy" />}</span>
+      {onGroup && <span className="journal-home-quick-dots" aria-hidden="true"><i data-selected={mode === 'group'} /><i data-selected={mode === 'arena'} /></span>}
+    </button>
+    {choose && onGroup && <BottomSheet title="Быстрый доступ" onClose={() => setChoose(false)} tag="home-quick-choice">
+      <div className="journal-home-quick-choices">
+        {(['group', 'arena'] as const).map(item => <button key={item} type="button" aria-pressed={mode === item}
+          onClick={() => { select(item); setChoose(false); }}>
+          {item === 'group' ? <Icon name="group" /> : <JournalGlyph name="trophy" />}
+          {item === 'group' ? 'Групповая тренировка' : 'Провести турнир'}
+        </button>)}
+      </div>
+    </BottomSheet>}
+    {arena && <Suspense fallback={null}><QuickArena close={() => setArena(false)} /></Suspense>}
+  </>;
+}
+
 export function JournalHome({ active, paused, recent, notes, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onEquipment,
   tournaments, activeId, onTournament, onProgress }: {
   active: boolean;
@@ -323,9 +405,7 @@ export function JournalHome({ active, paused, recent, notes, conditions, needsEq
         <button type="button" className="primary journal-home-primary" data-testid="home-start-training" onClick={needsEquipment ? onConditions : onStart}>
           <JournalGlyph name="start" />{active ? 'Продолжить тренировку' : needsEquipment ? 'Выбрать снаряжение' : 'Начать'}
         </button>
-        {onGroup && <button type="button" className="journal-home-mini" data-testid="home-group-room" aria-label="Групповая тренировка" onClick={onGroup}>
-          <Icon name="group" />
-        </button>}
+        <HomeQuickAction onGroup={onGroup} />
       </div>
     </section>
     {tournament && <button type="button" className="journal-home-card journal-upcoming" onClick={() => onTournament(tournament)}>
