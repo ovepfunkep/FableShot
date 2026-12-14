@@ -86,7 +86,8 @@ def analyze(image, H, arc=None):
         layers.append(marks)
         if len(layers) == 1:
             single = (perf_counter() - t) * 1000
-    return dict(**assess(H, layers, maps), ms=(perf_counter() - t) * 1000, singleMS=single,
+    result = assess(H, layers, maps)
+    return dict(**result, ms=(perf_counter() - t) * 1000, singleMS=single,
                 status='ok', layers=layers)
 
 
