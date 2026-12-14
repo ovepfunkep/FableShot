@@ -14,7 +14,20 @@ export type Cam05Evidence = {
   scoreRange: Cam05ScoreRange | null;
   scoreBasis: string | null;
 };
-export type Cam05Frame = { frameId: string; requestId: string; test: boolean };
+export type Cam05Frame = { frameId: string; requestId: string; test: boolean; score06?: true };
+export const SCORE06_ENGINE = 'score06-paper/1';
+export function supportsScore06Profile(spec: TargetSpec) {
+  return spec.profileId === 'wa-indoor-outer-v1' && spec.diameterMm === 400 &&
+    Number.isFinite(spec.shaftDiameterMm) && spec.shaftDiameterMm > 0;
+}
+
+export type Score06Observation = {
+  requestId: string;
+  status: 'ok' | 'check_manually' | 'registration_failed';
+  manualReview: true;
+  proposals: readonly Point[]; // Paper coordinates in units of one radius, Y down.
+  pending: readonly Point[];
+};
 type StreamSize = { width: number; height: number };
 export type Cam05Resolution = {
   boundAnalysis: StreamSize | null;
@@ -60,6 +73,7 @@ export type FrameObservation = {
   candidates: readonly Candidate[];
   timingsMs: Readonly<Record<string, number>>;
   cam05?: Cam05Observation;
+  score06?: Score06Observation;
 };
 export type ObservationRef = { frameId: string; candidateId: string };
 export type Track = Contact & {
@@ -173,6 +187,21 @@ function isCam05Observation(value: Record<string, unknown>, candidates: Candidat
       (candidate.point === null || !!(cam05.scoringEligible && candidate.cam05?.state === 'visible' && candidate.cam05.contact)));
 }
 
+function isScore06Observation(value: Record<string, unknown>, image: FrameGeometry) {
+  const { score06, calibration, candidates, engineVersion } = value;
+  if (score06 === undefined) return engineVersion !== SCORE06_ENGINE;
+  if (engineVersion !== SCORE06_ENGINE || value.cam05 !== undefined || !record(score06) ||
+      !requestId(score06.requestId) || value.frameId !== `capture-${score06.requestId}` ||
+      !Array.isArray(candidates) || candidates.length || !record(calibration) || score06.manualReview !== true ||
+      !Array.isArray(score06.proposals) || !Array.isArray(score06.pending)) return false;
+  const points = [...score06.proposals, ...score06.pending];
+  if (!points.every(point) || !unique(points.map(p => JSON.stringify([p.x, p.y])))) return false;
+  if (score06.status === 'registration_failed') return !points.length && calibration.quality === 'unregistered' &&
+    image.originalToPaper === null && calibration.uncertaintyRadius === null;
+  return calibration.quality === 'usable' && calibration.uncertaintyRadius === 5 / 200 &&
+    score06.status === (score06.proposals.length ? 'ok' : 'check_manually');
+}
+
 function isGeometry(value: unknown): value is FrameGeometry {
   if (!record(value) || !integer(value.width) || value.width === 0 || !integer(value.height) || value.height === 0 ||
     (value.orientation !== 0 && value.orientation !== 90 && value.orientation !== 180 && value.orientation !== 270)) return false;
@@ -200,6 +229,7 @@ export function isFrameObservation(value: unknown): value is FrameObservation {
       (candidate.ending === 'visible-contact' || candidate.ending === 'interrupted' || candidate.ending === 'unknown') &&
       (candidate.occlusion === 'clear' || candidate.occlusion === 'occluded' || candidate.occlusion === 'unknown')) &&
     unique(candidates.map(candidate => candidate.id)) && isCam05Observation(value, candidates, value.image) &&
+    isScore06Observation(value, value.image) &&
     record(timingsMs) && Object.values(timingsMs).every(nonnegative);
 }
 
@@ -211,6 +241,9 @@ export function isVisionResult(value: unknown, sessionId: string): value is Visi
   const byFrame = new Map(observations.map(frame => [frame.frameId, new Map(frame.candidates.map(candidate => [candidate.id, candidate]))]));
   const cam05 = observations.find(frame => frame.cam05);
   const { frames, tracks } = value;
+  // Paper observations contain no component evidence or externally supplied tracks.
+  if (observations.some(frame => frame.score06) &&
+      (observations.length !== 1 || frames.length !== 1 || tracks.length !== 0)) return false;
   if (byFrame.size !== observations.length ||
     !Array.from(frames).every(frame => record(frame) && id(frame.frameId) && byFrame.has(frame.frameId) && id(frame.url)) ||
     !unique(frames.map(frame => frame.frameId)) || (cam05 && (observations.length !== 1 || frames.length !== 1))) return false;
@@ -237,7 +270,8 @@ export function isVisionEvent(value: unknown, sessionId: string): value is Visio
   if (value.kind === 'finish-request') {
     const { cam05 } = value;
     return value.schemaVersion === VISION_SCHEMA_VERSION && (cam05 === undefined || record(cam05) &&
-      requestId(cam05.requestId) && cam05.frameId === `capture-${cam05.requestId}` && typeof cam05.test === 'boolean');
+      requestId(cam05.requestId) && cam05.frameId === `capture-${cam05.requestId}` && typeof cam05.test === 'boolean' &&
+      (cam05.score06 === undefined || cam05.score06 === true && !cam05.test));
   }
   if (value.kind === 'aborted') return value.schemaVersion === VISION_SCHEMA_VERSION &&
     (value.reason === 'closed' || value.reason === 'permission-denied' || value.reason === 'background' ||

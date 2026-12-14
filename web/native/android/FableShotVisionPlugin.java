@@ -135,7 +135,13 @@ public final class FableShotVisionPlugin extends Plugin {
             if (!foreground()) { call.reject("Сканирование приостановлено.", "BACKGROUND"); return; }
             if (!hasRearCamera()) { call.reject("Камера мишени недоступна.", "CAMERA_UNAVAILABLE"); return; }
             double shaftDiameter = spec.optDouble("shaftDiameterMm");
-            boolean cam05 = Cam05Build.ENABLED && shaftDiameter == 6;
+            if (Cam05Build.SCORE06 && (!(spec.opt("diameterMm") instanceof Number) || spec.optDouble("diameterMm") != 400 ||
+                    !(spec.opt("shaftDiameterMm") instanceof Number) || !Double.isFinite(shaftDiameter) || shaftDiameter <= 0)) {
+                call.reject("Для этой мишени отметь попадания вручную.", "INVALID_SESSION");
+                return;
+            }
+            // Both pilots use the same frozen BGR frame, PNG and cancellation lifecycle.
+            boolean cam05 = Cam05Build.SCORE06 || (Cam05Build.ENABLED && shaftDiameter == 6);
             Attempt attempt = new Attempt(id, expected, cam05);
             attempt.shaftDiameter = shaftDiameter;
             active = attempt;
@@ -238,7 +244,7 @@ public final class FableShotVisionPlugin extends Plugin {
         try {
             attempt.view = new VisionCameraView(getActivity(), attempt.expected,
                 () -> abort(attempt, "closed", true), () -> toggleTorch(attempt), () -> requestFinish(attempt));
-            attempt.view.showEngine(attempt.cam05, Cam05Build.ENABLED, attempt.shaftDiameter);
+            if (!Cam05Build.SCORE06) attempt.view.showEngine(attempt.cam05, Cam05Build.ENABLED, attempt.shaftDiameter);
             if (attempt.cam05 && Cam05Build.TEST) attempt.view.showTestBackend();
             Window window = getActivity().getWindow();
             View decor = window.getDecorView();
@@ -406,8 +412,12 @@ public final class FableShotVisionPlugin extends Plugin {
 
     private void notifyFinish(Attempt attempt) {
         if (attempt.job == null) sendEvent(attempt, "finish-request", null, null);
-        else notifyListeners("visionEvent", event(attempt, "finish-request").put("cam05", new JSObject()
-            .put("frameId", attempt.frameId()).put("requestId", Long.toString(attempt.job.requestId)).put("test", Cam05Build.TEST)));
+        else {
+            JSObject frozen = new JSObject().put("frameId", attempt.frameId())
+                .put("requestId", Long.toString(attempt.job.requestId)).put("test", Cam05Build.TEST);
+            if (Cam05Build.SCORE06) frozen.put("score06", true);
+            notifyListeners("visionEvent", event(attempt, "finish-request").put("cam05", frozen));
+        }
     }
 
     private void awaitFreshFrame(Attempt attempt) {
@@ -490,10 +500,12 @@ public final class FableShotVisionPlugin extends Plugin {
         String failure = "analysis-error";
         try {
             Rect crop = sample.crop();
-            String digest = Cam05Raster.bgrSha256(prepared.bgr(), crop.width(), crop.height(), prepared.stride());
+            String digest = Cam05Build.SCORE06 ? null : Cam05Raster.bgrSha256(prepared.bgr(), crop.width(), crop.height(), prepared.stride());
             byte[] answer = attempt.job.analyze(prepared.bgr(), crop.width(), crop.height(), prepared.stride());
-            JSObject result = Cam05Result.adapt(answer, Cam05Build.TEST, attempt.id, attempt.frameId(),
-                attempt.job.requestId, attempt.started, sample, file);
+            JSObject result = Cam05Build.SCORE06
+                ? Cam05Result.adaptPaper(answer, attempt.id, attempt.job.requestId, attempt.started, sample, file)
+                : Cam05Result.adapt(answer, Cam05Build.TEST, attempt.id, attempt.frameId(),
+                    attempt.job.requestId, attempt.started, sample, file);
             if (attempt.job.cancelled()) throw new CancellationException();
             if (!directory.mkdirs() && !directory.isDirectory()) throw new IOException("Camera cache unavailable");
             try (FileOutputStream stream = new FileOutputStream(file)) {
@@ -501,7 +513,7 @@ public final class FableShotVisionPlugin extends Plugin {
                     throw new IOException("Cannot encode frozen frame");
             }
             JSONObject observation = result.getJSONArray("observations").getJSONObject(0);
-            observation.getJSONObject("cam05").put("bgrSha256", digest).put("pngBytes", file.length())
+            if (!Cam05Build.SCORE06) observation.getJSONObject("cam05").put("bgrSha256", digest).put("pngBytes", file.length())
                 .put("resolution", Cam05Result.resolution(sample, attempt.boundAnalysis, attempt.boundPreview, attempt.fallback));
             observation.getJSONObject("timingsMs")
                 .put("frameAgeAtFreeze", attempt.frozenAt - sample.time())
@@ -562,7 +574,9 @@ public final class FableShotVisionPlugin extends Plugin {
         if (notify) sendEvent(attempt, "aborted", "reason", reason);
         if (attempt.finishCall != null) {
             String message = switch (reason) {
-                case "analysis-error" -> "Не удалось распознать стрелы. Пересними кадр или продолжи вручную.";
+                case "analysis-error" -> Cam05Build.SCORE06
+                    ? "Не удалось проверить мишень. Пересними кадр или продолжи вручную."
+                    : "Не удалось распознать стрелы. Пересними кадр или продолжи вручную.";
                 case "analysis-cancelled" -> "Распознавание отменено.";
                 default -> "Не удалось получить кадр.";
             };

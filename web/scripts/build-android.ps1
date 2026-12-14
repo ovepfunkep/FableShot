@@ -13,14 +13,47 @@ param(
     [switch] $UnsignedRelease,
     [string] $Keystore,
     [string] $FirebaseConfig,
-    [switch] $GoogleDriveBackup
+    [switch] $GoogleDriveBackup,
+    [switch] $Score06Beta,
+    [string] $Score06RegistrationLibrary,
+    [string] $Score06OpenCvDir,
+    [string] $Score06MavenRepo
 )
 
 $ErrorActionPreference = 'Stop'
 if ($UnsignedRelease -and !$Release) { throw 'UnsignedRelease requires Release.' }
 if ($VisionPilot -and $Release) { throw 'VisionPilot is only available for the debug APK. Release already includes Vision.' }
 $cam05Test = [bool]$Cam05TestFixture
-$cam05Enabled = $cam05Test -or [bool]$Cam05CoreLibrary
+$cam05Enabled = $cam05Test -or [bool]$Cam05CoreLibrary -or $Score06Beta
+if ($Score06Beta) {
+    if (!$VisionPilot -or $Release -or $cam05Test -or $Cam05CoreLibrary -or $FirebaseConfig -or $GoogleDriveBackup -or $Keystore) {
+        throw 'Score06 requires isolated offline VisionPilot debug without fixtures, other engines or release options.'
+    }
+    if (!$Cam05NdkVersion -or !$Score06RegistrationLibrary -or !$Score06OpenCvDir) {
+        throw 'Specify -Cam05NdkVersion, -Score06RegistrationLibrary (ARM64 PIC libcam05_core.a) and -Score06OpenCvDir (OpenCV 4.12.0 Android sdk/native/jni).'
+    }
+    $Score06RegistrationLibrary = (Resolve-Path -LiteralPath $Score06RegistrationLibrary).Path
+    $Score06OpenCvDir = (Resolve-Path -LiteralPath $Score06OpenCvDir).Path.Replace('\', '/')
+    if ([IO.Path]::GetFileName($Score06RegistrationLibrary) -cne 'libcam05_core.a' -or
+        !(Test-Path -LiteralPath $Score06RegistrationLibrary -PathType Leaf) -or
+        $Score06OpenCvDir -match "['`r`n]" -or !(Test-Path -LiteralPath "$Score06OpenCvDir/OpenCVConfig.cmake" -PathType Leaf)) {
+        throw 'Expected libcam05_core.a and an Android OpenCVConfig.cmake directory.'
+    }
+    # Staging copies a single file. Thin archives would lose their object files.
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Score06RegistrationLibrary))
+    try {
+        if ([Text.Encoding]::ASCII.GetString($reader.ReadBytes(8)) -cne "!<arch>`n") {
+            throw 'Score06 requires a self-contained static archive, not a shared library or thin archive.'
+        }
+    } finally { $reader.Dispose() }
+    foreach ($module in 'core', 'imgproc') {
+        if (!(Test-Path -LiteralPath "$Score06OpenCvDir/../staticlibs/arm64-v8a/libopencv_$module.a" -PathType Leaf)) {
+            throw "Missing OpenCV Android ARM64 static library: libopencv_$module.a"
+        }
+    }
+} elseif ($Score06RegistrationLibrary -or $Score06OpenCvDir -or $Score06MavenRepo) {
+    throw 'Score06 inputs require -Score06Beta.'
+}
 if ($cam05Test -and (!$VisionPilot -or $Release)) { throw 'Synthetic CAM-05 fixtures require the isolated VisionPilot debug APK.' }
 if ($Cam05CoreLibrary -and !($VisionPilot -or $Release)) { throw 'Real CAM-05 requires VisionPilot debug or the standard Release APK.' }
 if ($Cam05CoreLibrary -and !$Cam05NdkVersion) { throw 'Specify -Cam05NdkVersion using the exact installed NDK revision used for the real core.' }
@@ -262,11 +295,13 @@ foreach ($file in $nativeFiles) {
     [IO.File]::WriteAllText((Join-Path $nativeDestination $file), $java, $utf8)
 }
 if ($visionEnabled) {
-    $cam05Flag = $cam05Enabled.ToString().ToLowerInvariant()
+    $cam05Flag = ($cam05Enabled -and !$Score06Beta).ToString().ToLowerInvariant()
+    $score06Flag = $Score06Beta.IsPresent.ToString().ToLowerInvariant()
     $cam05TestFlag = $cam05Test.ToString().ToLowerInvariant()
     [IO.File]::WriteAllText((Join-Path $nativeDestination 'Cam05Build.java'), @"
 package $($capConfig.appId);
 final class Cam05Build {
+    static final boolean SCORE06 = $score06Flag;
     static final boolean ENABLED = $cam05Flag;
     static final boolean TEST = $cam05TestFlag;
 }
@@ -275,12 +310,26 @@ final class Cam05Build {
 if ($cam05Enabled) {
     $cam05Destination = Join-Path $shell 'app/src/main/cpp'
     New-Item -ItemType Directory -Path $cam05Destination -Force | Out-Null
-    $abi = Join-Path $repoRoot 'vision-lab/ports/cam05-core/include/cam05_core_v1.h'
-    Copy-Item -LiteralPath $abi -Destination $cam05Destination
+    $core = Join-Path $repoRoot 'vision-lab/ports/cam05-core'
+    if (!$Score06Beta) {
+        Copy-Item -LiteralPath (Join-Path $core 'include/cam05_core_v1.h') -Destination $cam05Destination
+    }
     foreach ($file in @('CMakeLists.txt', 'cam05_jni.cpp')) {
         Copy-Item -LiteralPath (Join-Path $nativeSource "cam05/$file") -Destination $cam05Destination
     }
-    if ($cam05Test) {
+    if ($Score06Beta) {
+        foreach ($file in @('score06.hpp', 'score06.cpp')) {
+            Copy-Item -LiteralPath (Join-Path $nativeSource "cam05/$file") -Destination $cam05Destination
+        }
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'vision-lab/experiments/score06/visibility.cpp') -Destination $cam05Destination
+        Copy-Item -LiteralPath $Score06RegistrationLibrary -Destination $cam05Destination
+        foreach ($dir in @('src','include')) {
+            $dest = Join-Path $cam05Destination "core/$dir"
+            New-Item -ItemType Directory -Path $dest -Force | Out-Null
+            Get-ChildItem -LiteralPath (Join-Path $core $dir) -File |
+                Where-Object Extension -In '.hpp','.h' | Copy-Item -Destination $dest
+        }
+    } elseif ($cam05Test) {
         Copy-Item -LiteralPath (Join-Path $nativeSource 'cam05/cam05_test_backend.cpp') -Destination $cam05Destination
     } else {
         Copy-Item -LiteralPath $Cam05CoreLibrary -Destination $cam05Destination
@@ -323,6 +372,23 @@ if ($FirebaseConfig) {
 if ($GoogleDriveBackup -and !$appGradle.Contains('com.google.android.gms:play-services-auth:')) {
     $appGradle += "`ndependencies { implementation 'com.google.android.gms:play-services-auth:22.0.0' }`n"
 }
+if ($Score06MavenRepo) {
+    # Optional offline CameraX repository. Do not mix Gradle binary caches from different builds.
+    $repo = Get-Item -LiteralPath $Score06MavenRepo
+    if (!$repo.PSIsContainer -or $repo.LinkType) { throw 'Expected a local Maven repository.' }
+    $env:FABLESHOT_SCORE06_MAVEN = $repo.FullName
+    $appGradle += @"
+
+repositories {
+    maven { url = uri(System.getenv('FABLESHOT_SCORE06_MAVEN')) }
+    exclusiveContent {
+        forRepository { maven { url = uri(System.getenv('FABLESHOT_SCORE06_MAVEN')) } }
+        filter { includeVersion 'androidx.lifecycle', 'lifecycle-livedata', '2.6.2' }
+    }
+}
+
+"@
+}
 if ($visionEnabled -and !$appGradle.Contains('// FableShot Vision debug dependencies')) {
     $appGradle += @'
 
@@ -339,6 +405,7 @@ dependencies {
 }
 if ($cam05Enabled) {
     $ndkSetting = if ($Cam05NdkVersion) { "    ndkVersion '$Cam05NdkVersion'" } else { '' }
+    $paperArgs = if ($Score06Beta) { ", '-DSCORE06_BETA=ON', '-DOpenCV_DIR=$Score06OpenCvDir'" } else { '' }
     $appGradle += @"
 
 android {
@@ -346,7 +413,7 @@ $ndkSetting
     defaultConfig {
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
-            cmake { arguments '-DANDROID_STL=c++_shared', '-DCAM05_TEST_FIXTURE=$Cam05TestFixture' }
+            cmake { arguments '-DANDROID_STL=c++_shared', '-DCAM05_TEST_FIXTURE=$Cam05TestFixture'$paperArgs }
         }
     }
     externalNativeBuild {
@@ -421,6 +488,14 @@ try {
     if ($cam05Enabled -and !$archive.GetEntry('lib/arm64-v8a/libfableshot_cam05.so')) {
         throw 'APK is missing the CAM-05 JNI library.'
     }
+    if ($Score06Beta) {
+        if (!$archive.GetEntry('lib/arm64-v8a/libc++_shared.so')) {
+            throw 'Score06 APK is missing the ARM64 shared C++ runtime.'
+        }
+        if ($archive.Entries.FullName -match '^lib/[^/]+/lib(cam05_core|opencv[^/]*)\.so$') {
+            throw 'Score06 requires statically linked registration and OpenCV.'
+        }
+    }
     if ($Cam05CoreLibrary -and !$archive.GetEntry('lib/arm64-v8a/libcam05_core.so')) {
         throw 'APK is missing the supplied CAM-05 core library.'
     }
@@ -439,7 +514,8 @@ try {
 
 $artifacts = if ($VisionPilot) { $mirror } else { Join-Path $repoRoot 'artifacts' }
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
-$outputName = if ($cam05Test) { "FableShot-Web-cam05-test-$Cam05TestFixture.apk" }
+$outputName = if ($Score06Beta) { 'FableShot-Web-score06-pilot.apk' }
+elseif ($cam05Test) { "FableShot-Web-cam05-test-$Cam05TestFixture.apk" }
 elseif ($cam05Enabled -and $Release -and $UnsignedRelease) { 'FableShot-CAM05-unsigned.apk' }
 elseif ($cam05Enabled -and $Release) { 'FableShot-CAM05.apk' }
 elseif ($cam05Enabled) { 'FableShot-Web-cam05-core-pilot.apk' }

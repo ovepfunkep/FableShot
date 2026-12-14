@@ -8,7 +8,7 @@ import type { Point } from '../target.ts';
 import type { VisionCommit, VisionSnapshot } from './commit.ts';
 import type { Cam05ScoreRange } from './contracts.ts';
 import { CalibratedFrame } from './ReviewFrame.tsx';
-import { createDraft, draftMarks, editDraft, mergeScan, needsReview, rejectedPredictions, reviewShot, sameFrame } from './review.ts';
+import { createDraft, draftMarks, editDraft, mergeScan, needsReview, paperScoreRange, rejectedPredictions, reviewShot, sameFrame } from './review.ts';
 import type { DraftMark, FrameReference, RejectedPrediction, ReviewAction, ReviewDraft } from './review.ts';
 import type { VisionAccess } from './useVisionAccess.ts';
 import { NATIVE_REVIEW_SESSIONS, useVisionScan } from './useVisionScan.ts';
@@ -85,7 +85,6 @@ export function HitReview({ access, snapshot, onClose, onSave, onDiscard }: Prop
   const requiresReview = marks.map(mark => needsReview(mark, spec));
   const checked = marks.filter(mark => mark.state === 'confirmed').length;
   const conflicts = requiresReview.filter(Boolean).length;
-  const total = summarize(shots.flatMap(shot => shot ? [shot] : []));
   const currentFrames = draft?.frames.filter(frame => frame.sessionId === draft.sessionId) ?? [];
   const findFrame = (reference: FrameReference | null | undefined) =>
     reference && draft?.frames.find(frame => sameFrame(frame, reference));
@@ -94,7 +93,10 @@ export function HitReview({ access, snapshot, onClose, onSave, onDiscard }: Prop
   const calibrated = !!photo && photo.observation.calibration.quality === 'usable';
   const observation = currentFrames[0]?.observation;
   const cam05 = observation?.cam05;
-  const engineLabel = cam05 ? 'CAM-05' : 'Vision · прежний алгоритм';
+  const paper = observation?.score06;
+  const counted = shots.flatMap((shot, i) => shot && (!paper || marks[i].state === 'confirmed') ? [shot] : []);
+  const total = summarize(counted);
+  const engineLabel = paper ? 'Score06 · бета' : cam05 ? 'CAM-05' : 'Vision · прежний алгоритм';
   const failureReason = cam05?.reason;
   const registrationHint = !observation || observation.calibration.quality === 'usable' ? null :
     failureReason === 'multiple_supported_targets' ? 'В кадре несколько подходящих мишеней. Наведи камеру на одну.' :
@@ -104,9 +106,11 @@ export function HitReview({ access, snapshot, onClose, onSave, onDiscard }: Prop
       'Не удалось определить геометрию мишени. Пересними кадр или отметь вручную.';
   const candidateRef = selected?.prediction?.track.observations.find(ref => ref.frameId === best?.frameId);
   const evidence = best?.observation.candidates.find(candidate => candidate.id === candidateRef?.candidateId)?.cam05;
-  const range = evidence?.scoreRange && !preferences.hideScores && selected.state !== 'confirmed'
-    ? scoreRangeLabel(evidence.scoreRange) : null;
-  const evidenceLabel = selected?.state === 'confirmed' ? null : evidence?.state === 'crossing'
+  const bounds = best?.observation.score06 && selected?.point ? paperScoreRange(selected.point, spec) : evidence?.scoreRange;
+  const range = bounds && !preferences.hideScores && selected.state !== 'confirmed' ? scoreRangeLabel(bounds) : null;
+  const evidenceLabel = selected?.state === 'confirmed' ? null : paper && bounds && bounds[0] !== bounds[1]
+    ? range ? `Проверь габарит · ${range} очков` : 'Проверь габарит'
+    : evidence?.state === 'crossing'
     ? range ? `Место перекрытия · возможные очки ${range}` : 'Контакт скрыт перекрытием'
     : evidence?.state === 'bundle' ? 'Перекрывающиеся древки'
     : evidence?.state === 'uncertain' ? 'Место входа неясно'
@@ -215,12 +219,12 @@ export function HitReview({ access, snapshot, onClose, onSave, onDiscard }: Prop
         {!showReview && replay && <small>Синтетический пример</small>}
         {showReview && mode === 'overview' && !replay && observation && <small>{engineLabel} · {Math.round(observation.timingsMs.total ?? Object.values(observation.timingsMs).reduce((a,b) => a+b, 0))} мс</small>}
       </div>
-      {showReview && !preferences.hideScores && shots.some(Boolean) && <output className="vision-score" data-testid="vision-score" aria-label="Очки черновика">{total.points}/{total.maximum}</output>}
+      {showReview && !preferences.hideScores && counted.length > 0 && <output className="vision-score" data-testid="vision-score" aria-label="Очки черновика">{total.points}/{total.maximum}</output>}
       {showReview && <button type="button" className="icon-button" aria-label="Действия серии" aria-expanded={menu} disabled={saving} onClick={() => setMenu(!menu)}><Icon name="more" /></button>}
     </header>
     {!showReview ? !replay ? <div className="vision-scan vision-native-wait">
       <p role={scan.error ? 'alert' : 'status'}>{scan.error || (scan.phase === 'finishing'
-        ? scan.frozen ? 'Распознаём стрелы…' : 'Готовим кадр…' : 'Открываем камеру…')}</p>
+        ? scan.frozen?.score06 ? 'Проверяем мишень…' : scan.frozen ? 'Распознаём стрелы…' : 'Готовим кадр…' : 'Открываем камеру…')}</p>
       {scan.phase === 'finishing' && scan.frozen && <button type="button" className="vision-quiet" onClick={close}>Отмена</button>}
       {scan.phase === 'failed' && <>
         {scan.frozen && <button type="button" className="primary" onClick={rescan}>Переснять</button>}
@@ -297,12 +301,13 @@ export function HitReview({ access, snapshot, onClose, onSave, onDiscard }: Prop
           <button type="button" className="primary" disabled={saving || !canAdd} onClick={()=>{change({type:'add',point:null,frame:null});overview();}}>Мимо</button>
           <button type="button" className="vision-quiet" onClick={overview}>Отмена</button>
         </> : <>
-          <div className="vision-summary"><span>{cam05
+          <div className="vision-summary"><span>{cam05 || paper
             ? <><strong>{marks.filter(mark => mark.point || mark.miss).length} из {scan.expected}</strong> отмечено</>
             : <><strong>{marks.length} из {scan.expected}</strong> попаданий</>}</span>
             {marks.length > 0 && <button type="button" className="vision-quiet" onClick={()=>select(Math.max(0,requiresReview.findIndex(Boolean)>=0?requiresReview.findIndex(Boolean):marks.findIndex(m=>m.state!=='confirmed')))}>{conflicts ? `Проверить · ${conflicts}` : 'Проверить'}</button>}
           </div>
           {registrationHint && <p className="vision-message" role="status">{registrationHint}{failureReason && ` (${failureReason})`}</p>}
+          {!!paper?.pending.length && <p className="vision-message">◇ Для ручной проверки · {paper.pending.length}. В счёт не входят.</p>}
           {!registrationHint && observation && !observation.candidates.length && !cam05?.unassigned.length && !marks.length &&
             <p className="vision-message">Геометрия найдена, но попадания не распознаны. Пересними или отметь вручную.</p>}
           {!!cam05?.unassigned.length && <p className="vision-message">

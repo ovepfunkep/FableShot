@@ -235,6 +235,34 @@ const cameraCalls = (page: Page) => page.evaluate(() => (window as unknown as { 
 const cameraEvent = (page: Page, event: object) => page.evaluate(value => (window as unknown as { testVision: CameraMock }).testVision.send(value), event);
 const cameraComplete = (page: Page) => page.evaluate(() => (window as unknown as { testVision: CameraMock }).testVision.complete());
 
+for (const width of [320, 390]) {
+  test(`Score06 requires individual confirmation and separate save at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const sample = cam05Capture(sampleSession, '42');
+    const observation = { ...sample.observations[0], cam05: undefined, engineVersion: 'score06-paper/1',
+      candidates: [], calibration: { quality: 'usable' as const, uncertaintyRadius: .025 },
+      score06: { requestId: '42', manualReview: true as const, status: 'ok' as const,
+        proposals: [{ x: .25, y: 0 }, { x: 0, y: .25 }, { x: -.15, y: 0 }], pending: [{ x: .4, y: .2 }] } };
+    await enableMockCamera(page, { ...sample, observations: [observation], tracks: [] });
+    const original = await readDiary(page);
+    await page.getByTestId('vision-open').click();
+    await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+    await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-42', requestId: '42', test: false, score06: true } });
+    const review = page.getByTestId('vision-dialog');
+    const confirm = review.getByRole('button', { name: 'Подтвердить', exact: true });
+    await expect(review).toContainText('0 из 3 проверено');
+    await expect(review.getByTestId('vision-score')).toHaveCount(0);
+    if (!await confirm.isVisible()) await review.getByTestId('shot-1').click();
+    for (let i = 0; i < 3; i++) await confirm.click();
+    await expect(review).toContainText('Score06');
+    await expect(review.getByTestId('vision-score')).toContainText('/30');
+    expect(await readDiary(page)).toEqual(original);
+    await review.getByTestId('vision-save').click();
+    await expect(review).toHaveCount(0);
+    expect(currentSeries((await readDiary(page)).entries[0].practice)!.series.shots).toHaveLength(3);
+  });
+}
+
 test('CAM-05 review shows a conditional range and a standalone contact on the captured frame', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 680 });
   const capture = cam05Capture();

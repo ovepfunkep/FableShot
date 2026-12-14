@@ -19,7 +19,8 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
   const { image, calibration } = frame.observation;
   // This frontal fit uses the selected photo as its orientation reference.
   const cam05 = frame.observation.cam05;
-  const visibleMarks = (frame.observation.engineVersion === 'wa-frontal-nv21-v1' || cam05)
+  const paper = frame.observation.score06;
+  const visibleMarks = (frame.observation.engineVersion === 'wa-frontal-nv21-v1' || cam05 || paper)
     ? marks.filter(mark => mark.frame?.sessionId === frame.sessionId && mark.frame.frameId === frame.frameId) : marks;
   const rect = contain(image.crop, size);
   const candidateFor = (mark: DraftMark | undefined) => {
@@ -49,7 +50,7 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
     const [a, b] = candidate.axis.map(point => originalToPreview(image, rect, point));
     return a && b ? [{ id: candidate.id, a, b }] : [];
   });
-  const showEvidence = !imageError && (!cam05 || imageLoaded);
+  const showEvidence = !imageError && ((!cam05 && !paper) || imageLoaded);
   const editable = editing !== 'view' && calibration.quality === 'usable' && showEvidence;
   const rawRegion = selectedCandidate?.cam05?.region;
   const region = selectedHere && !preview && selected.state !== 'confirmed'
@@ -131,6 +132,11 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
         return position && <span className="vision-photo-mark" key={mark.id} aria-hidden="true"
           data-selected={active || undefined} data-conflict={(mark.state === 'conflict' || mark.state === 'provisional') || undefined} data-confirmed={mark.state === 'confirmed' || undefined}
           style={{ left: position.x, top: position.y }} >{mark.state === 'confirmed' ? '✓' : marks.indexOf(mark) + 1}</span>;
+      })}
+      {paper?.pending.map((point, index) => {
+        const position = paperToPreview(image, rect, point);
+        return position && <span key={`pending-${index}`} className="vision-photo-mark vision-unassigned-mark"
+          role="img" aria-label="Для ручной проверки, не учтено" style={{ left: position.x, top: position.y }}>◇</span>;
       })}
       {cam05?.unassigned.map(item => {
         const position = originalToPreview(image, rect, item.point);

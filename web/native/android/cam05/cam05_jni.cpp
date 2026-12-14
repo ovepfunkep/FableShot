@@ -1,9 +1,33 @@
+#ifdef SCORE06_BETA
+#include "score06.hpp"
+#include <new>
+#else
 #include "cam05_core_v1.h"
+#endif
 #include <jni.h>
 #include <cstdint>
 #include <limits>
 
 namespace {
+#ifdef SCORE06_BETA
+// Cam05Native.Job serializes cancel/destroy, with one analysis per handle.
+std::atomic_bool* engine(jlong handle) {
+    return reinterpret_cast<std::atomic_bool*>(static_cast<intptr_t>(handle));
+}
+
+jlong JNICALL nativeCreate(JNIEnv *, jclass, jint abi) {
+    if (abi != 1) return 0;
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(new (std::nothrow) std::atomic_bool(false)));
+}
+
+void JNICALL nativeCancel(JNIEnv *, jclass, jlong handle, jlong request) {
+    if (handle && request > 0) engine(handle)->store(true);
+}
+
+void JNICALL nativeDestroy(JNIEnv *, jclass, jlong handle) {
+    delete engine(handle);
+}
+#else
 cam05_engine *engine(jlong handle) {
     return reinterpret_cast<cam05_engine *>(static_cast<intptr_t>(handle));
 }
@@ -15,6 +39,7 @@ struct Reply {
 jlong JNICALL nativeCreate(JNIEnv *, jclass, jint abi) {
     return static_cast<jlong>(reinterpret_cast<intptr_t>(cam05_create(static_cast<uint32_t>(abi))));
 }
+#endif
 
 jbyteArray JNICALL nativeAnalyze(JNIEnv *env, jclass, jlong handle,
         jlong request, jobject buffer, jint width, jint height, jint stride) {
@@ -24,6 +49,19 @@ jbyteArray JNICALL nativeAnalyze(JNIEnv *env, jclass, jlong handle,
     const auto *pixels = static_cast<const uint8_t *>(env->GetDirectBufferAddress(buffer));
     if (!pixels || capacity < int64_t(height - 1) * stride + 3 * width ||
         uint64_t(capacity) > std::numeric_limits<size_t>::max()) return nullptr;
+#ifdef SCORE06_BETA
+    try {
+        const auto reply = score06::analyze(pixels, width, height, stride, request, *engine(handle));
+        if (reply.empty() || reply.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) return nullptr;
+        const auto length = static_cast<jsize>(reply.size());
+        jbyteArray result = env->NewByteArray(length);
+        if (result) env->SetByteArrayRegion(result, 0, length, reinterpret_cast<const jbyte *>(reply.data()));
+        return result;
+    } catch (...) {
+        // Job checks cancellation first. Other failures return to retry/manual entry.
+        return nullptr;
+    }
+#else
     const cam05_bgr_frame frame{pixels, static_cast<size_t>(capacity), static_cast<uint32_t>(width),
         static_cast<uint32_t>(height), static_cast<uint32_t>(stride)};
     Reply reply;
@@ -34,8 +72,10 @@ jbyteArray JNICALL nativeAnalyze(JNIEnv *env, jclass, jlong handle,
     jbyteArray result = env->NewByteArray(length);
     if (result) env->SetByteArrayRegion(result, 0, length, reinterpret_cast<const jbyte *>(reply.value.utf8));
     return result;
+#endif
 }
 
+#ifndef SCORE06_BETA
 void JNICALL nativeCancel(JNIEnv *, jclass, jlong handle, jlong request) {
     if (handle && request > 0) cam05_cancel(engine(handle), request);
 }
@@ -43,6 +83,7 @@ void JNICALL nativeCancel(JNIEnv *, jclass, jlong handle, jlong request) {
 void JNICALL nativeDestroy(JNIEnv *, jclass, jlong handle) {
     if (handle) cam05_destroy(engine(handle));
 }
+#endif
 }
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {

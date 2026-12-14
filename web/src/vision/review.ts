@@ -1,5 +1,6 @@
 import { isOnTargetInput, markTargetPoint, scorePoint } from '../target.ts';
 import type { Point, Shot, TargetSpec } from '../target.ts';
+import { supportsScore06Profile } from './contracts.ts';
 import type { FrameObservation, PaperRegion, Track, VisionResult } from './contracts.ts';
 
 export type FrameReference = { sessionId: string; frameId: string };
@@ -54,6 +55,15 @@ export function reviewShot(mark: DraftMark, spec: TargetSpec): Shot | null {
   return shot && (mark.number === undefined ? shot : { ...shot, physicalArrowNumber: mark.number });
 }
 
+// Score06's ±5 mm describes registration only. Use the same line-touch rule and
+// configured mark diameter as manual entry, including after a change of equipment.
+export function paperScoreRange(point: Point, spec: TargetSpec): readonly [number, number] {
+  const radius = Math.hypot(point.x, point.y);
+  const delta = 5 / 200;
+  return [scorePoint({ x: radius + delta, y: 0 }, spec).points,
+    scorePoint({ x: Math.max(0, radius - delta), y: 0 }, spec).points];
+}
+
 export function needsReview(mark: DraftMark, spec: TargetSpec): boolean {
   const shot = reviewShot(mark, spec);
   if (!shot) return true;
@@ -100,7 +110,16 @@ export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSess
     }] as const;
   });
   const proposals = new Map<string, DraftMark>(entries);
-  const newOrder = entries.map(([id]) => id).filter(id => !draft.order.includes(id));
+  for (const { frameId, observation } of frames) {
+    if (!observation.score06 || !supportsScore06Profile(spec)) continue;
+    observation.score06.proposals.forEach((point, index) => {
+      const id = machineId(`${sessionId}/${frameId}/paper-${index}`);
+      proposals.set(id, { id, point: isOnTargetInput(point, spec) ? point : null,
+        frame: { sessionId, frameId }, region: null, uncertaintyRadius: observation.calibration.uncertaintyRadius,
+        state: 'provisional', requiresConfirmation: true, miss: false });
+    });
+  }
+  const newOrder = [...proposals.keys()].filter(id => !draft.order.includes(id));
   const previous = [...new Set(draft.frames.map(frame => frame.sessionId))];
   const keep = new Set(previous.slice(Math.max(0, previous.length - previousFrameSessions)));
   const merged: ReviewDraft = { ...draft, sessionId, proposals, frames: [...draft.frames.filter(frame => keep.has(frame.sessionId)), ...frames],

@@ -1,5 +1,5 @@
 import { CAPACITOR_FILE_PREFIX, localFrameUrl } from './adapter.ts';
-import { isVisionEvent, isVisionResult, VISION_SCHEMA_VERSION } from './contracts.ts';
+import { isVisionEvent, isVisionResult, supportsScore06Profile, VISION_SCHEMA_VERSION } from './contracts.ts';
 import type { Cam05Frame, VisionAdapter, VisionContext, VisionResult } from './contracts.ts';
 
 type Session = { sessionId: string };
@@ -26,6 +26,7 @@ type Attempt = {
   finish?: Promise<VisionResult>;
   frozen?: Cam05Frame;
   shaftDiameterMm: number;
+  paperProfile: boolean;
   sent: boolean;
   terminal: boolean;
 };
@@ -67,7 +68,8 @@ export function createNativeVision(bridge: NativeVisionBridge, platform: {
       const { signal } = controller;
       const stopped = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
       const attempt: Attempt = { id: context.sessionId, controller, stopped, sent: false, terminal: false,
-        shaftDiameterMm: context.spec.shaftDiameterMm };
+        shaftDiameterMm: context.spec.shaftDiameterMm,
+        paperProfile: supportsScore06Profile(context.spec) };
       active = attempt;
       let sequence = -1;
       let requested = false;
@@ -106,11 +108,14 @@ export function createNativeVision(bridge: NativeVisionBridge, platform: {
           const value = await Promise.race([bridge.finish({ sessionId }), attempt.stopped]);
           if (active !== attempt || attempt.terminal) throw aborted();
           if (!isVisionResult(value, sessionId)) throw new Error('Несовместимый результат Vision.');
-          const observation = value.observations.find(frame => frame.cam05);
-          if (observation && attempt.shaftDiameterMm !== 6) throw new Error('CAM-05 поддерживает только древко 6 мм.');
+          const observation = value.observations.find(frame => frame.cam05 || frame.score06);
+          if (observation?.cam05 && attempt.shaftDiameterMm !== 6) throw new Error('CAM-05 поддерживает только древко 6 мм.');
+          if (observation?.score06 && !attempt.paperProfile) throw new Error('Для этой мишени отметь попадания вручную.');
           const frozen = attempt.frozen;
-          if (observation?.frameId !== frozen?.frameId || observation?.cam05?.requestId !== frozen?.requestId ||
-              observation?.cam05?.test !== frozen?.test) throw new Error('Результат не соответствует зафиксированному кадру.');
+          if (observation?.frameId !== frozen?.frameId || !!observation?.score06 !== !!frozen?.score06 ||
+              (observation?.score06 ?? observation?.cam05)?.requestId !== frozen?.requestId ||
+              (observation?.score06 ? false : observation?.cam05?.test) !== frozen?.test)
+            throw new Error('Результат не соответствует зафиксированному кадру.');
           return { ...value, frames: value.frames.map(frame => ({ ...frame,
             url: convertNativeFrame(frame.url, sessionId, !!frozen, platform),
           })) };

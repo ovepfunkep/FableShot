@@ -13,6 +13,7 @@ type Attempt = {
   start: Promise<void>;
   started: boolean;
   expectedCount: number;
+  paper?: boolean;
   result?: Promise<VisionResult>;
   phase: 'scanning' | 'finishing' | 'review';
   progress: ScanProgress;
@@ -85,7 +86,7 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
         if (!url) throw new Error('Кадр проверки недоступен локально.');
         return { ...frame, url };
       });
-      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05?.test)) {
+      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05?.test || observation.score06)) {
         const pending = collectVisionDiagnostics(snapshot, { ...result, frames }, attempt.expectedCount);
         captures.current.set(attempt.id, pending);
         void pending.then(() => captures.current.delete(attempt.id), () => captures.current.delete(attempt.id));
@@ -130,8 +131,10 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
         setProgress(progress);
         if (event.kind === 'aborted') {
           setClosed(event.reason === 'closed');
-          fail(attempt, cameraErrors[event.reason]);
+          fail(attempt, event.reason === 'analysis-error' && attempt.paper
+            ? 'Не удалось обработать кадр. Пересними его или продолжи вручную.' : cameraErrors[event.reason]);
         } else if (event.kind === 'finish-request') {
+          attempt.paper = event.cam05?.score06;
           setFrozen(event.cam05);
           void finish(attempt);
         }

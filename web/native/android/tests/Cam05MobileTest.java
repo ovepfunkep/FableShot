@@ -30,6 +30,57 @@ import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public final class Cam05MobileTest {
+    @Test public void paperBridgeSeparatesPendingAndConvertsMillimetres() throws Exception {
+        var sample = new VisionFrameCapture.Sample(640, 480, 90, new Rect(20, 30, 460, 610), 120, 0, new byte[0]);
+        var reply = new JSONObject("""
+            {"engine":"score06-paper/1","requestId":"7","width":440,"height":580,"ms":2,
+             "status":"ok","H":[0.005,0,-1,0,0.005,-1,0,0,1],"manualReview":true,
+             "proposals":[[23,-40]],"pending":[[100,30]]}
+            """);
+        var result = Cam05Result.adaptPaper(reply.toString().getBytes(StandardCharsets.UTF_8),
+            "session", 7, 100, sample, new File("/capture.png"));
+        assertEquals(0, result.getJSONArray("tracks").length());
+        var frame = result.getJSONArray("observations").getJSONObject(0);
+        assertEquals(0, frame.getJSONArray("candidates").length());
+        var paper = frame.getJSONObject("score06");
+        assertTrue(paper.getBoolean("manualReview"));
+        var point = paper.getJSONArray("proposals").getJSONObject(0);
+        assertEquals(.115, point.getDouble("x"), 1e-12);
+        assertEquals(-.2, point.getDouble("y"), 1e-12);
+        assertEquals(.5, paper.getJSONArray("pending").getJSONObject(0).getDouble("x"), 1e-12);
+        var h = frame.getJSONObject("image").getJSONArray("originalToPaper");
+        // Pixel centre (223,160) on the crop maps to sensor edge (190.5,236.5).
+        assertEquals(.115, h.getDouble(0)*190.5 + h.getDouble(1)*236.5 + h.getDouble(2), 1e-12);
+        assertEquals(-.2, h.getDouble(3)*190.5 + h.getDouble(4)*236.5 + h.getDouble(5), 1e-12);
+        reply.put("status", "registration_failed").put("H", JSONObject.NULL);
+        try {
+            Cam05Result.adaptPaper(reply.toString().getBytes(StandardCharsets.UTF_8),
+                "session", 7, 100, sample, new File("/capture.png"));
+            fail("Accepted proposals without a registration");
+        } catch (JSONException expected) { /* invalid envelope */ }
+    }
+
+    @Test public void score06BlankUsesThreeAttemptsAndRequiresManualEntry() throws Exception {
+        assumeTrue(Cam05Build.SCORE06);
+        int w = 640, h = 480, stride = w * 3 + 16;
+        var answer = new Cam05Native.Job(8).analyze(ByteBuffer.allocateDirect(h * stride), w, h, stride);
+        var reply = new JSONObject(new String(answer, StandardCharsets.UTF_8));
+        assertEquals(3, reply.getInt("attempts"));
+        assertEquals("registration_failed", reply.getString("status"));
+        assertTrue(reply.isNull("H"));
+        assertTrue(reply.getBoolean("manualReview"));
+        assertEquals(0, reply.getJSONArray("proposals").length());
+        assertEquals(0, reply.getJSONArray("pending").length());
+        var sample = new VisionFrameCapture.Sample(w, h, 0, new Rect(0, 0, w, h), 120, 0, new byte[0]);
+        var result = Cam05Result.adaptPaper(answer, "session", 8, 100, sample, new File("/capture.png"));
+        assertEquals(0, result.getJSONArray("tracks").length());
+        var frame = result.getJSONArray("observations").getJSONObject(0);
+        assertEquals(0, frame.getJSONArray("candidates").length());
+        assertEquals("unregistered", frame.getJSONObject("calibration").getString("quality"));
+        assertTrue(frame.getJSONObject("image").isNull("originalToPaper"));
+        assertTrue(frame.getJSONObject("score06").getBoolean("manualReview"));
+    }
+
     @Test public void selectorRanksRealBuffersByRotatedViewportAndBreaksTiesDeterministically() {
         var target = new Size(1280, 960);
         var portrait = new Size(960, 1280);

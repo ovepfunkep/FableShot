@@ -28,6 +28,66 @@ final class Cam05Result {
             .put("cropTier", edge <= 640 ? "up-to-640" : edge < 1280 ? "641-1279" : "1280-plus");
     }
 
+    // Score06 returns paper millimetres, not CAM-05 candidates. Preserve the
+    // two lists separately and never turn pending points into draft tracks.
+    private static JSONArray paperPoints(JSONArray mm) throws JSONException {
+        JSONArray points = new JSONArray();
+        for (int i = 0; i < mm.length(); i++) {
+            JSONArray xy = mm.getJSONArray(i);
+            if (xy.length() != 2 || !(xy.get(0) instanceof Number) || !(xy.get(1) instanceof Number))
+                throw new JSONException("Invalid paper coordinates");
+            points.put(point(finite(xy.getDouble(0)) / 200, finite(xy.getDouble(1)) / 200));
+        }
+        return points;
+    }
+
+    static JSObject adaptPaper(byte[] utf8, String sessionId, long requestId, long started,
+                               VisionFrameCapture.Sample sample, File file) throws JSONException {
+        JSONObject reply = new JSONObject(new String(utf8, StandardCharsets.UTF_8));
+        Rect crop = sample.crop();
+        String frameId = "capture-" + requestId;
+        if (!"score06-paper/1".equals(reply.get("engine")) || !Boolean.TRUE.equals(reply.get("manualReview")) ||
+            !Long.toString(requestId).equals(reply.get("requestId")) ||
+            reply.getDouble("width") != crop.width() || reply.getDouble("height") != crop.height())
+            throw new JSONException("Score06 reply does not match the frame");
+        JSONArray proposals = paperPoints(reply.getJSONArray("proposals"));
+        JSONArray pending = paperPoints(reply.getJSONArray("pending"));
+        String status = reply.getString("status");
+        boolean failed = "registration_failed".equals(status);
+        Object matrix = JSONObject.NULL;
+        if (failed) {
+            if (reply.get("H") != JSONObject.NULL || proposals.length() != 0 || pending.length() != 0)
+                throw new JSONException("Unexpected Score06 data without registration");
+        } else {
+            if (!(proposals.length() == 0 ? "check_manually" : "ok").equals(status))
+                throw new JSONException("Invalid Score06 status");
+            JSONArray h = reply.getJSONArray("H");
+            if (h.length() != 9) throw new JSONException("Invalid Score06 homography");
+            double[] values = new double[9];
+            for (int i = 0; i < 9; i++) values[i] = finite(h.getDouble(i));
+            Cam05Raster.Geometry geometry = new Cam05Raster.Geometry(sample.width(), sample.height(),
+                sample.rotation(), crop.left, crop.top);
+            JSONArray coefficients = new JSONArray();
+            for (double value : geometry.originalToPaper(values)) coefficients.put(finite(value));
+            matrix = coefficients;
+        }
+        JSObject image = new JSObject().put("width", sample.width()).put("height", sample.height())
+            .put("orientation", sample.rotation()).put("originalToPaper", matrix)
+            .put("crop", new JSObject().put("x", crop.left).put("y", crop.top)
+                .put("width", crop.width()).put("height", crop.height()));
+        JSObject observation = new JSObject().put("schemaVersion", 1).put("sessionId", sessionId).put("frameId", frameId)
+            .put("engineVersion", "score06-paper/1").put("registrationVersion", failed ? 0 : 1)
+            .put("timestamp", sample.time() - started).put("image", image).put("candidates", new JSONArray())
+            .put("calibration", new JSObject().put("quality", failed ? "unregistered" : "usable")
+                .put("uncertaintyRadius", failed ? JSONObject.NULL : 5.0 / 200))
+            .put("timingsMs", new JSObject().put("total", finite(reply.getDouble("ms"))))
+            .put("score06", new JSObject().put("requestId", Long.toString(requestId)).put("manualReview", true)
+                .put("status", status).put("proposals", proposals).put("pending", pending));
+        return new JSObject().put("schemaVersion", 1).put("sessionId", sessionId)
+            .put("observations", new JSONArray().put(observation)).put("tracks", new JSONArray())
+            .put("frames", new JSONArray().put(new JSObject().put("frameId", frameId).put("url", Uri.fromFile(file).toString())));
+    }
+
     static JSObject adapt(byte[] utf8, boolean test, String sessionId, String frameId, long requestId,
                           long started, VisionFrameCapture.Sample sample, File file) throws JSONException {
         JSONObject reply = new JSONObject(new String(utf8, StandardCharsets.UTF_8));
