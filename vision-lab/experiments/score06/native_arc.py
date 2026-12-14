@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 
-def load(path):
+def load(path, *, compact=False):
     from paper import SCALE
 
     lib = ct.CDLL(str(Path(path).resolve(strict=True)))
@@ -20,7 +20,8 @@ def load(path):
     # Keep NumPy's rounding of the reference sampling lattice.
     angles = np.arange(64) * (2 * np.pi / 64)
     circle = np.stack((np.cos(angles), np.sin(angles)), axis=1)
-    offsets = np.rint(SCALE * np.array([7, 10, 14, 19])[:, None, None] * circle).astype(np.int32)
+    radii = [5, 7, 10, 14] if compact else [7, 10, 14, 19]
+    offsets = np.rint(SCALE * np.array(radii)[:, None, None] * circle).astype(np.int32)
 
     def arc_measure(mask, xs, ys):
         mask, xs, ys = map(np.asarray, (mask, xs, ys))
