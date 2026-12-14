@@ -15,7 +15,7 @@
     "dev:personal": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build && node scripts/build-offline.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
+    "test": "node --experimental-webstorage --disable-warning=ExperimentalWarning --test tests/*.test.ts",
     "test:ui": "node scripts/test-browser.mjs"
   },
   "dependencies": {
