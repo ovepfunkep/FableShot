@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file: data:">
+<title>CAM-05 · Разбор снимков · FableShot</title>
+<style>
+:root {
+  color-scheme:dark; --bg:#101317; --card:#191e24; --line:#333c46; --ink:#f4f6fa;
+  --sub:#afbdcb; --mint:#78ebc5; --fn:#ffcf65; --fp:#ff8997; --stage:#c7a6ff;
+  font:15px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+}
+* { box-sizing:border-box }
+body { margin:auto; padding:16px clamp(12px,3vw,46px) 42px; max-width:1510px; background:var(--bg); color:var(--ink) }
+header, .bar, .tools, .legend, .split, .switch { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
+header { justify-content:space-between; margin-bottom:18px }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(20px,2.4vw,27px); letter-spacing:-.03em }
+h2 { font-size:17px }
+small,.muted,.note, .legend, footer { font-size:13px; color:var(--sub) }
+.brand { color:var(--mint); font-weight:650; letter-spacing:.13em; font-size:11px; text-transform:uppercase }
+a { color:var(--mint); text-underline-offset:3px }
+button,select { font:inherit; font-weight:550; min-height:38px; color:inherit; cursor:pointer; padding:6px 11px;
+  background:#242b33; border:1px solid var(--line); border-radius:8px; max-width:100% }
+button:hover,select:hover { border-color:var(--mint) }
+:focus-visible { outline:2px solid white; outline-offset:2px }
+button[aria-pressed=true] { background:var(--mint); color:#06291f; border-color:var(--mint) }
+.switch { gap:4px }
+.switch button { min-width:39px }
+.bar { margin-bottom:12px; justify-content:space-between; gap:10px 24px }
+.bar .switch { flex-wrap:nowrap }
+.field { display:flex; align-items:center; gap:8px; min-width:0; color:var(--sub); font-size:13px }
+.field select { color:var(--ink); font-size:15px; flex:1; min-width:0; width:0 }
+#variantField { flex:1 1 270px }
+main { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(488px,1fr); align-items:start; gap:14px }
+.card { min-width:0; border:1px solid var(--line); border-radius:14px; background:var(--card); overflow:hidden }
+.tools,.legend { padding:10px 12px }
+.tools { justify-content:space-between }
+.tools .field { flex:1 1 210px }
+.tools button { font-size:13px }
+#photo { width:100%; height:clamp(420px,64vh,830px); position:relative; background:#080b0f; touch-action:none; cursor:grab; overflow:hidden }
+#photo:active { cursor:grabbing }
+#photo>* { position:absolute; inset:0; user-select:none; pointer-events:none }
+#photo img { transform-origin:0 0; max-width:none }
+#marks { height:100%; width:100%; font:700 12px system-ui,sans-serif }
+#failure { padding:20px; color:var(--fp) }
+.legend { gap:6px 16px; border-bottom:1px solid var(--line) }
+.legend label { display:flex; align-items:center; gap:5px; cursor:pointer; min-height:28px }
+.legend input { accent-color:var(--mint); margin:0; width:16px; height:16px }
+.zoom { display:flex; gap:4px; align-items:center; font-size:13px }
+.zoom button { min-width:38px }
+#scale { text-align:center; min-width:46px }
+.pad { padding:14px 16px; display:grid; gap:9px; min-width:0 }
+.pad+.pad { border-top:1px solid var(--line) }
+.split { justify-content:space-between }
+#kind { border:1px solid currentColor; padding:3px 8px; border-radius:8px; font-size:12px; font-weight:600 }
+.tp { color:var(--mint) } .fp { color:var(--fp) } .fn { color:var(--fn) } .aux { color:var(--stage) }
+.roll { overflow:auto }
+table { border-collapse:collapse; text-align:right; width:100%; font-size:14px; white-space:nowrap }
+th,td { padding:8px; border-block-end:1px solid var(--line) }
+th { font-weight:500; color:var(--sub); font-size:12px }
+th:first-child,td:first-child { text-align:left }
+tr:last-child td { border-bottom:0 }
+.short td,.short th { padding:6px 5px }
+.short tr:first-child td { font-weight:650 }
+.short tr:not(:first-child) { color:var(--sub) }
+.short td:first-child { padding-left:0 }
+#observations { display:grid; gap:4px }
+.row { display:grid; grid-template-columns:52px 1.3fr 1fr 1fr; gap:6px; align-items:center;
+  text-align:right; padding:6px 10px; font-size:14px; font-weight:500; width:100% }
+.row span:first-child, .row span:nth-child(2) { text-align:left }
+.row.chosen { background:#173832; border-color:var(--mint) }
+.row.muted { font-size:12px; padding-block:0 }
+#focus { display:grid; gap:6px; background:#11171d; border-radius:9px; padding:12px; font-size:14px; overflow-wrap:anywhere }
+#focus strong { font-weight:650 }
+#comparison { margin-top:14px; scroll-margin-top:12px }
+#compare th:first-child,#compare td:first-child { position:sticky; left:0; background:var(--card) }
+#compare .active td { background:#183933 }
+#compare button { text-align:left; font-size:14px; padding:4px 8px; white-space:normal; min-width:145px; line-height:1.3 }
+footer { margin-top:12px }
+@media(min-width:1001px) and (min-height:780px) {
+  .visual { position:sticky; top:10px }
+}
+@media(max-width:1000px) {
+  main { grid-template-columns:minmax(0,1fr) }
+  #photo { height:55svh }
+  #variantField { order:3; flex-basis:100% }
+}
+@media(max-width:570px) {
+  .pad { padding:12px }
+  .bar,header { gap:8px }
+  .tools .field { flex-basis:100% }
+  .tools,.legend { gap:6px; padding:8px }
+  .legend { column-gap:12px }
+  .row { font-size:13px; grid-template-columns:40px 1.3fr 1fr 1fr; gap:4px; padding-inline:6px }
+  #compare th:first-child,#compare td:first-child { position:static }
+}
+</style>
+<header id="top">
+  <div><div class="brand">FableShot / Vision Lab</div><h1>CAM-05 · Разбор снимков</h1></div>
+  <a href="#comparison">Сравнить варианты ↓</a>
+</header>
+<nav class="bar" aria-label="Просмотр результатов">
+  <div class="switch" id="frames"><small>Снимок</small></div>
+  <label class="field" id="variantField">Вариант<select id="variant"></select></label>
+  <div class="switch" id="gates"><small>Допуск, мм</small></div>
+</nav>
+<main>
+  <section class="card visual" aria-label="Исходная фотография и слои">
+    <div class="tools">
+      <label class="field">Этап<select id="stage"></select></label>
+      <button id="original" aria-pressed="false">Без слоёв</button>
+    </div>
+    <div id="photo" tabindex="0" role="group" aria-label="Снимок. Стрелки перемещают, плюс и минус меняют масштаб.">
+      <img id="image" alt="Мишень" draggable="false">
+      <svg id="marks" aria-hidden="true"></svg>
+      <p id="failure" hidden>Не удалось открыть оригинал. Проверьте расположение папки со снимками рядом с отчётом.</p>
+    </div>
+    <div class="tools">
+      <div class="zoom">
+        <button id="minus" aria-label="Уменьшить">−</button><span id="scale"></span><button id="plus" aria-label="Увеличить">+</button>
+        <button id="fit">Весь снимок</button>
+      </div>
+      <small>Колесо или щипок для масштаба · тяните для сдвига</small>
+    </div>
+    <div class="legend">
+      <label><input id="showTruth" type="checkbox" checked>○ Эталон</label>
+      <label><input id="showPred" type="checkbox" checked>Прогноз</label>
+      <label><input id="rings" type="checkbox">Кольца</label>
+      <span class="tp">● Совпало</span><span class="fn">□ Пропуск</span><span class="fp">× Лишнее</span>
+      <span id="stageLegend" class="aux" hidden>◇ Этап</span>
+    </div>
+    <div class="pad">
+      <p id="note"></p>
+      <p id="geometry" class="note"></p>
+      <small>Пунктир и знак ≈ обозначают приблизительную разметку. Выберите отметку на снимке или в списке.</small>
+    </div>
+  </section>
+  <section class="card" aria-label="Результаты">
+    <div class="pad">
+      <div class="split"><h2 id="heading"></h2><span id="kind"></span></div>
+      <p class="note" id="description"></p>
+      <div class="roll"><table class="short">
+        <thead><tr><th>Выборка</th><th>TP</th><th>FP</th><th>FN</th><th>Точность</th><th>Полнота</th><th>F1</th></tr></thead>
+        <tbody id="counts"></tbody>
+      </table></div>
+      <div class="roll"><table class="short">
+        <thead><tr><th>Ошибка, мм</th><th>Средняя</th><th>Медиана</th><th>P95</th><th>Очки¹</th><th>Время</th></tr></thead>
+        <tbody id="errors"></tbody>
+      </table></div>
+    </div>
+    <div class="pad">
+      <div class="split"><h2 id="listTitle"></h2><button id="overview">Общий вид</button></div>
+      <div class="row muted"><span>№</span><span>Статус</span><span>Ошибка</span><span>Балл²</span></div>
+      <div id="observations"></div>
+      <div id="focus" aria-live="polite"></div>
+      <small>¹ Доля пар с баллом в размеченном диапазоне. ² Прогноз / эталон. Оценка баллов учитывает только совпавшие пары.</small>
+    </div>
+  </section>
+</main>
+<section class="card pad" id="comparison">
+  <div class="split">
+    <h2>Сравнение вариантов</h2>
+    <label class="field">Выборка<select id="scope" style="width:155px;flex:auto"><option value="">Все снимки</option></select></label>
+    <a href="#top">К снимку ↑</a>
+  </div>
+  <small id="comparisonNote"></small>
+  <div class="roll">
+    <table id="compare">
+      <thead><tr><th>Вариант</th><th>TP</th><th>FP</th><th>FN</th><th>Точность</th><th>Полнота</th><th>F1</th><th>Средн., мм</th>
+        <th>Мед., мм</th><th>P95, мм</th><th>Очки¹</th><th>Однозначные³</th><th>≈ TP</th><th>Время</th></tr></thead>
+      <tbody id="methods"></tbody>
+    </table>
+  </div>
+  <small>³ Верные баллы среди пар с однозначным эталонным баллом. ≈ TP показывает число совпадений с приблизительными координатами. Для всех снимков время дано по медиане. Прочерк означает отсутствие данных или нулевой знаменатель.</small>
+  <p class="note">Время измерено на ПК от BGR. Для контроля и финального варианта включён запуск нативного процесса. В промежуточных опытах с бумагой сложены времена регистрации и анализа. Для голосования сложены времена обработок. Диапазон оценок по бумаге показывает чувствительность к смещению на 5 мм.</p>
+  <details>
+    <summary>Устойчивость к изменению снимка при допуске 10 мм</summary>
+    <p class="note">Каждую копию обработали отдельно, включая повторную регистрацию. Повторы не расширяют выборку. Последние шесть проверок проведены только для итогового варианта.</p>
+    <div class="roll"><table><thead><tr><th>Изменение</th><th>Без коррекции · TP / FP / FN</th><th>С проверкой центра · TP / FP / FN</th><th>Очки¹</th></tr></thead><tbody id="stress"></tbody></table></div>
+  </details>
+</section>
+<footer>Один снимок на входе. Максимум уникальных пар в пределах допуска, затем минимум суммы расстояний. Баллы не участвуют в выборе пар. Миллиметры рассчитаны в плоскости мишени. Это исследовательская выборка.</footer>
+<script>
+"use strict";
+const data = __DATA__;
+const $ = id => document.getElementById(id);
+const values = Object.entries(data.variants);
+let frame = 0, key = data.best || "base", gate = 10, selected = null, bare = false;
+const current = () => data.frames[frame];
+const result = () => current().results[key];
+const record = () => result().byGate[gate];
+const extra = () => current().stages[$("stage").value] || [];
+const fmt = (n, digits=2) => n == null ? "—" : n.toFixed(digits).replace(".", ",");
+const pct = n => n == null ? "—" : fmt(100*n, 1) + "%";
+const ratio = (a,b) => b ? a+"/"+b : "—";
+const band = range => range[0] === range[1] ? range[0] : range.join("–");
+const duration = n => n == null ? "—" : n < 1000 ? fmt(n, 1)+" мс" : fmt(n/1000)+" с";
+const make = (tag, text, cls="") => {
+  const el=document.createElement(tag); el.textContent=text; el.className=cls; return el;
+};
+function fillRow(parent, values) {
+  const row=parent.insertRow();
+  for (const v of values) row.insertCell().textContent=v;
+  return row;
+}
+function quality(s) { return [s.tp,s.fp,s.fn,pct(s.precision),pct(s.recall),pct(s.f1)]; }
+function errors(s) { return [fmt(s.meanMM),fmt(s.medianMM),fmt(s.p95MM),ratio(s.within,s.tp)]; }
+function table() {
+  const scope=$("scope").value;
+  $("comparisonNote").textContent="Допуск "+gate+" мм. Нажмите на название варианта для просмотра. Варианты с пометкой «проверка» включают ручные подсказки.";
+  $("methods").replaceChildren();
+  for (const [k,v] of values) {
+    const s=scope==="" ? data.summary[k][gate] : data.frames[+scope].results[k].byGate[gate].stats;
+    const row=fillRow($("methods"),["",...quality(s),...errors(s),ratio(s.correctExactScores,s.exactScores),s.approxTP,duration(s.ms)]);
+    if (k===key) row.className="active";
+    const b=make("button",v.title+(v.kind==="review" ? " · проверка" : ""));
+    b.onclick=()=>{
+      key=k;
+      if (scope!=="" && +scope!==frame) changeFrame(+scope);
+      else changeVariant();
+      $("top").scrollIntoView();
+    };
+    row.cells[0].append(b);
+  }
+}
+function metrics() {
+  const v=data.variants[key], review=v.kind==="review";
+  $("heading").textContent=v.title;
+  $("description").textContent=v.description;
+  $("kind").textContent=review ? "Ручная проверка" : "Автоматически";
+  $("kind").className=review ? "fn" : "tp";
+  $("counts").replaceChildren(); $("errors").replaceChildren();
+  const rows=[["Снимок "+(frame+1),record().stats],["Все снимки",data.summary[key][gate]]];
+  if (key!=="base") rows.push(["База · все",data.summary.base[gate]]);
+  for (const [name,s] of rows) {
+    fillRow($("counts"),[name,...quality(s)]);
+    fillRow($("errors"),[name,...errors(s),duration(s.ms)]);
+  }
+  table();
+}
+
+// Keep a single selection when toggling layers. A truth number survives method changes.
+function pairFor(type,i) { return record().pairs.find(p=>p[type]===i); }
+function point(type,i) {
+  return type==="truth" ? current().truth[i] : type==="pred" ? result().pred[i] : extra()[i];
+}
+function nearest(a,others) {
+  if (!others.length) return "нет отметок";
+  const mm=a.xy && others.every(b=>b.xy), pos=mm ? "xy" : "pt";
+  const distances=others.map(b=>Math.hypot(a[pos][0]-b[pos][0],a[pos][1]-b[pos][1]));
+  const d=Math.min(...distances);
+  return "№"+(distances.indexOf(d)+1)+" · "+fmt(d)+(mm ? " мм" : " px");
+}
+function detail() {
+  const box=$("focus"); box.replaceChildren();
+  const line=(t,cls="")=> { if (t) box.append(make("p",t,cls)); };
+  if (!selected) {
+    line("Выберите строку, чтобы приблизить место и посмотреть расхождения.");
+    if (extra().length) line("Ромбы показывают точки выбранного этапа. Нажмите на ромб для подробностей.","aux");
+    return;
+  }
+  const {type,i}=selected;
+  if (type==="stage") {
+    box.append(make("strong",$("stage").value+" · №"+(i+1),"aux"));
+    line(extra()[i].note); return;
+  }
+  const pair=pairFor(type,i);
+  const t=type==="truth" ? i : pair?.truth, p=type==="pred" ? i : pair?.pred;
+  const truth=current().truth[t], pred=result().pred[p];
+  if (truth) {
+    box.append(make("strong","Эталон №"+(t+1)+" · "+(truth.precision==="exact" ? "точная" : "приблизительная")+" позиция · "+band(truth.target)+" б."));
+    line(truth.diagnosis);
+  }
+  if (pred) {
+    const range=pred.range && pred.range[0]!==pred.range[1] ? " · диапазон "+band(pred.range) : "";
+    line("Прогноз №"+(p+1)+" · "+pred.score+" б."+range);
+    line(pred.note,"muted");
+  }
+  if (pair) line("Ошибка "+fmt(pair.mm)+" мм · "+(pair.ok ? "балл в пределах эталона" : "балл вне эталона"),pair.ok?"tp":"fp");
+  else if (truth) line("Ближайший прогноз · "+nearest(truth,result().pred),"fn");
+  else line("Ближайший эталон · "+nearest(pred,current().truth),"fp");
+}
+function list() {
+  $("listTitle").textContent="Снимок "+(frame+1)+" · отметки";
+  const root=$("observations"); root.replaceChildren();
+  function row(type,i,cls,number,status,mm,score,wrong) {
+    const active=selected?.type===type && selected.i===i;
+    const b=make("button","","row"+(active?" chosen":""));
+    b.append(make("span",number),make("span",status,cls),make("span",mm),make("span",score,wrong?"fp":""));
+    b.onclick=()=>{
+      selectPoint(type,i,true);
+      root.querySelector(".chosen")?.focus({preventScroll:true});
+      if (canvas.getBoundingClientRect().bottom<100) canvas.scrollIntoView({block:"center"});
+    };
+    root.append(b);
+  }
+  current().truth.forEach((t,i)=>{
+    const pair=pairFor("truth",i), pred=result().pred[pair?.pred];
+    row("truth",i,pair?"tp":"fn",(t.precision==="exact"?"":"≈ ")+(i+1),pair?"● Совпало":"□ Пропуск",
+      pair?fmt(pair.mm)+" мм":"—",(pred?.score ?? "—")+" / "+band(t.target),pair && !pair.ok);
+  });
+  for (const i of record().fp) row("pred",i,"fp","П"+(i+1),"× Лишнее","—",result().pred[i].score+" / —",false);
+  detail();
+}
+function selectPoint(type,i,zoom) {
+  const pair=type==="pred" && pairFor(type,i);
+  selected=pair ? {type:"truth",i:pair.truth} : {type,i};
+  if (zoom) {
+    setBare(false); $("showTruth").checked=$("showPred").checked=true;
+    center=point(type,i).pt.slice();
+    scale=Math.max(scale,Math.min(16,3/fitScale()));
+  }
+  list(); draw();
+}
+
+// The view is tracked in original image pixels. Labels and strokes stay legible at any zoom.
+const canvas=$("photo"), svg=$("marks");
+let center=[0,0], scale=1, clickable=[];
+const fitScale=()=>Math.min(canvas.clientWidth/current().width,canvas.clientHeight/current().height);
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+function overview() {
+  center=[current().width/2,current().height/2]; scale=1; selected=null; list(); draw();
+}
+function setBare(b) {
+  bare=b; $("original").setAttribute("aria-pressed",String(b));
+  $("original").textContent=b ? "Вернуть слои" : "Без слоёв";
+}
+function draw() {
+  const w=canvas.clientWidth,h=canvas.clientHeight,z=fitScale()*scale;
+  if (!z) return;
+  center=center.map((a,i)=>clamp(a,0,i===0?current().width:current().height));
+  const [x,y]=center;
+  const left=w/2-x*z, top=h/2-y*z;
+  const toScreen=([u,v])=>[u*z+left,v*z+top];
+  $("image").style.transform="translate("+left+"px,"+top+"px) scale("+z+")";
+  $("scale").textContent=Math.round(scale*100)+"%";
+  svg.replaceChildren(); clickable=[];
+  if (bare) return;
+  function shape(name,attrs,text="") {
+    const el=document.createElementNS(svg.namespaceURI,name);
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+    el.textContent=text; svg.append(el);
+  }
+  const truth=$("showTruth").checked, pred=$("showPred").checked;
+  if ($("rings").checked) for (const ring of current().rings) {
+    const points=ring.map(p=>toScreen(p).join(",")).join(" ");
+    shape("polyline",{points,stroke:"#090d14","stroke-width":3,fill:"none"});
+    shape("polyline",{points,stroke:"white","stroke-width":1.5,"stroke-dasharray":"6 3",fill:"none"});
+  }
+  const labelPositions=[...(truth?current().truth:[]),...(pred?result().pred:[])].map(p=>toScreen(p.pt));
+  function marker(type,i,color,kind,label,approx=false) {
+    const [x,y]=toScreen(point(type,i).pt);
+    if (x < -20 || x>w+20 || y < -20 || y>h+20) return;
+    const transform="translate("+x+","+y+")";
+    clickable.push({type,i,x,y});
+    const path={ring:"M-8,0a8,8 0 1,0 16,0a8,8 0 1,0 -16,0",box:"M-8,-8h16v16h-16Z",
+      dot:"M-4,0a4,4 0 1,0 8,0a4,4 0 1,0 -8,0",cross:"M-7,-7L7,7M7,-7L-7,7",diamond:"M0,-6L6,0L0,6L-6,0Z"}[kind];
+    const attrs={d:path,transform,"stroke-linejoin":"round",fill:kind==="dot"?color:"none"};
+    shape("path",{...attrs,stroke:"#090d14","stroke-width":4});
+    shape("path",{...attrs,stroke:color,"stroke-width":2.3,"stroke-dasharray":approx?"4 3":"none"});
+    if (label) {
+      const positions=[[13,-15],[-13,-15],[13,15],[-13,15],[0,-30],[0,30],[28,0],[-28,0]];
+      const [dx,dy]=positions.find(([a,b])=>x+a>10 && y+b>10 && x+a<w-10 && y+b<h-10 &&
+        labelPositions.every(([u,v])=>Math.hypot(x+a-u,y+b-v)>19)) || positions[0];
+      labelPositions.push([x+dx,y+dy]); clickable.push({type,i,x:x+dx,y:y+dy});
+      shape("circle",{cx:x+dx,cy:y+dy,r:9,fill:"#10151c"});
+      shape("text",{x:x+dx,y:y+dy+4,"text-anchor":"middle",fill:color},label);
+    }
+  }
+  if (truth && pred) for (const p of record().pairs) {
+    const [x1,y1]=toScreen(current().truth[p.truth].pt), [x2,y2]=toScreen(result().pred[p.pred].pt);
+    shape("line",{x1,y1,x2,y2,stroke:"#142024","stroke-width":3});
+    shape("line",{x1,y1,x2,y2,stroke:"var(--mint)","stroke-width":1.5});
+  }
+  if (truth) current().truth.forEach((t,i)=>{
+    const ok=pairFor("truth",i);
+    marker("truth",i,ok?"white":"var(--fn)",ok?"ring":"box",i+1,t.precision!=="exact");
+  });
+  if (pred) result().pred.forEach((p,i)=>{
+    const ok=pairFor("pred",i);
+    marker("pred",i,ok?"var(--mint)":"var(--fp)",ok?"dot":"cross");
+  });
+  extra().forEach((_,i)=>marker("stage",i,"var(--stage)","diamond"));
+  if (selected && (selected.type==="stage" || (selected.type==="truth"?truth:pred))) {
+    const [cx,cy]=toScreen(point(selected.type,selected.i).pt);
+    shape("circle",{cx,cy,r:22,fill:"none",stroke:"white","stroke-width":1.5,"stroke-dasharray":"5 4"});
+  }
+}
+function zoomAt(factor,x=canvas.clientWidth/2,y=canvas.clientHeight/2) {
+  const old=scale; scale=clamp(scale*factor,1,16);
+  center[0]+=(x-canvas.clientWidth/2)*(1/old-1/scale)/fitScale();
+  center[1]+=(y-canvas.clientHeight/2)*(1/old-1/scale)/fitScale();
+  draw();
+}
+const pointers=new Map();
+let origin=null;
+function position(e) {
+  const rect=canvas.getBoundingClientRect(); return [e.clientX-rect.left,e.clientY-rect.top];
+}
+canvas.onpointerdown=e=>{
+  if (e.button!==0) return;
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,position(e)); origin=pointers.size===1 ? position(e) : null;
+};
+canvas.onpointermove=e=>{
+  const prev=pointers.get(e.pointerId); if (!prev) return;
+  const [x,y]=position(e); pointers.set(e.pointerId,[x,y]);
+  if (origin && Math.hypot(x-origin[0],y-origin[1])>4) origin=null;
+  if (pointers.size===2) {
+    const [a,b]=Array.from(pointers.values()).find(p=>p!==pointers.get(e.pointerId));
+    zoomAt(Math.hypot(x-a,y-b)/Math.max(1,Math.hypot(prev[0]-a,prev[1]-b)),a,b);
+  } else if (pointers.size===1 && !origin) {
+    center[0]-=(x-prev[0])/(fitScale()*scale); center[1]-=(y-prev[1])/(fitScale()*scale); draw();
+  }
+};
+canvas.onpointerup=e=>{
+  pointers.delete(e.pointerId);
+  if (!origin) return;
+  const [x,y]=origin; origin=null;
+  const dist=p=>Math.hypot(x-p.x,y-p.y);
+  const hit=clickable.filter(p=>dist(p)<=15).sort((a,b)=>dist(a)-dist(b) || Number(b.type==="stage")-Number(a.type==="stage"))[0];
+  if (hit) selectPoint(hit.type,hit.i,false);
+};
+canvas.onpointercancel=e=>{pointers.delete(e.pointerId); origin=null;};
+canvas.addEventListener("wheel",e=>{
+  e.preventDefault(); zoomAt(Math.exp(-e.deltaY*.0018),...position(e));
+},{passive:false});
+canvas.onkeydown=e=>{
+  const moves={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+  if (moves[e.key]) center=center.map((v,i)=>v+moves[e.key][i]*40/(fitScale()*scale));
+  else if (["+","=","-"].includes(e.key)) zoomAt(e.key==="-" ? .8 : 1.25);
+  else return;
+  e.preventDefault(); draw();
+};
+$("fit").onclick=$("overview").onclick=overview;
+$("minus").onclick=()=>zoomAt(1/1.5); $("plus").onclick=()=>zoomAt(1.5);
+$("original").onclick=()=>{setBare(!bare); draw();};
+$("showTruth").onchange=$("showPred").onchange=$("rings").onchange=()=>{setBare(false); draw();};
+$("stage").onchange=()=>{
+  if (selected?.type==="stage") selected=null;
+  $("stageLegend").hidden=!$("stage").value; setBare(false); list(); draw();
+};
+$("scope").onchange=table;
+$("image").onerror=()=>{$("failure").hidden=false;};
+$("image").onload=()=>{$("failure").hidden=true;};
+function markPressed(container,n) {
+  $(container).querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(+b.value===n)));
+}
+function changeVariant() {
+  if (selected?.type==="pred") selected=null;
+  $("variant").value=key;
+  markPressed("gates",gate); metrics(); list(); draw();
+}
+function changeFrame(i) {
+  frame=i; selected=null; const f=current();
+  markPressed("frames",i);
+  Object.assign($("image"),{width:f.width,height:f.height,alt:"Снимок "+(i+1),src:f.image});
+  const stage=$("stage").value;
+  $("stage").replaceChildren(new Option("Только результат",""));
+  for (const [name,pts] of Object.entries(f.stages)) $("stage").add(new Option(name+" · "+pts.length,name));
+  $("stage").value=Object.hasOwn(f.stages,stage)?stage:"";
+  $("stageLegend").hidden=!$("stage").value;
+  $("note").textContent=f.note;
+  const g=f.geometry;
+  $("geometry").textContent="Регистрация · покрытие "+pct(g.coverage)+" · медиана "+fmt(g.medianMM)+" мм · P95 "+fmt(g.p95MM)+" мм";
+  if ($("scope").value!=="") $("scope").value=i;
+  overview(); changeVariant();
+}
+for (const [k,v] of values) $("variant").add(new Option(v.title+(v.kind==="review" ? " · проверка" : ""),k));
+$("variant").onchange=()=>{key=$("variant").value; changeVariant();};
+data.frames.forEach((_,i)=>{
+  const b=make("button",i+1); b.value=i; b.onclick=()=>changeFrame(i); $("frames").append(b);
+  $("scope").add(new Option("Снимок "+(i+1),i));
+});
+for (const g of [5,10,15]) {
+  const b=make("button",g); b.value=g; b.onclick=()=>{gate=g; changeVariant();}; $("gates").append(b);
+}
+const trio=s=>s ? [s.tp,s.fp,s.fn].join(" / ") : "—";
+for (const s of data.stress) fillRow($("stress"),[s.title,trio(s.before),trio(s.after),ratio(s.after.within,s.after.tp)]);
+changeFrame(0);
+new ResizeObserver(draw).observe(canvas);
+</script>
+</html>
