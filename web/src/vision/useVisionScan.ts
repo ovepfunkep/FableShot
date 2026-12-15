@@ -86,7 +86,7 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
         if (!url) throw new Error('Кадр проверки недоступен локально.');
         return { ...frame, url };
       });
-      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05?.test || observation.score06)) {
+      if (capabilities.source === 'camera' && !result.observations.some(observation => observation.cam05?.test)) {
         const pending = collectVisionDiagnostics(snapshot, { ...result, frames }, attempt.expectedCount);
         captures.current.set(attempt.id, pending);
         void pending.then(() => captures.current.delete(attempt.id), () => captures.current.delete(attempt.id));

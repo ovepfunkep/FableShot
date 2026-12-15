@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { acceptsDiameter, DEFAULT_TARGET, getTargetProfile, isOnFace, lineCutScore, outerRadius, scorePoint,
-  markTargetPoint, shaftRadius, spotOffsets, spotPoint, summarize, targetInput, TARGET_PROFILES } from '../src/target.ts';
+  markTargetPoint, shaftRadius, scoringRing, spotOffsets, spotPoint, summarize, targetInput, TARGET_PROFILES } from '../src/target.ts';
+
+test('scoring ring uses the credited code, exact annulus, small ten and X', () => {
+  const ordinary = getTargetProfile(DEFAULT_TARGET.profileId)!;
+  const hit = scorePoint({ x: .306, y: 0 });
+  assert.equal(hit.code, '8');
+  const ring = scoringRing(ordinary, hit.code)!;
+  assert.equal(ring.inner, .2);
+  assert.ok(Math.abs(ring.outer - .3) < 1e-9);
+  assert.equal(ring.points, 8);
+  assert.deepEqual(scoringRing(ordinary, '10'), { inner: 0, outer: .1, points: 10 });
+  assert.equal(scoringRing(ordinary, 'M'), null);
+  const x = getTargetProfile('wa-indoor-triple-x-v1')!;
+  assert.deepEqual(scoringRing(x,'X'), {inner:0,outer:.05,points:10});
+  assert.deepEqual(scoringRing(x,'10'), {inner:.05,outer:.1,points:10});
+  const small = getTargetProfile('wa-indoor-inner-v1')!;
+  assert.deepEqual(scoringRing(small,'10'), {inner:0,outer:.05,points:10});
+});
 
 test('ordinary Indoor centre is a ten, not X', () => {
   assert.deepEqual(scorePoint({ x: 0, y: 0 }), { points: 10, code: '10' });

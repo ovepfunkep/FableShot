@@ -202,7 +202,7 @@ test('animation master and reduced motion gate the preview and retain both child
   await replay.click();
   await expect(demo).toHaveAttribute('data-flight', 'true');
   await expect(demo).toHaveAttribute('data-celebration', 'true');
-  await expect(demo.locator('.onboard-motion-flight')).toHaveCSS('animation-name', 'onboard-score-flight');
+  await expect(demo.locator('.onboard-motion-ring')).toHaveCSS('animation-name', 'target-ring-glint');
   await flight.click();
   await animations.click();
   await expect(flight).toBeDisabled();

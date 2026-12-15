@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { accentForeground, DEFAULT_THEME_ACCENT, isThemeAccent } from './web-theme.ts';
 import { appStorage } from './app-storage.ts';
 import type { CSSProperties, ReactNode, PointerEvent as ReactPointerEvent } from 'react';
-import { DEFAULT_TARGET, getTargetProfile, isOnTargetInput, lineCutScore, markTargetPoint, MISS_RING_WIDTH, outerRadius, scorePoint, shaftRadius, spotOffsets, spotPoint, targetInput, zoneColor } from './target.ts';
+import { DEFAULT_TARGET, getTargetProfile, isOnTargetInput, lineCutScore, markTargetPoint, MISS_RING_WIDTH, outerRadius, scorePoint, shaftRadius, scoringRing, spotOffsets, spotPoint, targetInput, zoneColor } from './target.ts';
 import type { Point, Shot, TargetSpec, TargetSpot } from './target.ts';
 import { clampTargetZoom, MAX_TARGET_ZOOM, MovableTargetZoom, TargetZoom } from './TargetZoom.tsx';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
@@ -261,7 +261,7 @@ function Lens({ aim, baseRadius, spec, shots, selectedIndex, realArrowDiameter, 
   </div>;
 }
 
-export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBlockedTap, onOpenLensSettings, panOnly = false, spec = DEFAULT_TARGET, zoomScope, realArrowDiameter, lensShaftGuide, feedback, removed, showZoom = true, spotNavigation, onOpenGuide, highlightGuide = false, accessory, aimPreferences }: {
+export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBlockedTap, onOpenLensSettings, panOnly = false, spec = DEFAULT_TARGET, zoomScope, realArrowDiameter, lensShaftGuide, feedback, ringFeedback, removed, showZoom = true, spotNavigation, onOpenGuide, highlightGuide = false, accessory, aimPreferences }: {
   shots: readonly (Shot | null)[]; inputEnabled: boolean; onShot: (shot: Shot, screenPoint: Point) => void;
   selectedIndex?: number | null; onBlockedTap?: () => void; onOpenLensSettings?: () => void;
   spec?: TargetSpec;
@@ -270,6 +270,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
   realArrowDiameter?: number;
   lensShaftGuide?: LensShaftGuide;
   feedback?: ShotMotionEvent;
+  ringFeedback?: { id: number; shot: Shot };
   removed?: { id: number; shot: Shot };
   showZoom?: boolean;
   spotNavigation?: { spot: TargetSpot | null; onSpot: (spot: TargetSpot | null) => void; disabled?: boolean };
@@ -621,12 +622,24 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
   const markerStyle = (point: Point) => ({ left: size.width / 2 + view.x + point.x * baseRadius * view.zoom,
     top: size.height / 2 + view.y + point.y * baseRadius * view.zoom });
   const goldFlash = feedback?.points === 10 && (feedback.firstTen || (preferences.shotMotionStyle ?? DEFAULT_SHOT_MOTION_STYLE) === 'cards');
+  const ring = ringFeedback && scoringRing(profile, ringFeedback.shot.code);
+  const ringRadius = baseRadius * view.zoom;
+  const ringCenter = markerStyle(spotPoint({ x: 0, y: 0 }, profile.vertical ? ringFeedback?.shot.spot : undefined));
   return <section className="target-stage" aria-label="Отметка попаданий">
     <div ref={surface} className="target-surface" data-testid="target" data-target-profile={spec.profileId} data-focused-spot={focusedSpot ?? undefined}
       data-slow-aim={aimPreferences ? preferences.slowAimOnRing !== false : undefined}
       onPointerDown={start} onPointerMove={move} onPointerUp={event => end(event, true)}
       onPointerCancel={event => end(event, false)} onLostPointerCapture={event => end(event, false)}>
       <canvas ref={canvas} role="img" aria-label="Мишень для отметки попаданий" />
+      {ring && ringFeedback && size.width > 0 && size.height > 0 && <svg key={ringFeedback.id}
+        className="target-ring-glow" data-testid="target-ring-glow" data-score={ringFeedback.shot.code}
+        data-spot={ringFeedback.shot.spot} aria-hidden="true" focusable="false"
+        viewBox={`0 0 ${size.width} ${size.height}`}>
+        <circle cx={ringCenter.left} cy={ringCenter.top}
+          r={ringRadius * (ring.outer + ring.inner) / 2}
+          strokeWidth={ringRadius * (ring.outer - ring.inner)}
+          fill="none" stroke={ring.points <= 2 ? '#f5bc50' : '#fff8e4'} />
+      </svg>}
       {feedback && flash && <span key={feedback.id} className={goldFlash ? 'target-ten-wave' : 'target-shot-pulse'}
         data-testid={goldFlash ? 'target-ten-wave' : 'target-shot-pulse'} aria-hidden="true"
         style={markerStyle(flash)} />}

@@ -109,14 +109,13 @@ export function shotStripCapacity(shots: number, previousVolume: number, initial
   return volume > 6 ? 12 : volume > 3 ? 6 : 3;
 }
 
-export function TrainingShotStrip({ shots, previousVolume, initialTargetCount, selected, entering, onPick, feedback, direction, removing, flyingShots, review }: {
+export function TrainingShotStrip({ shots, previousVolume, initialTargetCount, selected, entering, onPick, feedback, direction, removing, review }: {
   shots: readonly (Shot | null)[]; previousVolume: number; selected: number | null; entering: number | null;
   initialTargetCount?: number;
   onPick: (index: number) => void;
   feedback?: ShotMotionEvent;
   direction?: 'previous' | 'next';
   removing?: number;
-  flyingShots?: readonly Shot[];
   review?: readonly { status: string; symbol: string; number?: number }[];
 }) {
   const { preferences } = useTrainingPreferences();
@@ -182,7 +181,6 @@ export function TrainingShotStrip({ shots, previousVolume, initialTargetCount, s
               const effect = shot && !feedback?.cleanSeries && index === feedback?.index ? feedback : undefined;
               return <li key={index} data-shot-shifted={shot && removing !== undefined && index >= removing ? true : undefined}>
                 <button type="button" className={`arrow-slot${compact ? ' compact' : ''}${active ? ' arrow-entering' : ''}${marked ? ' arrow-entered' : ''}`}
-                  data-score-flying={shot && flyingShots?.includes(shot) || undefined}
                   data-shot-slot={index} data-testid={`shot-${index + 1}`} data-score-ten={shot?.points === 10 && !preferences.hideScores || undefined} disabled={!marked} aria-pressed={index === selected}
                   aria-label={`Стрела ${index + 1}: ${shot ? preferences.hideScores ? 'отмечена' : shot.code : 'не отмечена'}${number !== undefined ? `, физическая стрела №${number}` : ''}${proposed ? `, ${proposed.status}` : ''}`} onClick={() => onPick(index)}>
                   <ShotFace key={effect?.id ?? 'static'} points={effect?.points} style={preferences.shotMotionStyle ?? DEFAULT_SHOT_MOTION_STYLE}

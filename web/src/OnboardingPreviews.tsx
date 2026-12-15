@@ -57,9 +57,8 @@ export function MotionPreview({ flight, celebration, haptics, canVibrate }: {
     <div className="onboard-preview-heading"><strong>Попробуй эффекты</strong><small>Пробная серия · 10, 10, 10</small></div>
     <div key={replay} className="onboard-motion-demo" data-testid="onboard-motion-demo"
       data-flight={playsFlight} data-celebration={playsCelebration} role="img" aria-label="Чистая серия, 10, 10, 10">
-      <div className="onboard-motion-target" aria-hidden="true" />
+      <div className="onboard-motion-target" aria-hidden="true">{playsFlight && <span className="onboard-motion-ring" />}</div>
       <div className="onboard-motion-cells" aria-hidden="true"><span>10</span><span>10</span><span>10</span></div>
-      {playsFlight && <span className="onboard-motion-flight" aria-hidden="true">10</span>}
     </div>
     {reduce && <small>Уменьшение движения включено в системе.</small>}
     <button type="button" className="web-onboard-outline" onClick={() => setReplay(replay + 1)}>Повторить серию</button>

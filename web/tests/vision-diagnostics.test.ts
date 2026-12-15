@@ -128,7 +128,7 @@ test('diagnostic actual scores follow the identified diary series, without expor
   const revised = diagnosticActualSeries(makeDiary([9,9,9]),privateLink);
   assert.equal(first.total,25);
   assert.equal(revised.total,27);
-  assert.deepEqual(revised.shots,[{points:9,code:'9'},{points:9,code:'9'},{points:9,code:'9'}]);
+  assert.deepEqual(revised.shots,Array.from({length:3},()=>({points:9,code:'9',point:{x:.15,y:0}})));
   assert.equal(diagnosticActualSeries(makeDiary([]),privateLink).status,'empty');
   assert.equal(diagnosticActualSeries({entries:[]} as unknown as Diary,privateLink).status,'removed');
   const item:DiagnosticCase={...data('actual',100), localSeries:privateLink,actualSeries:revised,reviewStatus:'abandoned',
@@ -153,4 +153,27 @@ test('deleting a machine proposal is distinct from a confirmed miss and undo res
   const miss=editDraft(original,{type:'miss',id},spec);
   assert.deepEqual(rejectedPredictions(miss),[]);
   assert.equal(miss.edits.size,1);
+});
+
+test('Score06 diagnostics preserve raw paper observations and distinguish confirmed proposals from manual input', async () => {
+  const capture = cam05Capture(sampleSession, '42');
+  const source = capture.observations[0];
+  const observation = { ...source, engineVersion: 'score06-paper/1', cam05: undefined, candidates: [],
+    score06: { requestId: '42', status: 'ok' as const, manualReview: true as const,
+      proposals: [{ x: .25, y: 0 }, { x: 0, y: .25 }], pending: [{ x: .4, y: .2 }] } };
+  const copied = observationCopy(observation);
+  assert.deepEqual(copied.score06, observation.score06);
+  assert.notEqual(copied.score06!.proposals, observation.score06.proposals);
+  const mark: DraftMark = { id: `track:${sampleSession}/${source.frameId}/paper-0`, point: { x: .25, y: 0 },
+    frame: { sessionId: sampleSession, frameId: source.frameId }, region: null, uncertaintyRadius: .025,
+    state: 'confirmed', requiresConfirmation: true, miss: false };
+  const review = diagnosticReview([mark, { ...mark, id: `track:${sampleSession}/${source.frameId}/paper-1` },
+    { ...mark, id: 'manual:1' }], spec, [copied]);
+  assert.deepEqual(review.map(r => r.label), ['accepted-prediction', 'user-corrected', 'user-added']);
+  assert.deepEqual(review[0].score06Proposal, { sessionId: sampleSession, frameId: source.frameId, index: 0 });
+  assert.equal(review[0].prediction, null);
+  const item: DiagnosticCase = { ...data('score06-case', 1000), review, attempts: [{
+    sessionId: sampleSession, expectedCount: 3, observations: [copied], tracks: [], frames: [], missingFrames: 1 }] };
+  const archive = unzipSync(await diagnosticZip([item], 1, 1));
+  assert.deepEqual(JSON.parse(strFromU8(archive['cases/score06-case/case.json'])).attempts[0].observations[0].score06, observation.score06);
 });

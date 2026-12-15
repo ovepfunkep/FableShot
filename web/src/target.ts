@@ -71,6 +71,14 @@ export function getTargetProfile(id: string): TargetProfile | undefined {
   return TARGET_PROFILES.find(profile => profile.id === id);
 }
 
+/** Visible annulus for the awarded scoring code, including X and small tens. */
+export function scoringRing(profile: TargetProfile, code: string): { inner: number; outer: number; points: number } | null {
+  const index = profile.zones.findIndex(zone => zone.code === code);
+  if (index < 0) return null;
+  const zone = profile.zones[index];
+  return { inner: profile.zones[index - 1]?.outerRadius ?? 0, outer: zone.outerRadius, points: zone.points };
+}
+
 export function acceptsDiameter(profile: TargetProfile, mm: number): boolean {
   return Number.isSafeInteger(mm) && mm > 0 &&
     (profile.diameters.length === 0 || profile.diameters.includes(mm) || profile.archiveDiameters?.includes(mm) === true);

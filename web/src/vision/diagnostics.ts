@@ -24,13 +24,15 @@ type AttemptData = { sessionId: string; expectedCount: number; observations: Fra
   predictions?: { trackId: string; points: number | null; code: string | null }[];
   frames: SavedFrame[]; missingFrames: number; frameError?: 'size_limit' | 'invalid_png' | 'read_failed' };
 type ReviewData = { markId: string; point: DraftMark['point']; miss: boolean; frame: DraftMark['frame'];
-  prediction: { sessionId: string; trackId: string } | null; label: 'accepted-prediction' | 'user-corrected' | 'user-added';
+  prediction: { sessionId: string; trackId: string } | null;
+  score06Proposal?: { sessionId: string; frameId: string; index: number };
+  label: 'accepted-prediction' | 'user-corrected' | 'user-added';
   points: number | null; code: string | null;
   coordinateSource?: 'prediction' | 'photo' | 'target' | 'miss' | 'unspecified' };
 // The diary link is stored only in local IndexedDB, never in the diagnostic export.
 export type DiagnosticSeriesLink = Pick<VisionSnapshot, 'entryId' | 'roundId' | 'seriesId'> & { token: string };
 export type DiagnosticActualSeries = { source: 'diary'; status: 'recorded' | 'empty' | 'removed';
-  shots: { points: number; code: string }[]; count: number; total: number; target: VisionSnapshot['spec'] | null };
+  shots: { points: number; code: string; point?: DraftMark['point'] }[]; count: number; total: number; target: VisionSnapshot['spec'] | null };
 export type DiagnosticCase = { id: string; createdAt: number; spec: VisionSnapshot['spec']; attempts: AttemptData[];
   discardedAttempts: number; review: ReviewData[] | null; bytes: number;
   localSeries?: DiagnosticSeriesLink; actualSeries?: DiagnosticActualSeries | null;
@@ -143,16 +145,22 @@ export function retainDiagnosticCases(cases: readonly DiagnosticCase[], now = Da
   return kept.sort((a, b) => a.createdAt - b.createdAt);
 }
 
-export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapshot['spec']): ReviewData[] {
+export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapshot['spec'], observations: readonly FrameObservation[] = []): ReviewData[] {
+  // Score06 has no legacy tracks. Match its review IDs to the original
+  // observation and retain the explicit proposal index instead of inventing a track.
+  const paper = new Map(observations.flatMap(o => (o.score06?.proposals ?? []).map((point, index) =>
+    [`track:${o.sessionId}/${o.frameId}/paper-${index}` as string, { point, ref: { sessionId: o.sessionId, frameId: o.frameId, index } }] as const)));
   return marks.map(mark => {
     const prediction = mark.prediction;
-    const original = prediction?.track.point;
+    const proposal = paper.get(mark.id);
+    const original = prediction?.track.point ?? proposal?.point;
     const unchanged = !!original && !!mark.point && !mark.miss && original.x === mark.point.x && original.y === mark.point.y;
     const shot = reviewShot(mark, spec);
     return { markId: mark.id, point: mark.point && { x: mark.point.x, y: mark.point.y }, miss: mark.miss,
       frame: mark.frame && { sessionId: mark.frame.sessionId, frameId: mark.frame.frameId },
       prediction: prediction ? { sessionId: prediction.sessionId, trackId: prediction.track.id } : null,
-      label: prediction ? unchanged ? 'accepted-prediction' : 'user-corrected' : 'user-added',
+      ...(proposal ? { score06Proposal: proposal.ref } : {}),
+      label: prediction || proposal ? unchanged ? 'accepted-prediction' : 'user-corrected' : 'user-added',
       points: shot?.points ?? null, code: shot?.code ?? null,
       coordinateSource: mark.reviewOrigin ?? (unchanged ? 'prediction' : 'unspecified') };
   });
@@ -162,7 +170,7 @@ function resolutionCopy({ boundAnalysis, boundPreview, fallback, cropTier, lumaS
   return { boundAnalysis: size(boundAnalysis), boundPreview: size(boundPreview), fallback, cropTier, lumaSharpness };
 }
 export function observationCopy(o: FrameObservation): FrameObservation {
-  const { schemaVersion, engineVersion, sessionId, frameId, registrationVersion, timestamp, image, calibration, candidates, timingsMs, cam05 } = o;
+  const { schemaVersion, engineVersion, sessionId, frameId, registrationVersion, timestamp, image, calibration, candidates, timingsMs, cam05, score06 } = o;
   return { schemaVersion, engineVersion, sessionId, frameId, registrationVersion, timestamp, image, calibration,
     candidates: candidates.map(({ id, axis, edgeSupport, ending, occlusion, point, region, uncertaintyRadius, cam05: evidence }) =>
       ({ id, axis, edgeSupport, ending, occlusion, point, region, uncertaintyRadius, ...(evidence ? { cam05: {
@@ -173,6 +181,10 @@ export function observationCopy(o: FrameObservation): FrameObservation {
       bgrSha256: cam05.bgrSha256, pngBytes: cam05.pngBytes,
       ...(cam05.resolution ? { resolution: resolutionCopy(cam05.resolution) } : {}),
       unassigned: cam05.unassigned.map(({ id, point, scoreRange }) => ({ id, point, scoreRange })),
+    } } : {}),
+    ...(score06 ? { score06: { requestId: score06.requestId, status: score06.status, manualReview: true,
+      proposals: score06.proposals.map(({ x, y }) => ({ x, y })),
+      pending: score06.pending.map(({ x, y }) => ({ x, y })),
     } } : {}) };
 }
 function trackCopy(t: Track): Track {
@@ -235,7 +247,7 @@ export async function collectVisionDiagnostics(snapshot: VisionSnapshot, result:
       if (!permitted(link)) return;
       const observation = result.observations.find(item => item.frameId === frame.frameId);
       if (!observation) continue;
-      const saved = await copyDiagnosticFrame(frame.url, result.sessionId, frame.frameId, !!observation.cam05,
+      const saved = await copyDiagnosticFrame(frame.url, result.sessionId, frame.frameId, !!(observation.cam05 || observation.score06),
         window.location.origin, fetch, observation, reason => { frameError = reason; });
       if (saved) frames.push(saved);
       else frameError ??= 'read_failed';
@@ -270,7 +282,7 @@ export async function confirmVisionDiagnostics(snapshot: VisionSnapshot, marks: 
   try {
     await serial(() => updateCases(previous => {
       if (!permitted(link)) return { next: previous, value: undefined };
-      const next = previous.map(item => item.id === link.caseId ? fitDiagnosticCase({ ...item, review: diagnosticReview(marks.filter(mark => mark.state === 'confirmed'), snapshot.spec),
+      const next = previous.map(item => item.id === link.caseId ? fitDiagnosticCase({ ...item, review: diagnosticReview(marks.filter(mark => mark.state === 'confirmed'), snapshot.spec, item.attempts.flatMap(a => a.observations)),
         reviewStatus: status, rejectedPredictions: rejected.map(({sessionId, trackId}) => ({sessionId, trackId})) }) : item);
       return { next: retainDiagnosticCases(next), value: undefined };
     }));
@@ -286,7 +298,7 @@ export function diagnosticPredictions(result: VisionResult, spec: VisionSnapshot
 export function diagnosticActualSeries(diary: Diary, link: DiagnosticSeriesLink): DiagnosticActualSeries {
   const entry = diary.entries.find(item => item.id === link.entryId && !item.deletedAt);
   const series = entry?.practice.rounds.find(round => round.id === link.roundId)?.series.find(item => item.id === link.seriesId);
-  const shots = (series?.shots ?? []).map(({ points, code }) => ({ points, code }));
+  const shots = (series?.shots ?? []).map(({ points, code, point }) => ({ points, code, point: point ? { x: point.x, y: point.y } : null }));
   const target = series ? targetSpecForConditions(series.conditions) : null;
   return { source: 'diary', status: !series ? 'removed' : shots.length ? 'recorded' : 'empty', shots,
     count: shots.length, total: shots.reduce((sum, shot) => sum + shot.points, 0), target };
@@ -359,10 +371,11 @@ export async function diagnosticZip(cases: readonly DiagnosticCase[], part: numb
   }
   files['manifest.json'] = strToU8(JSON.stringify({ schemaVersion: 1, product: 'FableShot Vision',
     part, parts, cases: cases.map(item => item.id),
-    truth: 'Predictions are machine estimates. User review may be biased; actualSeries contains current diary scores, not independently measured contact coordinates. Rejected predictions and abandoned reviews are explicit.',
-    units: 'Paper coordinates: x right, y down, nominal radius = 1. Images are upright cropped JPEGs (legacy) or exact lossless CAM-05 PNGs; observation geometry maps original raster.',
+    truth: 'Predictions are machine estimates. User review may be biased; actualSeries contains current saved diary scores and entered target coordinates (when available), not independently measured contact coordinates. It follows the scanned series even when review was abandoned. Rejected predictions and abandoned reviews are explicit.',
+    units: 'Paper coordinates: x right, y down, nominal radius = 1. Images are upright cropped JPEGs (legacy) or exact lossless CAM-05 / Score06 PNGs; observation geometry maps original raster.',
     cam05: 'ABI 1, 400 mm face, 6 mm shaft. Optional bgrSha256 hashes packed BGR8 rows of the upright crop before JNI (NV21, BT.601 limited). frameAgeAtFreeze and freezeToPng are Android durations, separate from core total.',
     resolution: 'image gives delivered pixels and upright crop. Optional cam05.resolution records CameraX bound sizes, explicit bind retry (fallback), crop long edge tier in pixels and sampled mean squared luma Laplacian.',
+    score06: 'Raw paper proposals and pending points are distinct. Review links use sessionId, frameId and zero-based proposal index, not legacy tracks. Pending points are not confirmed scores.',
     privacy: 'Local opt-in capture. No diary/account identifiers, physical arrow numbers or file URLs.' }, null, 2));
   return zipSync(files, { level: 0 });
 }

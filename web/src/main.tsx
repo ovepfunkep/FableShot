@@ -1,6 +1,5 @@
 import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { flyScore } from './score-flight.ts';
 import { AndroidUpdateCard } from './AndroidUpdateCard.tsx';
 import { useAndroidUpdates } from './android-updates.ts';
 import { createRoot } from 'react-dom/client';
@@ -219,9 +218,7 @@ function App() {
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const motionId = useRef(0);
-  const scoreFlightLayer = useRef<HTMLDivElement>(null);
-  const pendingFlights = useRef(new Map<Shot, { layer: HTMLDivElement; origin: { x: number; y: number } }>());
-  const [flyingShots, setFlyingShots] = useState<readonly Shot[]>([]);
+  const [ringFeedback, setRingFeedback] = useState<{ id: number; sessionId: string; seriesId: number; shot: Shot } | null>(null);
   const [shotFeedback, setShotFeedback] = useState<(ShotMotionEvent & { sessionId: string; seriesId: number }) | null>(null);
   const cleanSeriesMilestones = useRef(new Map<string, number>());
   const firstTens = useRef(new Set<string>());
@@ -818,22 +815,17 @@ function App() {
     }
   }, [suggestRound]);
   const showTrainingMotion = page === 'training' && preferences.animations && !hideInputScores && !editing;
-  useLayoutEffect(() => {
-    // The diary write can finish before React commits the saved shot and expands its row.
-    // Start only once both the destination and its hidden score are in the committed strip.
-    for (const [shot, { layer, origin }] of pendingFlights.current) {
-      const reveal = () => setFlyingShots(previous => previous.filter(item => item !== shot));
-      if (layer !== scoreFlightLayer.current) {
-        pendingFlights.current.delete(shot);
-        reveal();
-        continue;
-      }
-      const index = shots.indexOf(shot);
-      if (index < 0 || !flyingShots.includes(shot)) continue;
-      pendingFlights.current.delete(shot);
-      flyScore(layer, index, shot.code, origin, reveal);
-    }
-  });
+  const activeRingFeedback = showTrainingMotion && preferences.scoreFlight !== false &&
+    ringFeedback?.sessionId === sessionId && ringFeedback?.seriesId === series.id && shots.includes(ringFeedback.shot)
+    ? ringFeedback : undefined;
+  useEffect(() => {
+    if (ringFeedback && !activeRingFeedback) setRingFeedback(null);
+  }, [ringFeedback, activeRingFeedback]);
+  useEffect(() => {
+    if (!ringFeedback) return;
+    const timeout = setTimeout(() => setRingFeedback(null), 520);
+    return () => clearTimeout(timeout);
+  }, [ringFeedback]);
   useEffect(() => {
     if (reportWasVisible.current && page !== 'report') setFinishMoment(null);
     reportWasVisible.current = page === 'report';
@@ -890,7 +882,6 @@ function App() {
   }
 
   async function mark(shot: Shot, screenPoint?: { x: number; y: number }) {
-    const flightLayer = scoreFlightLayer.current;
     if (pendingShot) return;
     if (editing) {
       const updated = { ...editing.shot, ...shot };
@@ -900,11 +891,6 @@ function App() {
     }
     else if (canAppend && entry) {
       const shotAt = Date.now();
-      const animate = !!screenPoint && !!flightLayer && canPlayTrainingMotion();
-      if (animate) {
-        pendingFlights.current.set(shot, { layer: flightLayer, origin: screenPoint });
-        setFlyingShots(previous => [...previous, shot]);
-      }
       // The shot is stored before the number picker opens. Keep its current camera until the picker closes.
       if (autoSpot && numbering) focusSpot(focusedSpot);
       let index = -1;
@@ -916,12 +902,10 @@ function App() {
       }, false, false, false, shotAt);
       const stored = diaryRef.current?.entries.find(item => item.id === sessionId)?.practice;
       const savedShots = stored && findSeries(stored, series.id)?.series.shots;
-      if (index < 0 || !saved || !savedShots || savedShots[index] !== shot) {
-        if (animate) {
-          pendingFlights.current.delete(shot);
-          setFlyingShots(previous => previous.filter(item => item !== shot));
-        }
-        return;
+      if (index < 0 || !saved || !savedShots || savedShots[index] !== shot) return;
+      if (sessionId && screenPoint && shot.point && shot.points > 0 &&
+          preferences.scoreFlight !== false && canPlayTrainingMotion()) {
+        setRingFeedback({ id: ++motionId.current, sessionId, seriesId: series.id, shot });
       }
       acknowledgeTargetGuide();
       const cleanSeries = cleanSeriesMotion(index, savedShots);
@@ -1622,7 +1606,6 @@ function App() {
   const numberTarget = pendingShot ?? (numberEditOpen ? editing : null);
 
   return <PracticeHideScores.Provider value={hideInputScores}><main className="practice" data-testid={seriesEditor ? 'history-shot-editor' : 'training-screen'}>
-    {showTrainingMotion && preferences.scoreFlight !== false && <div key={`${sessionId}:${series.id}`} ref={scoreFlightLayer} className="score-flight-layer" aria-hidden="true" />}
     {offlineLabel}
     <header className="topbar">
       <button type="button" className="icon-button"
@@ -1672,7 +1655,6 @@ function App() {
       roundRank={currentRanks && <RankTag rank={currentRanks.round} testId="rank-round" onOpen={() => setRankScope({ kind: 'round', id: round.id })} />}
       seriesRank={currentRanks && <RankTag rank={currentRanks.series} testId="rank-series" onOpen={() => setRankScope({ kind: 'series', id: series.id })} />} />}
     <TrainingShotStrip key={series.id} shots={shots} previousVolume={previousVolume} initialTargetCount={initialTargetCount} selected={editing?.index ?? null}
-      flyingShots={showTrainingMotion && preferences.scoreFlight !== false ? flyingShots : undefined}
       entering={!editing && canAppend ? shots.length : null} onPick={chooseShot}
       feedback={activeShotFeedback} direction={seriesTransition?.id === series.id ? seriesTransition.direction : undefined}
       removing={activeRemovedMarker?.index} />
@@ -1688,6 +1670,7 @@ function App() {
       highlightGuide={!preferences.seenTargetGuide?.[guideKind]}
       inputEnabled={canInput} panOnly={seriesEditor && !editing} onShot={mark}
       feedback={activeShotFeedback}
+      ringFeedback={activeRingFeedback}
       removed={activeRemovedMarker}
       accessory={!seriesEditor && !completed && !past && entry && <TechniqueFocusOverlay selection={technique} showFocus={practiceUi.showFocus}
         onOpen={async () => { if (await saveEdit()) { setFocusDirect(true); setTechniqueOpen(true); } }}

@@ -182,7 +182,7 @@ test('appearance changes and reloads independently of score colors on a narrow s
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await page.getByTestId('settings-motion').click();
   const animations = page.getByRole('switch', { name: 'Анимации' });
-  const flight = page.getByRole('switch', { name: 'Полёт оценки' });
+  const flight = page.getByRole('switch', { name: 'Подсветка кольца' });
   await expect(flight.locator('span')).toHaveCSS('transition-duration', '0.22s');
   await flight.click();
   await expect(flight).not.toBeChecked();

@@ -59,7 +59,7 @@ export function VisionDiagnosticsSettings() {
       <button type="button" className="preference-switch" role="switch" aria-label="Диагностика камеры" aria-checked={enabled}
         data-testid="setting-vision-diagnostics" disabled={busy} onClick={toggle}><span /></button>
     </div>
-    <p className="preference-subtitle">Кадры мишени, предложения алгоритма и подтверждённые попадания. Только на устройстве, до 14 дней и 150 МБ.</p>
+    <p className="preference-subtitle">Кадры, предложения алгоритма и итоговые попадания из дневника, даже после выхода из скана. На устройстве, до 14 дней и 150 МБ.</p>
     <p data-testid="vision-diagnostic-summary">{summary ? `${summary.cases} серий · ${summary.frames} кадров · ${(summary.bytes / 1048576).toFixed(1)} МБ` : 'Проверяем хранилище…'}</p>
     {summary && summary.parts > 1 && <label>Часть архива <select aria-label="Часть архива" value={part} disabled={busy}
       onChange={event => setPart(Number(event.currentTarget.value))}>{Array.from({length: summary.parts}, (_, i) =>
@@ -71,7 +71,7 @@ export function VisionDiagnosticsSettings() {
     {message && <p role="status">{message}</p>}
     {summary?.error && <p role="alert">{summary.error}</p>}
     <dialog ref={dialog} className="preferences-help-dialog" aria-label="Разрешить диагностику">
-      <h2>Диагностика камеры</h2><p>Сохраняются выбранные кадры мишени и результаты проверки, включая ошибки. В кадре могут оказаться окружающие предметы или люди — направляй камеру только на мишень. Ничего не отправляется автоматически. Перед передачей ZIP проверь содержимое. Выключение остановит сбор, очистка удалит накопленные данные.</p>
+      <h2>Диагностика камеры</h2><p>Сохраняются выбранные кадры мишени, результаты проверки и попадания из соответствующей серии дневника, даже если ты вышел из скана и ввёл их вручную. В кадре могут оказаться окружающие предметы или люди — направляй камеру только на мишень. Ничего не отправляется автоматически. Перед передачей ZIP проверь содержимое. Выключение остановит сбор, очистка удалит накопленные данные.</p>
       <div className="preference-row"><button type="button" className="secondary" onClick={() => dialog.current?.close()}>Отмена</button>
         <button type="button" className="primary" onClick={allow}>Включить</button></div>
     </dialog>
