@@ -823,7 +823,7 @@ function App() {
   }, [ringFeedback, activeRingFeedback]);
   useEffect(() => {
     if (!ringFeedback) return;
-    const timeout = setTimeout(() => setRingFeedback(null), 520);
+    const timeout = setTimeout(() => setRingFeedback(null), 1040);
     return () => clearTimeout(timeout);
   }, [ringFeedback]);
   useEffect(() => {

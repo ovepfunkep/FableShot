@@ -122,11 +122,11 @@
 .target-ring-glow {
   position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1;
   pointer-events: none; overflow: hidden;
-  animation: target-ring-glint 480ms cubic-bezier(.15,.55,.3,1) both;
+  animation: target-ring-glint 1000ms cubic-bezier(.15,.55,.3,1) both;
 }
 @keyframes target-ring-glint {
   0% { opacity: .16; }
-  13% { opacity: .68; }
+  7%, 32% { opacity: .68; }
   100% { opacity: 0; }
 }
 .target-stage:has(.lens) .target-ring-glow { visibility: hidden; }

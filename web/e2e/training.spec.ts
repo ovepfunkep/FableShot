@@ -49,7 +49,10 @@ test('awarded ring glows exactly once, shows the score immediately and respects 
   await expect(glow).toHaveAttribute('data-score','7');
   await expect(page.getByTestId('series-score')).toHaveText('15/20');
   await expect(page.getByTestId('shot-2').locator('.arrow-score')).toBeVisible();
-  await page.clock.runFor(600);
+  await expect(glow).toHaveCSS('animation-duration', '1s');
+  await page.clock.runFor(550);
+  await expect(glow).toHaveCount(1);
+  await page.clock.runFor(550);
   await expect(glow).toHaveCount(0);
   await page.reload();
   await page.getByTestId('open-settings').click();
@@ -90,7 +93,7 @@ test('each saved hit restarts the ring glow across strip layout changes, without
   }
   await expect(page.getByTestId('shot-13')).toBeInViewport();
   await expect(page.getByTestId('shot-13').locator('.arrow-score')).toBeVisible();
-  await page.clock.runFor(600);
+  await page.clock.runFor(1100);
   await expect(glow).toHaveCount(0);
   await page.getByTestId('next-end').click();
   await expect(glow).toHaveCount(0);
