@@ -50,6 +50,17 @@ test('corrected conditions repair later record comparisons and move first eviden
   assert.equal(reconcileConditionsCorrection(result, result, amended.id, null, now), result);
 });
 
+test('X display variants share personal records, small tens and reduced faces do not', () => {
+  const a = training('ordinary', [[8, 8, 8]], '2026-11-01');
+  const b = training('x', [[9, 9, 9]], '2026-11-02');
+  b.practice.rounds[0].series[0].conditions.targetProfileId = 'wa-indoor-full-x-v1';
+  const c = training('small', [[10, 10, 10]], '2026-11-03');
+  c.practice.rounds[0].series[0].conditions.targetProfileId = 'wa-indoor-inner-v1';
+  assert.equal(personalRecordGroups([a,b,c], 'series', 'kit').length, 2);
+  assert.deepEqual(personalRecordGroups([a,b], 'series', 'kit')[0].history.map(item => item.value), [24,27]);
+  assert.equal(calculate(b, [a])[0]?.previousValue, 24);
+});
+
 test('personal record histories pool kits by bow and bow classes by format, while preserving kit identity', () => {
   const first = training('first', [[8, 8, 8]], '2026-11-01');
   const second = training('second', [[9, 9, 9]], '2026-11-02');

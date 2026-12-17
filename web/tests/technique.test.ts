@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import {
-  archiveTechnique, createTechnique, decodeTechnique, isTechniqueSelection, isTechniqueText, latestTechnique,
+  archiveTechnique, createTechnique, decodeTechnique, isTechniqueLibrary, isTechniqueSelection, isTechniqueText, latestTechnique,
   initialTechniqueFocus, techniqueFocusChoices, techniqueFocusItems, toggleTechniqueFocus,
   upgradeTechniqueTree, techniqueTree, flattenTechniqueTree, withTechniqueTree, moveTechniqueNode, addTechniqueNode, newTechniqueNode, addedTechniqueNodes,
   loadTechniques, MAX_TECHNIQUE_TEXT, newTechniqueStep, newTechniqueText, parseTechniqueText, primaryTechnique,
@@ -70,6 +70,58 @@ test('publication freezes the payload and clears version-only metadata in the ne
   assert.equal(latestTechnique(second.library.documents[0])?.number, 2);
   assert.equal(second.library.documents[0].versions[0].payload.phases[0].steps[0].short, 'Проверить положение');
   assert.equal(created.library.documents[0].versions.length, 0);
+});
+
+test('legacy versions upgrade independently, retain every edition and reject corrupt history', t => {
+  const original = authored();
+  const { library, documentId } = createTechnique({ version: 1, documents: [] });
+  const doc = library.documents[0];
+  doc.versions = [
+    { id: 'existing', number: 2, createdAtMs: 20, payload: newTechniqueText() },
+    { id: 'legacy', number: 7, createdAtMs: 50, payload: original },
+  ];
+  doc.draft = { ...original, discussed: null, change: '' };
+  storage(t, JSON.stringify(library));
+  const loaded = loadTechniques();
+  const clean = upgradeTechniqueTree(loaded.documents[0].draft);
+  assert.equal(publishTechnique(loaded, documentId, clean, 'update').library, loaded);
+  const a = publishTechnique(loaded, documentId, { ...clean, title: 'A' }, 'update');
+  const b = publishTechnique(a.library, documentId, { ...clean, title: 'B', phases: [] }, 'update');
+  assert.equal(b.version.id, 'legacy');
+  assert.equal(b.version.number, 7);
+  assert.equal(b.version.createdAtMs, 50);
+  assert.deepEqual(b.version.revisions!.map(item => item.payload), [original, a.version.payload, b.version.payload]);
+  assert.deepEqual(b.version.revisions!.slice(0, 2), a.version.revisions);
+  assert.equal(new Set(b.version.revisions!.map(item => item.id)).size, 3);
+  assert.equal(publishTechnique(b.library, documentId, b.version.payload).library, b.library);
+  const next = publishTechnique(b.library, documentId, { ...clean, title: 'C' });
+  assert.equal(next.version.number, 8);
+  assert.notEqual(next.version.id, b.version.id);
+  assert.deepEqual(next.library.documents[0].versions.slice(0, 2), [doc.versions[0], b.version]);
+  saveTechniques(next.library, loaded);
+  assert.deepEqual(loadTechniques(), next.library);
+  assert.deepEqual(loaded, library);
+  const damaged = JSON.parse(JSON.stringify(b.library));
+  const entries = damaged.documents[0].versions[1].revisions;
+  entries[2].payload.title = 'corrupt';
+  assert.equal(isTechniqueLibrary(damaged), false);
+  entries[2].payload.title = 'B';
+  entries[2].id = entries[0].id;
+  assert.equal(isTechniqueLibrary(damaged), false);
+});
+
+test('restore and publication leave unrelated and unfinished drafts intact', () => {
+  const first = createTechnique({ version: 1, documents: [] });
+  const a = publishTechnique(first.library, first.documentId, authored());
+  const second = createTechnique(a.library, authored());
+  const b = publishTechnique(second.library, first.documentId, { ...a.version.payload, title: 'B' }, 'update');
+  const pending = { ...b.version.payload, description: 'Не закончено' };
+  const draft = updateTechniqueDraft(b.library, first.documentId, pending);
+  const restored = publishTechnique(draft, first.documentId, a.version.payload, 'restore');
+  assert.deepEqual(restored.library.documents[0].draft, pending);
+  assert.deepEqual(restored.library.documents[1], second.library.documents[1]);
+  assert.equal(restored.version.number, 2);
+  assert.deepEqual(restored.version.payload, a.version.payload);
 });
 
 test('primary is unique, archival removes primary and keeps every saved version', () => {

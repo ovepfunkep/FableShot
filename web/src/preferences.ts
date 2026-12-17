@@ -63,6 +63,10 @@ export type TrainingPreferences = {
   useSystemScale?: boolean;
   realArrowDiameter?: boolean;
   visionExperiment?: boolean;
+  galleryEnabled?: boolean;
+  galleryAutoLike?: boolean;
+  galleryAutoDelete?: boolean;
+  galleryGuideSeen?: boolean;
   aimSpeedPercent?: number;
   lensZoomPercent?: number;
   slowAimOnRing?: boolean;
@@ -115,6 +119,7 @@ export function valid(value: unknown): value is TrainingPreferences {
     (record.useSystemScale === undefined || typeof record.useSystemScale === 'boolean') &&
     (record.realArrowDiameter === undefined || typeof record.realArrowDiameter === 'boolean') &&
     (record.visionExperiment === undefined || typeof record.visionExperiment === 'boolean') &&
+    ['galleryEnabled','galleryAutoLike','galleryAutoDelete','galleryGuideSeen'].every(key => record[key] === undefined || typeof record[key] === 'boolean') &&
     (record.aimSpeedPercent === undefined || typeof record.aimSpeedPercent === 'number' && Number.isInteger(record.aimSpeedPercent) &&
       record.aimSpeedPercent >= AIM_SPEED_SETTING.min && record.aimSpeedPercent <= AIM_SPEED_SETTING.max) &&
     (record.lensZoomPercent === undefined || typeof record.lensZoomPercent === 'number' && Number.isInteger(record.lensZoomPercent) &&

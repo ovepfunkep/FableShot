@@ -4,7 +4,7 @@ import { BottomSheet } from './ConditionsScreen.tsx';
 import type { Practice } from './practice.ts';
 import type { Conditions } from './conditions.ts';
 import {
-  calculateCompositeScore, conditionsKey, displayCompositeScore, displayGroupRms, practiceCompositeGroups, SCORE_ONLY_PROFILE, STANDARD_PROFILE,
+  calculateCompositeScore, scoringConditionsKey, displayCompositeScore, displayGroupRms, practiceCompositeGroups, SCORE_ONLY_PROFILE, STANDARD_PROFILE,
 } from './composite-scoring.ts';
 import type { CompositeProfile, CompositeScore } from './composite-scoring.ts';
 import './composite-score.css';
@@ -103,7 +103,7 @@ function GroupScore({ group }: { group: Group }) {
 
 export function CompositeScoreCard({ practice, conditions }: { practice: Practice; conditions: Conditions }) {
   const groups = useMemo(() => practiceCompositeGroups(practice), [practice]);
-  const key = conditionsKey(conditions);
+  const key = scoringConditionsKey(conditions);
   const group = groups.find(candidate => candidate.key === key);
   if (!group) return null;
   return <section className="cg3-card" data-testid="cg3-card" aria-label="Общие очки">

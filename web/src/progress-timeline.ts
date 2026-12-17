@@ -11,9 +11,9 @@ import { isLocalDate } from './import-source.ts';
 import type { DiaryEntry } from './persistence.ts';
 import type { TrainingPreferences } from './preferences.ts';
 import type { Series } from './practice.ts';
-import { progressConditionKey } from './progress-scoring.ts';
+import { normalizeProgressConditionKey, progressConditionKey } from './progress-scoring.ts';
 import { statisticVisible } from './statistics-visibility.ts';
-import { acceptsDiameter, getTargetProfile } from './target.ts';
+import { acceptsDiameter, getTargetProfile, scoringProfileId } from './target.ts';
 import { isGroupTraining, matchesTrainingConditions, trainingConditionOptions } from './diary-history.ts';
 import type { ParticipationFilter } from './diary-history.ts';
 
@@ -91,7 +91,7 @@ export function shiftProgressPeriod(filters: ProgressFilters, direction: -1 | 1,
 
 export function timelineConditionKey(entry: Pick<DiaryEntry, 'id'>, series: Series): string {
   return progressConditionKey(series.conditions) ?? JSON.stringify(['uncompared', entry.id, series.conditions.distanceMeters,
-    series.conditions.targetDiameterMm, series.conditions.targetProfileId, series.conditions.equipment?.bow.category ?? null]);
+    series.conditions.targetDiameterMm, scoringProfileId(series.conditions.targetProfileId), series.conditions.equipment?.bow.category ?? null]);
 }
 
 /** View projection only. Manual IDs are retained by the caller when the period changes. */
@@ -109,7 +109,7 @@ export function filterProgressEntries(entries: readonly DiaryEntry[], filters: P
     if (filters.conditionKey === null && filters.equipmentId === null && !filters.distance && !filters.bow) return [entry];
     const rounds = entry.practice.rounds.flatMap(round => {
       const series = round.series.filter(item => item.shots.length && matchesTrainingConditions(item.conditions, filters) &&
-        (filters.conditionKey === null || timelineConditionKey(entry, item) === filters.conditionKey) &&
+        (filters.conditionKey === null || timelineConditionKey(entry, item) === normalizeProgressConditionKey(filters.conditionKey)) &&
         (filters.equipmentId === null || item.conditions.equipment?.id === filters.equipmentId));
       return series.length ? [{ ...round, series }] : [];
     });
@@ -234,7 +234,7 @@ export function timelineDate(entry: DiaryEntry): string | null {
 }
 export function conditionLabel(conditions: Conditions): string {
   const bow = BOW_CATEGORIES.find(item => item.value === conditions.equipment?.bow.category)?.label ?? 'Класс лука неизвестен';
-  return `${conditions.distanceMeters.toLocaleString('ru-RU')} м · Ø ${(conditions.targetDiameterMm / 10).toLocaleString('ru-RU')} см · ${getTargetProfile(conditions.targetProfileId)?.title ?? 'Мишень неизвестна'} · ${bow}`;
+  return `${conditions.distanceMeters.toLocaleString('ru-RU')} м · Ø ${(conditions.targetDiameterMm / 10).toLocaleString('ru-RU')} см · ${getTargetProfile(scoringProfileId(conditions.targetProfileId))?.title ?? 'Мишень неизвестна'} · ${bow}`;
 }
 function basicMeasurements(shots: readonly Series['shots'][number][]) {
   const share = (count: number) => shots.length ? 100 * count / shots.length : null;
@@ -300,7 +300,7 @@ function measurements(entry: DiaryEntry, series: readonly Series[], preferences:
   const composite = seriesComposite(series);
   const share = (matches: (shot: Series['shots'][number]) => boolean) =>
     shots.length ? 100 * shots.filter(matches).length / shots.length : null;
-  const xKnown = shots.some(shot => shot.code === 'X') || (verifiedTarget && profile.zones.some(zone => zone.code === 'X'));
+  const xKnown = series.every(item => item.shots.some(shot => shot.code === 'X') || getTargetProfile(item.conditions.targetProfileId)?.zones.some(zone => zone.code === 'X'));
   const rank = seriesSampleRankPace(series, preferences.rankCategory ?? null).evaluation ?? undefined;
   const baselineId = series[0].progressBaselineId;
   const baseline = baselineId === undefined || series.some(item => item.progressBaselineId !== baselineId)

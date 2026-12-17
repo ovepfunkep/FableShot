@@ -16,9 +16,9 @@ import { isSettings as isTimerSettings } from './timer.ts';
 import { getNativeSource, putNativeSource } from './native-source-store.ts';
 import { achievementValidity, dependsOnTraining } from './achievement-validity.ts';
 
-const MAX_WEB_ONLY_BYTES = 12 * 1024 * 1024;
-export const MAX_ARCHIVE_BYTES = MAX_WEB_ONLY_BYTES + NATIVE_ARCHIVE_BYTE_LIMIT;
-const MAX_UNPACKED_BYTES = 32 * 1024 * 1024;
+// No product-wide size ceiling for current backups. Bound expansion relative
+// to the actual ZIP size; new backups store their JSON payload without deflate.
+const legacyExpansionFloor = 32 * 1024 * 1024;
 const payloadPath = 'data/web/records.json';
 const nativePath = 'sources/android.zip';
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -36,11 +36,11 @@ export async function archiveDigest(bytes: Uint8Array): Promise<string> {
 /** Check declared sizes and paths before allowing the ZIP inflater to allocate a payload. */
 export function unpackArchive(bytes: Uint8Array): Record<string, Uint8Array> {
   if (!bytes.length) throw new Error('Выбранный архив пуст. Сохрани его на телефон и выбери повторно.');
-  if (bytes.length > MAX_ARCHIVE_BYTES) throw new Error('Архив превышает допустимый размер.');
+  const expandedBudget = Math.max(legacyExpansionFloor, bytes.length * 32);
   try {
-    return checkedUnzip(bytes, { maxInputBytes: MAX_ARCHIVE_BYTES, maxExpandedBytes: MAX_UNPACKED_BYTES + NATIVE_ARCHIVE_BYTE_LIMIT,
+    return checkedUnzip(bytes, { maxInputBytes: bytes.length, maxExpandedBytes: expandedBudget + NATIVE_ARCHIVE_BYTE_LIMIT,
       maxEntries: 3, allowedName: name => name === 'manifest.json' || name === payloadPath || name === nativePath,
-      maxEntryBytes: name => name === nativePath ? NATIVE_ARCHIVE_BYTE_LIMIT : name === payloadPath ? MAX_UNPACKED_BYTES : 1024 * 1024 });
+      maxEntryBytes: name => name === nativePath ? NATIVE_ARCHIVE_BYTE_LIMIT : name === payloadPath ? expandedBudget : 1024 * 1024 });
   } catch (cause) {
     const code = cause instanceof Error ? cause.message : '';
     throw new Error(code === 'archive_too_large' ? 'Распакованный архив слишком большой.'
@@ -184,16 +184,14 @@ export async function createWebArchive(records: DataRecords, appVersion: string,
   records = normalizeRecords(records);
   validateArchiveRecords(records);
   const payload = encoder.encode(JSON.stringify(records));
-  if (payload.byteLength > MAX_UNPACKED_BYTES) throw new Error('Для архива слишком много данных.');
   const reference = nativeArchiveReference(records);
   const original = reference ? await getNativeSource(reference.sha256) : undefined;
   if (original && original.length !== reference!.bytes) throw new Error('Размер исходного архива Android не совпадает.');
   const manifest: WebManifest = { format: 'fableshot-web-archive', version: original ? 4 : 3, appVersion, createdAt,
     payloads: [{ path: payloadPath, bytes: payload.byteLength, sha256: await archiveDigest(payload) }] };
   if (original) manifest.payloads.push({ path: nativePath, bytes: original.length, sha256: reference!.sha256 });
-  const bytes = zipSync({ 'manifest.json': encoder.encode(JSON.stringify(manifest)), [payloadPath]: payload,
+  const bytes = zipSync({ 'manifest.json': encoder.encode(JSON.stringify(manifest)), [payloadPath]: [payload, { level: 0 }] as const,
     ...(original ? { [nativePath]: [original, { level: 0 }] as const } : {}) }, { level: 6 });
-  if (bytes.byteLength > (original ? MAX_ARCHIVE_BYTES : MAX_WEB_ONLY_BYTES)) throw new Error('Архив превышает допустимый размер.');
   await inspectWebArchive(bytes);
   return bytes;
 }
@@ -208,11 +206,10 @@ export async function inspectWebArchive(bytes: Uint8Array): Promise<WebArchivePr
   const payloadCount = hasNative ? 2 : 1;
   if (manifest.format !== 'fableshot-web-archive' || (![1, 2, 3, 4].includes(manifest.version)) || typeof manifest.appVersion !== 'string' ||
     typeof manifest.createdAt !== 'string' || !Number.isFinite(Date.parse(manifest.createdAt)) ||
-    !Array.isArray(manifest.payloads) || manifest.payloads.length !== payloadCount || Object.keys(files).length !== payloadCount + 1 ||
-    (!hasNative && bytes.length > MAX_WEB_ONLY_BYTES)) throw new Error('Неподдерживаемый формат архива.');
+    !Array.isArray(manifest.payloads) || manifest.payloads.length !== payloadCount || Object.keys(files).length !== payloadCount + 1) throw new Error('Неподдерживаемый формат архива.');
   const payload = manifest.payloads[0];
   const content = files[payloadPath];
-  if (!content || content.length > MAX_UNPACKED_BYTES || payload?.path !== payloadPath || payload.bytes !== content.length || payload.sha256 !== await archiveDigest(content)) throw new Error('Размер или контрольная сумма архива не совпадают.');
+  if (!content || payload?.path !== payloadPath || payload.bytes !== content.length || payload.sha256 !== await archiveDigest(content)) throw new Error('Размер или контрольная сумма архива не совпадают.');
   const rawRecords: unknown = JSON.parse(decoder.decode(content));
   if ((manifest.version === 3 || manifest.version === 4) &&
     (!rawRecords || typeof rawRecords !== 'object' || !DATA_KEYS.every(key => Object.hasOwn(rawRecords, key)))) {

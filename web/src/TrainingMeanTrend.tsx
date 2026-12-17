@@ -11,7 +11,7 @@ import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import './training-mean-trend.css';
 import './fatigue.css';
 import { statisticVisible } from './statistics-visibility.ts';
-import { conditionsKey } from './composite-scoring.ts';
+import { conditionsKey, scoringConditionsKey } from './composite-scoring.ts';
 import { ChoicePicker } from './ChoicePicker.tsx';
 import { StatisticRules } from './StatisticRules.tsx';
 import { nearestChartNote, useChartScrub } from './useChartScrub.ts';
@@ -89,7 +89,7 @@ export function TrainingMeanTrend({ practice, notes = [], initialSeriesPosition,
         case 'goldShare': value = 100 * shots.filter(shot => shot.points >= 9).length / shots.length; break;
         case 'missShare': value = 100 * shots.filter(shot => shot.points === 0).length / shots.length; break;
       }
-      const key = JSON.stringify([conditionsKey(conditions), rank?.exercise.id]);
+      const key = JSON.stringify([scoringConditionsKey(conditions), rank?.exercise.id]);
       if (key !== lastKey || value === null) { sum = 0; count = 0; }
       lastKey = key;
       const weight = metric.key === 'average' || metric.key === 'rank' || metric.key.endsWith('Share') ? shots.length : 1;

@@ -10,8 +10,12 @@ const releaseTitleByCode = new Map([
   ['83', 'Золотая лихорадка приди'],
   ['84', 'Тестировщикам +10 к точности'],
   ['85', 'ВОЛЬНЫЕ ВПЕРЕД!!!'],
+  ['90', 'Мы научились видеть дырки'],
 ]);
-const releaseBody = 'Доступно обновление!';
+const defaultReleaseBody = 'Доступно обновление!';
+const releaseBodyByCode = new Map([
+  ['90', 'Родители гордятся. Vision обновлён.'],
+]);
 
 export function releasePushMessage(release, { tag, code, commit, releaseId }) {
   if (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag) ||
@@ -28,6 +32,7 @@ export function releasePushMessage(release, { tag, code, commit, releaseId }) {
     throw new Error('Latest public release does not match the verified Android and Pages build');
   }
   const title = releaseTitleByCode.get(code) ?? 'В этот раз без креатива';
+  const releaseBody = releaseBodyByCode.get(code) ?? defaultReleaseBody;
   // Version 75 can display a custom title through Android's background notification only.
   const showOnPreviousClient = code === '76';
   return {

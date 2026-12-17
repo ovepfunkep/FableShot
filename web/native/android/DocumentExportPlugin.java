@@ -144,16 +144,14 @@ public class DocumentExportPlugin extends Plugin {
                 if (result.getResultCode() != Activity.RESULT_OK || uri == null) {
                     throw new IOException("Выбор файла не завершён.");
                 }
-                // Provider SIZE may be zero for a complete file. Read the granted stream,
-                // enforcing the limit on actual bytes rather than trusting metadata.
-                final int limit = 76 * 1024 * 1024;
+                // Provider SIZE may be zero for a complete file. Read the granted stream.
+                // ZIP backups do not have a fixed application size ceiling.
                 try (InputStream input = getContext().getContentResolver().openInputStream(uri);
                      ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                     if (input == null) throw new IOException("Не удалось открыть архив.");
                     byte[] buffer = new byte[16 * 1024];
                     int count;
                     while ((count = input.read(buffer)) != -1) {
-                        if (count > limit - output.size()) throw new IOException("Архив должен быть не больше 76 МБ.");
                         output.write(buffer, 0, count);
                     }
                     if (output.size() == 0) throw new IOException("Выбранный архив пуст. Сохрани его на телефон и выбери повторно.");
@@ -175,13 +173,14 @@ public class DocumentExportPlugin extends Plugin {
         try {
             validateMetadata(call);
             String encoded = call.getString("dataBase64");
-            if (encoded == null || encoded.isEmpty() || encoded.length() > ((MAX_BYTES + 2) / 3) * 4 ||
+            boolean archive = "application/zip".equals(call.getString("mimeType"));
+            if (encoded == null || encoded.isEmpty() || (!archive && encoded.length() > ((MAX_BYTES + 2) / 3) * 4) ||
                 encoded.length() % 4 != 0 || !encoded.matches("[A-Za-z0-9+/]*={0,2}")) {
                 throw new IllegalArgumentException("Некорректные данные файла.");
             }
             byte[] bytes = Base64.decode(encoded, Base64.NO_WRAP);
-            if (bytes.length == 0 || bytes.length > MAX_BYTES) {
-                throw new IllegalArgumentException("Файл должен содержать от 1 байта до 12 МБ.");
+            if (bytes.length == 0 || (!archive && bytes.length > MAX_BYTES)) {
+                throw new IllegalArgumentException(archive ? "Архив пуст." : "Файл должен содержать от 1 байта до 12 МБ.");
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 saveToDownloads(call, bytes);

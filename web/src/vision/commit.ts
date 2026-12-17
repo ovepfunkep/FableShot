@@ -1,7 +1,9 @@
+import { setPhoto, validSeriesPhotos } from '../gallery.ts';
+import type { SeriesPhoto } from '../gallery.ts';
 import { targetSpecForConditions } from '../conditions.ts';
 import type { Diary, DiaryEntry } from '../persistence.ts';
 import { appendShotBatch, currentSeries, isRoundFull, roundShots } from '../practice.ts';
-import { DEFAULT_TARGET } from '../target.ts';
+import { DEFAULT_TARGET, scoringProfileId } from '../target.ts';
 import type { Shot, TargetSpec } from '../target.ts';
 import { recordTrainingShot } from '../training-time.ts';
 import { needsReview, reviewShot } from './review.ts';
@@ -26,9 +28,9 @@ export function visionSnapshot(diary: Diary, entry: DiaryEntry): VisionSnapshot 
   if (!current || current.series.shots.length || isRoundFull(practice)) return null;
   const { round, series } = current;
   const spec = targetSpecForConditions(series.conditions);
-  if (spec.profileId !== DEFAULT_TARGET.profileId || spec.diameterMm !== 400 || (series.plannedCount ?? 3) > 6) return null;
+  if (scoringProfileId(spec.profileId) !== DEFAULT_TARGET.profileId || spec.diameterMm !== 400 || (series.plannedCount ?? 3) > 12) return null;
   const capacity = practice.roundRule.unit === 'arrows'
-    ? Math.min(6, practice.roundRule.limit! - roundShots(round).length) : 6;
+    ? Math.min(12, practice.roundRule.limit! - roundShots(round).length) : 12;
   if (capacity < 1) return null;
   const last = practice.rounds.flatMap(item => item.series).reverse().find(item => item.shots.length > 0);
   const numberedCount = practice.numberedArrows === false ? 0 : series.conditions.equipment?.arrows.numberedCount ?? 0;
@@ -42,7 +44,7 @@ export type VisionCommit = 'saved' | 'conflict' | 'invalid' | 'failed';
 
 export async function commitVisionReview(snapshot: VisionSnapshot, marks: readonly DraftMark[],
   write: (change: (diary: Diary) => Diary, entryId: string) => Promise<boolean>,
-  read: () => Diary | null, active: () => boolean): Promise<VisionCommit> {
+  read: () => Diary | null, active: () => boolean, photo?: SeriesPhoto): Promise<VisionCommit> {
   const shots: Shot[] = [];
   const ids = new Set<string>();
   const numbers = new Set<number>();
@@ -57,6 +59,7 @@ export async function commitVisionReview(snapshot: VisionSnapshot, marks: readon
     }
     shots.push(shot);
   }
+  if (photo && !validSeriesPhotos([photo], new Set([snapshot.seriesId]))) return 'invalid';
   let applied = false;
   const markedAt = Date.now();
   try {
@@ -67,7 +70,8 @@ export async function commitVisionReview(snapshot: VisionSnapshot, marks: readon
       const next = appendShotBatch(entry.practice, shots);
       if (!next) return diary;
       applied = true;
-      return { ...diary, entries: diary.entries.map(item => item === entry ? recordTrainingShot(entry, next, markedAt) : item) };
+      const updated = recordTrainingShot(entry, next, markedAt);
+      return { ...diary, entries: diary.entries.map(item => item === entry ? (photo ? setPhoto(updated, photo) : updated) : item) };
     }, snapshot.entryId);
     if (!saved) return 'failed';
     if (!applied) return 'conflict';

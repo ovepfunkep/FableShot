@@ -17,11 +17,12 @@ async function seedMemo(page: Page, completed: boolean) {
     focus1: 'Проверить стойку', focus2: '',
   });
   const practice = completed ? completePractice(attached, '2026-11-11T10:00:00Z') : attached;
+  const updated = publishTechnique(library, created.documentId, { ...text, title: 'После тренировки' }, 'update');
   await page.addInitScript(({ key, library, practice }) => {
     if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(library));
     const diary = 'app.fableshot.practice-pilot.v3';
     if (localStorage.getItem(diary) === null) localStorage.setItem(diary, JSON.stringify(practice));
-  }, { key: TECHNIQUE_STORAGE_KEY, library, practice });
+  }, { key: TECHNIQUE_STORAGE_KEY, library: updated.library, practice });
 }
 
 test('the installed web cache can export a real PDF offline without changing the memo', async ({ page, context }) => {
@@ -58,7 +59,10 @@ test('reflection survives reload and hiding its editor does not remove the saved
   await page.getByTestId('report-technique').click();
   await expect(page.getByTestId('report-technique-use-0')).toContainText('Получалось');
   await page.locator('.reflection-memo').click();
-  await page.getByTestId('technique-back').click();
+  await expect(page.getByTestId('technique-reader')).toContainText('Проверка памятки');
+  await expect(page.getByTestId('technique-reader')).not.toContainText('После тренировки');
+  await expect(page.getByLabel('История версий')).toHaveCount(0);
+  await expect(page.getByLabel('Все техники')).toHaveCount(0);
   const showReflection = page.getByTestId('setting-technique-reflection');
   await showReflection.click();
   await expect(showReflection).not.toBeChecked();

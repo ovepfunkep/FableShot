@@ -8,14 +8,14 @@ import {
   techniquePlainText, techniqueSubpoints, updateTechniqueDraft, initialTechniqueFocus, techniqueFocusChoices, toggleTechniqueFocus,
   isTechniqueText, techniqueTree, withTechniqueTree, upgradeTechniqueTree, flattenTechniqueTree, newTechniqueNode,
   addTechniqueNode, editTechniqueNode, insertTechniqueSiblings, removeTechniqueNode, moveTechniqueNode, appendTechniqueTree,
-  addedTechniqueNodes, TECHNIQUE_IMPORT_PROMPT,
+  techniqueChanged, TECHNIQUE_IMPORT_PROMPT,
 } from './technique.ts';
 import type { TechniqueDocument, TechniqueLibrary, TechniqueSelection, TechniqueText, TechniqueVersion, TechniqueFocusItem, TechniqueNode, TechniqueTreeRow, TechniqueDrop } from './technique.ts';
 import { exportDocument } from './document-export.ts';
 import { TechniqueDisplayControls } from './TechniqueSettings.tsx';
 import './technique.css';
 
-type Reading = { documentId: string | null; version: TechniqueVersion };
+type Reading = { documentId: string | null; version: TechniqueVersion; revisionId?: string };
 export type TechniquePublication = { documentId: string; content: string };
 
 function publicationContent(text: TechniqueText): string | null {
@@ -29,7 +29,8 @@ function publicationContent(text: TechniqueText): string | null {
   return JSON.stringify({ title: normalized(text.title), context: normalized(text.context), description, phases });
 }
 type Overlay = { kind: 'paste'; append: boolean } | { kind: 'export'; text: TechniqueText } | { kind: 'help' } |
-  { kind: 'focus' } | { kind: 'changes' } | { kind: 'versions'; documentId: string } | { kind: 'reload' };
+  { kind: 'focus' } | { kind: 'save' } | { kind: 'archive'; documentId: string } |
+  { kind: 'versions'; documentId: string } | { kind: 'reload' };
 
 function BackIcon() {
   return <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -341,14 +342,70 @@ function readLibrary(): { library: TechniqueLibrary | null; error: string } {
   try { return { library: loadTechniques(), error: '' }; }
   catch (error) { return { library: null, error: error instanceof Error ? error.message : 'Не удалось открыть памятки.' }; }
 }
+function defaultReading(library: TechniqueLibrary | null): Reading | null {
+  const active = library?.documents.filter(item => !item.archived && item.versions.length);
+  const memo = active?.find(item => item.isPrimary) ?? active?.[0];
+  const version = memo ? latestTechnique(memo) : null;
+  return memo && version ? { documentId: memo.id, version, revisionId: version.revisions?.at(-1)?.id } : null;
+}
+
+function sameEdition(selection: TechniqueSelection | null, version: TechniqueVersion) {
+  return selection?.versionId === version.id && selection.versionNumber === version.number &&
+    selection.revisionId === version.revisions?.at(-1)?.id &&
+    JSON.stringify(selection.payload) === JSON.stringify(version.payload);
+}
+
 function initialReading(library: TechniqueLibrary | null, initial: TechniqueSelection | null): Reading | null {
-  if (!initial?.versionId) return null;
-  for (const document of library?.documents ?? []) {
-    const version = document.versions.find(item => item.id === initial.versionId);
-    if (version) return { documentId: document.id, version };
+  if (!initial) return defaultReading(library);
+  if (!initial.versionId || !initial.payload || !initial.versionNumber) return null;
+  const memo = library?.documents.find(item => item.versions.some(version => sameEdition(initial, version)));
+  // A training use owns its payload even when the library has since changed or disappeared.
+  return { documentId: memo?.id ?? null, revisionId: initial.revisionId,
+    version: { id: initial.versionId, number: initial.versionNumber, createdAtMs: 0, payload: initial.payload } };
+}
+
+function Changes({ before, after }: { before: TechniqueText; after: TechniqueText }) {
+  function lines(text: TechniqueText) {
+    const values = new Map<string, string>([
+      ['title', text.title], ['context', text.context], ['description', text.description],
+      ['discussed', text.discussed ?? ''], ['change', text.change],
+    ]);
+    for (const { number, node } of flattenTechniqueTree(techniqueTree(text))) {
+      values.set('node:' + node.id, number + ' ' + node.text + (node.visible ? '' : ' · скрыто в кратком режиме') +
+        (node.question ? '\nОбсудить: ' + node.question : ''));
+    }
+    return values;
   }
-  return initial.payload && initial.versionNumber ? { documentId: null,
-    version: { id: initial.versionId, number: initial.versionNumber, createdAtMs: 0, payload: initial.payload } } : null;
+  const old = lines(before), current = lines(after);
+  const labels = new Map([['title', 'Название'], ['context', 'Контекст'], ['description', 'Описание'],
+    ['discussed', 'Обсуждение'], ['change', 'Изменения версии']]);
+  return <section className="technique-diff"><h3>Изменения</h3>
+    {Array.from(new Set([...old.keys(), ...current.keys()])).map(key => old.get(key) !== current.get(key) &&
+      <div key={key}>{labels.has(key) && <small>{labels.get(key)}</small>}
+        {old.get(key) && <del>− {old.get(key)}</del>}
+        {current.get(key) && <ins>+ {current.get(key)}</ins>}
+      </div>)}
+  </section>;
+}
+
+function History({ memo, onOpen }: { memo: TechniqueDocument; onOpen: (version: TechniqueVersion, before?: TechniqueText) => void }) {
+  const versions = memo.versions.slice().sort((a, b) => b.number - a.number);
+  const date = (ms: number) => new Date(ms).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
+  return <><h2>История версий</h2>{versions.map((version, index) => {
+    const entries = version.revisions ?? [];
+    const previous = versions[index + 1]?.payload;
+    return <article className="technique-history" key={version.id}>
+      <button type="button" className="technique-selector" onClick={() => onOpen(version, entries.at(-2)?.payload ?? previous)}>
+        Версия {version.number}<small>{date(entries.at(-1)?.createdAtMs ?? version.createdAtMs)}</small>
+      </button>
+      {entries.length > 1 && <details><summary>Предыдущие редакции · {entries.length - 1}</summary>
+        {entries.slice(0, -1).map((entry, i) => <button key={entry.id} type="button" className="technique-selector"
+          onClick={() => onOpen({ ...version, payload: entry.payload, revisions: entries.slice(0, i + 1) }, entries[i - 1]?.payload ?? previous)}>
+          Редакция {i + 1}<small>{date(entry.createdAtMs)}</small>
+        </button>).reverse()}
+      </details>}
+    </article>;
+  })}</>;
 }
 async function download(text: TechniqueText, format: 'pdf' | 'json' | 'txt', versionLabel?: string) {
   let bytes: Uint8Array;
@@ -372,7 +429,12 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
   onPublication?: (publication: TechniquePublication) => void;
   openFocus?: boolean;
 }) {
-  const [state, setState] = useState(readLibrary);
+  const [state, setState] = useState<ReturnType<typeof readLibrary>>(() => readOnly ? { library: null, error: '' } : readLibrary());
+  const [collection, setCollection] = useState(false);
+  const [snapshot, setSnapshot] = useState<{ origin: Reading; before?: TechniqueText } | null>(null);
+  const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const pendingDraft = useRef(Promise.resolve(true));
   const libraryRef = useRef(state.library);
   const expectedDraft = useRef<{ documentId: string; raw: string } | null>(null);
   const [editorId, setEditorId] = useState<string | null>(null);
@@ -399,6 +461,26 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
   const headingId = useId();
   const library = state.library;
   const text = reading?.version.payload ?? null;
+  const memo = library?.documents.find(item => item.id === (editorId ?? reading?.documentId));
+  const latest = memo ? latestTechnique(memo) : null;
+  const editable = memo && !memo.archived && !snapshot && latest?.id === reading?.version.id;
+  const changed = draft && (!latest || techniqueChanged(draft, latest.payload));
+  const resume = memo && latest && techniqueChanged(memo.draft, latest.payload);
+  const hasArchive = library?.documents.some(item => item.archived);
+  const inArchive = archives && hasArchive;
+  const showList = collection || (!reading && !ownFocus);
+  const historyMemo = overlay?.kind === 'versions' ? library?.documents.find(item => item.id === overlay.documentId) : null;
+
+  function lock() {
+    if (saving.current) return false;
+    saving.current = true;
+    setBusy(true);
+    return true;
+  }
+  function unlock() {
+    saving.current = false;
+    setBusy(false);
+  }
 
   useLayoutEffect(() => {
     modal.current?.showModal();
@@ -419,17 +501,20 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
       return false;
     }
   }
+  function queueDraft() {
+    if (saving.current || !draft || !editorId) return pendingDraft.current;
+    return pendingDraft.current = pendingDraft.current.then(() => saveDraft(draft));
+  }
   async function saveDraft(value = draft): Promise<boolean> {
-    if (!value || !editorId || !libraryRef.current) return true;
+    if (!value || !editorId || !libraryRef.current) return false;
     const previous = libraryRef.current.documents.find(item => item.id === editorId)?.draft;
     if (JSON.stringify(previous) === JSON.stringify(value)) {
-      expectedDraft.current = { documentId: editorId, raw: JSON.stringify(value) };
       return true;
     }
     try {
       checkDraftConflict(editorId);
       if (await commit(updateTechniqueDraft(libraryRef.current, editorId, value))) {
-        expectedDraft.current = { documentId: editorId, raw: JSON.stringify(value) };
+        expectedDraft.current = { documentId: editorId, raw: JSON.stringify(libraryRef.current.documents.find(item => item.id === editorId)) };
         setStatus('Черновик сохранён'); return true;
       }
     } catch (error) { setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Не удалось сохранить черновик.' })); }
@@ -437,75 +522,124 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
     return false;
   }
   function checkDraftConflict(documentId: string) {
-    const previous = libraryRef.current?.documents.find(item => item.id === documentId)?.draft;
+    const previous = libraryRef.current?.documents.find(item => item.id === documentId);
     if (expectedDraft.current?.documentId !== documentId || JSON.stringify(previous) !== expectedDraft.current.raw) {
       throw new Error('Черновик изменён в другом окне. Экспортируй свой текст и переоткрой памятку.');
     }
   }
   async function back() {
-    if (exportBusy) return;
+    if (exportBusy || saving.current) return;
     if (overlay) { setOverlay(null); return; }
-    if (editorId) { if (await saveDraft()) { setEditorId(null); setDraft(null); } return; }
-    if (reading || ownFocus) { setReading(null); setOwnFocus(false); setApplyingError(''); return; }
+    if (editorId && draft && lock()) {
+      try {
+        await pendingDraft.current;
+        if (await saveDraft(draft)) {
+          if (editorId !== reading?.documentId) setCollection(!!reading || ownFocus);
+          setEditorId(null); setDraft(null);
+        }
+      } finally { unlock(); }
+      return;
+    }
+    if (snapshot) {
+      read(snapshot.origin.documentId, snapshot.origin.version);
+      setOverlay({ kind: 'versions', documentId: snapshot.origin.documentId! });
+      return;
+    }
+    if (collection && (reading || ownFocus)) { setCollection(false); return; }
     onClose();
   }
-  useEffect(() => {
+  // A pending write can still replace the stored draft after the user edits back
+  // to the original text. Always compare at the front of the queue.
+  useLayoutEffect(() => {
     if (!editorId || !draft) return;
     const previous = libraryRef.current?.documents.find(item => item.id === editorId)?.draft;
-    if (JSON.stringify(previous) === JSON.stringify(draft)) return;
-    setStatus('Сохраняем черновик…');
-    const timeout = setTimeout(() => saveDraft(draft), 500);
+    if (JSON.stringify(previous) !== JSON.stringify(draft)) setStatus('Сохраняем черновик…');
+    const timeout = setTimeout(queueDraft, 500);
     return () => clearTimeout(timeout);
   }, [draft, editorId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editorId || !draft) return;
-    const save = () => { if (document.visibilityState === 'hidden') saveDraft(draft); };
-    const pageHide = () => saveDraft(draft);
+    const save = () => { if (document.visibilityState === 'hidden') queueDraft(); };
+    const pageHide = () => queueDraft();
     document.addEventListener('visibilitychange', save); window.addEventListener('pagehide', pageHide);
     return () => { document.removeEventListener('visibilitychange', save); window.removeEventListener('pagehide', pageHide); };
   }, [draft, editorId]);
 
   function retry() {
-    const next = readLibrary(); libraryRef.current = next.library; setState(next);
+    if (saving.current) return;
+    const next = readLibrary();
+    libraryRef.current = next.library; setState(next);
+    if (!editorId && !initial && !snapshot) setReading(defaultReading(next.library));
     if (next.library && editorId) setStatus('Библиотека прочитана. Повтори сохранение черновика.');
   }
   function openEditor(document: TechniqueDocument) {
-    expectedDraft.current = { documentId: document.id, raw: JSON.stringify(document.draft) };
+    expectedDraft.current = { documentId: document.id, raw: JSON.stringify(document) };
+    setCollection(false); setArchives(false);
     setEditorId(document.id); setDraft(upgradeTechniqueTree(document.draft)); setMetadata(false); setStatus('Черновик сохраняется автоматически');
   }
   async function create(text?: TechniqueText): Promise<boolean> {
-    if (!libraryRef.current) return false;
+    if (!libraryRef.current || !lock()) return false;
     try {
       const result = createTechnique(libraryRef.current, text);
       if (await commit(result.library)) { openEditor(result.library.documents.find(item => item.id === result.documentId)!); return true; }
     } catch (error) { setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Не удалось создать памятку.' })); }
+    finally { unlock(); }
     return false;
   }
-  function mutate(action: (value: TechniqueLibrary) => TechniqueLibrary) {
-    if (!libraryRef.current) return;
-    try { commit(action(libraryRef.current)); }
-    catch (error) { setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Не удалось сохранить памятку.' })); }
+  async function mutate(action: (value: TechniqueLibrary) => TechniqueLibrary) {
+    if (!libraryRef.current || !lock()) return;
+    try {
+      const next = action(libraryRef.current);
+      if (await commit(next)) {
+        const current = defaultReading(next);
+        if (current) read(current.documentId, current.version);
+        else { setReading(null); setOwnFocus(false); setArchives(false); }
+        setCollection(true);
+      }
+    } catch (error) { setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Не удалось сохранить памятку.' })); }
+    finally { unlock(); }
   }
   function read(documentId: string | null, version: TechniqueVersion) {
-    setReading({ documentId, version }); setOwnFocus(false); setCompact(false); setPhaseIndex(0); setApplyingError('');
-    setFocusItems(initial?.versionId === version.id ? initialTechniqueFocus(initial) : []); setOwnText(''); setOverlay(null);
+    setReading({ documentId, version, revisionId: version.revisions?.at(-1)?.id });
+    setOwnFocus(false); setCompact(false); setPhaseIndex(0); setApplyingError('');
+    setCollection(false); setSnapshot(null); setArchives(false);
+    setFocusItems(sameEdition(initial, version) ? initialTechniqueFocus(initial) : []); setOwnText(''); setOverlay(null);
   }
-  async function publish() {
-    if (!draft || !editorId || !libraryRef.current) return;
+  async function publish(mode: 'new' | 'update') {
+    if (!draft || !changed || !editorId || !libraryRef.current || !lock()) return;
+    setOverlay(null);
     try {
+      await pendingDraft.current;
       checkDraftConflict(editorId);
       const document = libraryRef.current.documents.find(document => document.id === editorId);
       const previous = document ? latestTechnique(document) : null;
-      const result = publishTechnique(libraryRef.current, editorId, draft);
-      if (await commit(result.library)) {
-        setEditorId(null); setDraft(null);
-        const content = publicationContent(result.version.payload);
-        if (content && (!previous || content !== publicationContent(previous.payload))) {
-          try { onPublication?.({ documentId: editorId, content }); }
-          catch (cause) { setState(current => ({ ...current, error: `Версия опубликована. ${cause instanceof Error ? cause.message : 'Не удалось сохранить достижение.'}` })); }
-        }
+      const result = publishTechnique(libraryRef.current, editorId, draft, mode);
+      if (result.library === libraryRef.current) return;
+      if (!await commit(result.library)) {
+        // A failed publish may have interrupted the debounce. Preserve the editor and try the smaller draft.
+        if (await saveDraft(draft)) setState(current => ({ ...current, error: 'Версия не сохранена. Черновик сохранён.' }));
+        return;
+      }
+      setEditorId(null); setDraft(null); read(editorId, result.version);
+      const content = publicationContent(result.version.payload);
+      // MIND04 requires two distinct versions. An empty scaffold can acquire its first meaningful content later.
+      const alreadyPublished = previous?.revisions?.some(entry => publicationContent(entry.payload)) ?? (previous && publicationContent(previous.payload));
+      if (content && (mode === 'new' || !alreadyPublished) && (!previous || content !== publicationContent(previous.payload))) {
+        try { onPublication?.({ documentId: editorId, content }); }
+        catch (cause) { setState(current => ({ ...current, error: `Версия опубликована. ${cause instanceof Error ? cause.message : 'Не удалось сохранить достижение.'}` })); }
       }
     } catch (error) { setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Не удалось сохранить версию.' })); }
+    finally { unlock(); }
+  }
+
+  async function restore() {
+    if (!reading?.documentId || !libraryRef.current || !text || !lock()) return;
+    try {
+      const result = publishTechnique(libraryRef.current, reading.documentId,
+        { ...text, discussed: null, change: `Возврат к версии ${reading.version.number}` }, 'restore');
+      if (result.library !== libraryRef.current && await commit(result.library)) read(reading.documentId, result.version);
+    } catch (error) { setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Не удалось восстановить версию.' })); }
+    finally { unlock(); }
   }
   async function exportMemo(format: 'pdf' | 'json' | 'txt') {
     if (overlay?.kind !== 'export' || exportBusy) return;
@@ -521,8 +655,10 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
   }
   async function apply() {
     if (readOnly || !onSelect) return;
+    const revisionId = reading?.revisionId;
     const selection: TechniqueSelection = { versionId: reading?.version.id ?? null, title: text?.title ?? 'Мой фокус',
       versionNumber: reading?.version.number ?? null, focus1: '', focus2: '', payload: text ? structuredClone(text) : null,
+      ...(revisionId ? { revisionId } : {}),
       focusItems: ownFocus ? (ownText.trim() ? [{ key: 'own', text: ownText.trim() }] : []) : focusItems };
     if (!await onSelect(selection)) setApplyingError('Не удалось сохранить фокус тренировки. Повтори действие.');
   }
@@ -550,27 +686,28 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
       create(decodeTechnique(raw));
     } catch (error) { setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Не удалось прочитать файл UTF-8.' })); }
   }
-  const previousVersion = reading?.documentId ? library?.documents.find(item => item.id === reading.documentId)?.versions
-    .filter(version => version.number < reading.version.number).sort((a, b) => b.number - a.number)[0] : undefined;
+
 
   return <>
     <dialog ref={modal} className="technique-window" aria-labelledby={headingId} data-testid="technique-window"
       onCancel={event => { event.preventDefault(); back(); }} onClick={event => { if (event.target === event.currentTarget) back(); }}>
       <div className="technique-screen">
         <header className="technique-header">
-          <button type="button" className="icon-button" aria-label={editorId ? 'Сохранить черновик и выйти' : reading || ownFocus ? 'Назад к памяткам' : 'Закрыть памятки'}
-            data-testid="technique-back" onClick={back}><BackIcon /></button>
-          <h2 id={headingId}>{editorId ? 'Моя памятка' : 'Моя техника'}</h2>
-          {draft && <button type="button" className="icon-button" aria-label="Импорт алгоритма" data-testid="technique-paste" onClick={() => openPaste(true)}><TransferIcon direction="in" /></button>}
-          {(draft || text) && <button type="button" className="icon-button" onClick={() => setOverlay({ kind: 'export', text: draft ?? text! })} aria-label="Экспорт памятки"><TransferIcon direction="out" /></button>}
-          {!editorId && !reading && !ownFocus && <button type="button" className="icon-button" aria-label="О памятках" onClick={() => setOverlay({ kind: 'help' })}>ⓘ</button>}
+          <button type="button" className="icon-button" aria-label={editorId ? 'Сохранить черновик и выйти' : collection || snapshot ? 'Назад' : 'Закрыть памятки'}
+            data-testid="technique-back" disabled={busy} onClick={back}><BackIcon /></button>
+          <h2 id={headingId}>{editorId ? 'Моя памятка' : collection ? 'Все техники' : 'Моя техника'}</h2>
+          {!editorId && !readOnly && !showList && !snapshot && <button type="button" className="icon-button" aria-label="Все техники"
+            onClick={() => { setCollection(true); setArchives(false); }}><NotesIcon /></button>}
+          {draft && <button type="button" className="icon-button" disabled={busy} aria-label="Импорт алгоритма" data-testid="technique-paste" onClick={() => openPaste(true)}><TransferIcon direction="in" /></button>}
+          {(draft || (!showList && text)) && <button type="button" className="icon-button" disabled={busy} onClick={() => setOverlay({ kind: 'export', text: draft ?? text! })} aria-label="Экспорт памятки"><TransferIcon direction="out" /></button>}
+          {!editorId && showList && !readOnly && <button type="button" className="icon-button" aria-label="О памятках" onClick={() => setOverlay({ kind: 'help' })}>ⓘ</button>}
         </header>
         {state.error && <div className="technique-error" role="alert">{state.error}<div className="technique-row"><button type="button" onClick={retry}>Повторить чтение</button>
           {editorId && <button type="button" onClick={() => setOverlay({ kind: 'reload' })}>Переоткрыть памятку</button>}</div></div>}
 
         {exportNotice && <p className="technique-muted technique-export-notice" role="status">{exportNotice}</p>}
         {editorId && draft ? <>
-          <div className="technique-scroll technique-editor" data-testid="technique-editor">
+          <div className="technique-scroll technique-editor" data-testid="technique-editor" inert={busy}>
             <Field label="Название" value={draft.title} onChange={title => setDraft({ ...draft, title })} maxLength={100} testId="technique-title" />
             <div className="technique-row"><button type="button" className="technique-text-button" onClick={() => setMetadata(!metadata)}>{metadata ? 'Скрыть описание' : 'Добавить описание'}</button></div>
             {metadata && <div className="technique-fields">
@@ -585,11 +722,16 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
             <TechniqueTreeEditor text={draft} onChange={setDraft} />
           </div>
           <footer className="technique-footer"><span className="technique-muted" role="status" data-testid="technique-save-status">{status}</span>
-            <button type="button" className="primary" disabled={!draft.title.trim()} data-testid="technique-publish" onClick={publish}>Сохранить версию</button></footer>
-        </> : reading || ownFocus ? <div className="technique-scroll technique-reader" data-testid="technique-reader">
-          <div className="technique-reader-heading"><h1>{text?.title ?? 'Мой фокус'}</h1>{reading && <button type="button" className="technique-version-chip" disabled={!reading.documentId}
-            onClick={() => reading.documentId && setOverlay({ kind: 'versions', documentId: reading.documentId })}>Версия {reading.version.number}{reading.documentId ? ' ▾' : ''}</button>}</div>
-          {previousVersion && <button type="button" className="technique-outline-button" onClick={() => setOverlay({ kind: 'changes' })}>Что добавилось в версии</button>}
+            <button type="button" className="primary" disabled={busy || !library || !draft.title.trim() || !changed} data-testid="technique-publish"
+              onClick={() => latest ? setOverlay({ kind: 'save' }) : void publish('new')}>Сохранить</button></footer>
+        </> : !showList ? <div className="technique-scroll technique-reader" data-testid="technique-reader" key={snapshot ? 'snapshot' : 'active'}>
+          <div className="technique-reader-heading"><h1>{text?.title ?? 'Мой фокус'}</h1>
+            {reading && (reading.documentId && !snapshot && !readOnly ?
+              <button type="button" className="technique-version-chip" aria-label="История версий"
+                onClick={() => setOverlay({ kind: 'versions', documentId: reading.documentId! })}>v{reading.version.number} ▾</button>
+              : <small>v{reading.version.number}{snapshot && reading.version.revisions && ' · ред. ' + reading.version.revisions.length}</small>)}
+          </div>
+          {snapshot?.before && text && <Changes before={snapshot.before} after={text} />}
           {text?.context.trim() && <p className="technique-muted">{text.context}</p>}
           {text?.discussed && <p className="technique-muted">Обсуждал с тренером: {text.discussed} · личная отметка</p>}
           {text?.change.trim() && <p>{text.change}</p>}
@@ -612,20 +754,15 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
           {!readOnly && onSelect && text && <button type="button" className="technique-outline-button" data-testid="technique-select-focus" onClick={() => setOverlay({ kind: 'focus' })}>Выбрать фокус тренировки{focusItems.length ? ` · ${focusItems.length}` : ''}</button>}
           {applyingError && <p className="technique-error" role="alert">{applyingError}</p>}
           {!readOnly && onSelect && <button type="button" className="primary" data-testid="technique-apply" onClick={apply}>Использовать на тренировке</button>}
-          {reading?.documentId && !library?.documents.find(item => item.id === reading.documentId)?.archived && <button type="button" className="technique-text-button" onClick={async () => {
-            if (!libraryRef.current || !text) return;
-            try {
-              const result = publishTechnique(libraryRef.current, reading.documentId!, { ...text, discussed: null, change: `Возврат к версии ${reading.version.number}` });
-              if (await commit(result.library)) setReading(null);
-            } catch (error) { setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Не удалось восстановить версию.' })); }
-          }}>Создать новую версию из этой</button>}
-        </div> : <div className="technique-scroll technique-library" data-testid="technique-library">
-          <div className="technique-library-actions"><button type="button" className="primary" disabled={!library} data-testid="technique-create" onClick={() => create()}>＋ Создать</button>
+          {!readOnly && snapshot && memo && !memo.archived && latest && text && techniqueChanged(text, latest.payload) &&
+            <button type="button" className="technique-text-button" disabled={busy} onClick={restore}>Создать новую версию из этой</button>}
+        </div> : <div className="technique-scroll technique-library" data-testid="technique-library" inert={busy}>
+          {!readOnly && <><div className="technique-library-actions"><button type="button" className="primary" disabled={!library || busy} data-testid="technique-create" onClick={() => create()}>＋ Создать</button>
             <details className="technique-import"><summary>Импорт</summary><div className="technique-menu"><button type="button" disabled={!library} onClick={() => importInput.current?.click()}>Из JSON / TXT</button><button type="button" disabled={!library} onClick={() => openPaste(false)}>Вставить текст</button></div></details></div>
-          {!readOnly && onSelect && <button type="button" className="technique-text-button" onClick={() => { setOwnFocus(true); setOwnText(initial?.versionId === null ? initialTechniqueFocus(initial).map(item => item.text).join('\n').slice(0, 4000) : ''); setFocusItems([]); }}>Свой фокус без памятки</button>}
-          <button type="button" className="technique-chip" aria-pressed={archives} onClick={() => setArchives(!archives)}>Архив памяток</button>
-          {library && library.documents.filter(document => document.archived === archives).length === 0 && <p className="technique-empty">{archives ? 'В архиве пока нет памяток' : 'Создай памятку или импортируй свой алгоритм'}</p>}
-          {library?.documents.filter(document => document.archived === archives).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || b.updatedAtMs - a.updatedAtMs).map(document => {
+          {onSelect && <button type="button" className="technique-text-button" onClick={() => { setCollection(false); setReading(null); setOwnFocus(true); setOwnText(initial?.versionId === null ? initialTechniqueFocus(initial).map(item => item.text).join('\n').slice(0, 4000) : ''); setFocusItems([]); }}>Свой фокус без памятки</button>}
+          {hasArchive && <button type="button" className="technique-chip" aria-pressed={archives} onClick={() => setArchives(!archives)}>Архив памяток</button>}
+          {library && !inArchive && !library.documents.some(item => !item.archived) && <p className="technique-empty">Создай памятку или импортируй свой алгоритм</p>}
+          {library?.documents.filter(document => document.archived === !!inArchive).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || b.updatedAtMs - a.updatedAtMs).map(document => {
             const version = latestTechnique(document), payload = version?.payload ?? document.draft;
             return <article className="technique-card technique-library-card" key={document.id}>
               <button type="button" className="technique-open-document" data-testid={version ? `technique-read-${document.id}` : `technique-draft-${document.id}`} onClick={() => {
@@ -634,22 +771,36 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
                 <NotesIcon /><span><strong>{payload.title || 'Без названия'}</strong><small>{document.isPrimary ? 'Основная · ' : ''}{version ? `v${version.number}` : 'Черновик'} · {payload.phases.length} фаз · {payload.phases.reduce((count, phase) => count + phase.steps.length, 0)} пунктов</small>{payload.context.trim() && <small>{payload.context}</small>}</span>
               </button>
               <details className="technique-document-menu"><summary aria-label={`Действия памятки ${payload.title}`}>⋮</summary><div className="technique-menu">
-                {!archives && <><button type="button" data-testid={`technique-edit-${document.id}`} onClick={() => openEditor(document)}>Редактировать</button>
+                {!inArchive && <>
                   <button type="button" onClick={() => create({ ...payload, title: `${payload.title} — копия`.slice(0, 100) })}>Дублировать</button>
-                  {version && <button type="button" onClick={() => mutate(value => primaryTechnique(value, document.id))}>Сделать основной</button>}</>}
-                <button type="button" onClick={() => mutate(value => archiveTechnique(value, document.id, !archives))}>{archives ? 'Восстановить' : 'Архивировать'}</button>
-                {document.versions.length > 0 && <button type="button" onClick={() => setOverlay({ kind: 'versions', documentId: document.id })}>История версий</button>}
-                <button type="button" onClick={() => setOverlay({ kind: 'export', text: payload })}>Экспорт</button>
+                  {version && !document.isPrimary && <button type="button" onClick={() => mutate(value => primaryTechnique(value, document.id))}>Сделать основной</button>}</>}
+                {inArchive ? <button type="button" onClick={() => mutate(value => archiveTechnique(value, document.id, false))}>Восстановить</button>
+                  : <button type="button" onClick={() => setOverlay({ kind: 'archive', documentId: document.id })}>Архивировать</button>}
+                {inArchive && !version && <button type="button" onClick={() => setOverlay({ kind: 'export', text: payload })}>Экспорт</button>}
               </div></details>
             </article>;
-          })}
+          })}</>}
         </div>}
-        {!editorId && !reading && !ownFocus && <TechniqueDisplayControls />}
+        {!editorId && !showList && editable && memo && latest && <footer className="technique-footer">
+          {resume && <small className="technique-muted">Есть изменения в черновике</small>}
+          <button type="button" className="primary" data-testid={`technique-edit-${memo.id}`} onClick={() => openEditor(memo)}>
+            {resume ? 'Продолжить редактирование' : 'Редактировать'}
+          </button>
+        </footer>}
+        {!editorId && (showList || readOnly) && <TechniqueDisplayControls />}
         <input ref={importInput} type="file" accept=".json,.txt,application/json,text/plain" hidden onChange={event => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ''; }} />
       </div>
     </dialog>
 
-    {overlay && <Sheet label={overlay.kind === 'focus' ? 'Фокус тренировки' : 'Памятка'} onBack={() => { if (!exportBusy) setOverlay(null); }}>
+    {overlay && <Sheet label={overlay.kind === 'focus' ? 'Фокус тренировки' : overlay.kind === 'save' ? 'Как сохранить?' : 'Памятка'} onBack={() => { if (!exportBusy && !saving.current) setOverlay(null); }}>
+      {overlay.kind === 'save' && latest && <><h2>Как сохранить?</h2>
+        <button type="button" className="technique-selector" onClick={() => publish('update')}>Обновить версию {latest.number}<small>Уточнение текущей техники</small></button>
+        <button type="button" className="technique-selector" onClick={() => publish('new')}>Создать версию {latest.number + 1}<small>Новый этап развития техники</small></button>
+      </>}
+      {overlay.kind === 'archive' && <><h2>Архивировать технику?</h2><p>Версии и черновик останутся в архиве.</p>
+        <button type="button" className="technique-danger" onClick={() => {
+          setOverlay(null); void mutate(value => archiveTechnique(value, overlay.documentId, true));
+        }}>Архивировать</button></>}
       {overlay.kind === 'help' && <><h2>Моя техника</h2><p>Личные памятки для работы с тренером. Черновик сохраняется автоматически, а сохранённые версии остаются в истории тренировок.</p></>}
       {overlay.kind === 'reload' && <><h2>Переоткрыть памятку?</h2><p>Несохранённые изменения в редакторе будут заменены последним черновиком из библиотеки. При необходимости сначала экспортируй свой текст.</p>
         <div className="technique-confirm-actions"><button type="button" className="technique-text-button" onClick={() => setOverlay(null)}>Отмена</button>
@@ -674,10 +825,9 @@ export function TechniqueWindow({ onClose, onSelect, initial, readOnly = false, 
         </div><button type="button" className="technique-text-button" onClick={() => setFocusItems([])}>Снять всё</button>
         {applyingError && <p className="technique-error" role="alert">{applyingError}</p>}
         <button type="button" className="primary" data-testid="technique-focus-confirm" onClick={apply}>Применить фокус{focusItems.length ? ` · ${focusItems.length}` : ''}</button></>}
-      {overlay.kind === 'changes' && text && previousVersion && <><h2>Что добавилось</h2><p className="technique-muted">По сравнению с версией {previousVersion.number}. Перестановка существующих пунктов не считается добавлением.</p>
-        {addedTechniqueNodes(text, previousVersion.payload).length ? addedTechniqueNodes(text, previousVersion.payload).map(row => <p className="technique-change-row" key={row.node.id}>{row.number} · {row.node.text}</p>) : <p>Новых пунктов нет.</p>}</>}
-      {overlay.kind === 'versions' && <><h2>История версий</h2>{library?.documents.find(document => document.id === overlay.documentId)?.versions.slice().sort((a, b) => b.number - a.number).map(version =>
-        <button type="button" className="technique-selector" key={version.id} onClick={() => read(overlay.documentId, version)}>Версия {version.number}<small>{new Date(version.createdAtMs).toLocaleDateString('ru-RU')}</small></button>)}</>}
+      {historyMemo && reading && <History memo={historyMemo} onOpen={(version, before) => {
+        read(historyMemo.id, version); setSnapshot({ origin: reading, before });
+      }} />}
       {overlay.kind === 'paste' && <><h2>{overlay.append ? 'Вставить алгоритм' : 'Импорт памятки'}</h2><p className="technique-muted">{overlay.append ? 'Пункты разделяй пустой строкой или нумерацией. Для фаз напиши ## Название. Добавим к памятке, сохранив прежние пункты.' : 'Вставь JSON памятки или текст алгоритма. Для фаз напиши ## Название.'}</p>
         <button type="button" className="technique-outline-button" onClick={copyImportPrompt}>Скопировать промпт для GPT</button>
         {promptNotice && <p role="status" className="technique-muted">{promptNotice}</p>}

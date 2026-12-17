@@ -148,7 +148,8 @@ test('portable backup keeps active entries and historical facts while filtering 
   library.bows[0].archived = true;
   initial[equipmentKey] = JSON.stringify(library);
   const memo = createTechnique({ version: 1, documents: [] });
-  const published = publishTechnique(memo.library, memo.documentId, newTechniqueText());
+  const first = publishTechnique(memo.library, memo.documentId, newTechniqueText());
+  const published = publishTechnique(first.library, memo.documentId, { ...first.version.payload, title: 'Вторая редакция' }, 'update');
   const spare = createTechnique(published.library);
   initial[techniqueKey] = JSON.stringify(archiveTechnique(spare.library, spare.documentId, true));
   const assignment = { id: 'assigned', discipline: 'barebow', category: 'male', level: 'I', assignedOn: null, issuedBy: '',

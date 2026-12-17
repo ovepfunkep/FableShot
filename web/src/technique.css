@@ -63,17 +63,29 @@
 .technique-import > summary { color: var(--accent); font-size: 14px; font-weight: 700; padding: 8px 12px; }
 .technique-document-menu > summary::-webkit-details-marker, .technique-import > summary::-webkit-details-marker { display: none; }
 .technique-menu { position: absolute; right: 0; top: 44px; z-index: 3; min-width: 200px; padding: 8px 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--raised); box-shadow: 0 6px 20px #0006; }
-.technique-import .technique-menu { right: auto; left: 0; }
+.technique-import .technique-menu { right: 0; }
 .technique-menu button { display: block; width: 100%; text-align: left; min-height: 44px; padding: 10px 16px; font-size: 14px; line-height: 20px; border: 0; background: transparent; }
 .technique-menu button:active { background: var(--surface); }
-.technique-reader-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.technique-reader h1 { font-size: 30px; line-height: 38px; overflow-wrap: anywhere; }
+.technique-reader-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.technique-reader h1 { margin: 0; min-width: 0; font-size: 22px; line-height: 28px; overflow-wrap: anywhere; }
+.technique-version-chip, .technique-reader-heading small { flex: none; color: var(--accent); }
+.technique-version-chip { min-height: 44px; }
+.technique-history { border: 1px solid var(--edge); border-radius: 12px; }
+.technique-history .technique-selector { width: 100%; }
+.technique-history summary { cursor: pointer; padding: 12px; min-height: 44px; font-size: 14px; color: var(--muted); }
+.technique-history details button { background: transparent; }
+.technique-diff { display: grid; gap: 8px; padding-block: 8px; border-block: 1px solid var(--edge); }
+.technique-diff h3 { margin: 0; font-size: 16px; }
+.technique-diff del, .technique-diff ins { display: block; white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none; }
+.technique-diff del { color: var(--danger); }
+.technique-diff ins { color: var(--accent); }
 .technique-reader > p { margin: 0; font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
 .technique-preserve { white-space: pre-wrap; }
-.technique-reading-phase { display: flex; flex-direction: column; gap: 12px; }
-.technique-reading-phase h3 { margin: 8px 0 0; font-size: 22px; line-height: 28px; }
+.technique-reading-phase { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.technique-reading-phase + .technique-reading-phase { padding-top: 12px; border-top: 1px solid var(--edge); }
+.technique-reading-phase h3 { margin: 0; font-size: 16px; line-height: 22px; color: var(--accent); }
 .technique-reading-step { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
-.technique-reading-step h4 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 700; }
+.technique-reading-step h4 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; white-space: pre-wrap; }
 .technique-reading-step.is-compact h4 { font-size: 22px; line-height: 28px; }
 .technique-reading-step p { margin: 0; font-size: 14px; line-height: 22px; white-space: pre-wrap; }
 .technique-tree { display: grid; gap: 7px; min-width: 0; }

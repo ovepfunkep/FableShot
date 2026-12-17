@@ -20,13 +20,14 @@ import type { Tournament } from './tournaments.ts';
 import './journal-shell.css';
 
 const destinations = {
-  home: 'Главная', history: 'История', progress: 'Прогресс', equipment: 'Снаряжение',
+  home: 'Главная', history: 'История', progress: 'Прогресс', gallery: 'Галерея', equipment: 'Снаряжение',
 } as const;
 
 export type JournalTab = keyof typeof destinations;
 
 const paths = {
   home: 'M3 10l9-7 9 7M5 9v12h5v-6h4v6h5V9',
+  gallery: 'M3 4h18v16H3zM3 16l5-6 4 4 3-3 6 6M16 8h.01',
   history: 'M7 3h12v18H5V5m4 4h6m-6 4h6m-6 4h4',
   progress: 'M3 3v18h18M6 16l5-5 4 3 6-8',
   equipment: 'M6 2l6 3 3 4 1 3-1 3-3 4-6 3V2M3 12h19m-4-3 4 3-4 3',
@@ -47,8 +48,9 @@ function JournalGlyph({ name }: { name: keyof typeof paths }) {
   </svg>;
 }
 
-export function JournalShell({ tab, onTab, onSettings, onProfile, displayName, avatar, children }: {
+export function JournalShell({ tab, onTab, onSettings, onProfile, displayName, avatar, children, galleryAvailable = true }: {
   tab: JournalTab;
+  galleryAvailable?: boolean;
   onTab: (tab: JournalTab) => void;
   onSettings?: () => void;
   onProfile?: () => void;
@@ -97,9 +99,9 @@ export function JournalShell({ tab, onTab, onSettings, onProfile, displayName, a
       </button>}
     </header>
     <main className="journal-content" ref={content}>{children}</main>
-    <nav className="journal-navigation" aria-label="Разделы дневника" ref={navigation}>
+    <nav className="journal-navigation" style={{gridTemplateColumns: `repeat(${galleryAvailable?5:4}, minmax(0, 1fr))`}} aria-label="Разделы дневника" ref={navigation}>
       <span ref={marker} className="journal-navigation-marker" aria-hidden="true" />
-      {(Object.keys(destinations) as JournalTab[]).map(id => <button type="button" key={id} onClick={() => onTab(id)}
+      {(Object.keys(destinations) as JournalTab[]).filter(id => galleryAvailable || id !== 'gallery').map(id => <button type="button" key={id} onClick={() => onTab(id)}
         data-testid={`nav-${id}`} aria-current={tab === id ? 'page' : undefined}>
         <span className="journal-navigation-icon"><JournalGlyph name={id} /></span>
         <span>{destinations[id]}</span>

@@ -41,6 +41,22 @@ final class Cam05Result {
         return points;
     }
 
+    private static JSONArray paperDetails(JSONObject reply, String key, int count) throws JSONException {
+        JSONArray details = reply.getJSONArray(key);
+        if (details.length() != count) throw new JSONException("Score06 point count mismatch");
+        for (int i = 0; i < count; i++) {
+            JSONObject item = details.getJSONObject(i);
+            JSONArray range = item.getJSONArray("range");
+            double mm = finite(item.getDouble("uncertaintyMm"));
+            if (!(item.get("uncertaintyMm") instanceof Number) || mm < 0 || mm > 5 ||
+                !(item.get("positionUncertain") instanceof Boolean) || !(item.get("nearby") instanceof Boolean) ||
+                range.length() != 2 || range.getDouble(0) < 0 || range.getDouble(1) > 10 ||
+                range.getDouble(0) > item.getDouble("score") || range.getDouble(1) < item.getDouble("score"))
+                throw new JSONException("Invalid Score06 evidence");
+        }
+        return details;
+    }
+
     static JSObject adaptPaper(byte[] utf8, String sessionId, long requestId, long started,
                                VisionFrameCapture.Sample sample, File file) throws JSONException {
         JSONObject reply = new JSONObject(new String(utf8, StandardCharsets.UTF_8));
@@ -75,14 +91,33 @@ final class Cam05Result {
             .put("orientation", sample.rotation()).put("originalToPaper", matrix)
             .put("crop", new JSObject().put("x", crop.left).put("y", crop.top)
                 .put("width", crop.width()).put("height", crop.height()));
+        JSObject paper = new JSObject().put("requestId", Long.toString(requestId)).put("manualReview", true)
+            .put("status", status).put("proposals", proposals).put("pending", pending);
+        if (reply.has("details") || reply.has("pendingDetails") || reply.has("registration")) {
+            paper.put("registration", reply.getString("registration"))
+                .put("balanced", reply.getBoolean("balanced"))
+                .put("damageAdjusted", reply.getBoolean("damageAdjusted"))
+                .put("details", paperDetails(reply, "details", proposals.length()))
+                .put("pendingDetails", paperDetails(reply, "pendingDetails", pending.length()));
+        }
+        if (reply.has("scoreRanges")) paper.put("scoreRanges", reply.getJSONArray("scoreRanges"));
+        if (reply.has("additional")) {
+            JSONArray extra = reply.getJSONArray("additional"), converted = new JSONArray();
+            for (int i = 0; i < extra.length(); i++) {
+                JSONObject item = extra.getJSONObject(i);
+                JSONArray xy = item.getJSONArray("point");
+                converted.put(new JSObject().put("point", paperPoints(new JSONArray().put(xy)).getJSONObject(0))
+                    .put("score", item.getInt("score")));
+            }
+            paper.put("additional", converted);
+        }
         JSObject observation = new JSObject().put("schemaVersion", 1).put("sessionId", sessionId).put("frameId", frameId)
             .put("engineVersion", "score06-paper/1").put("registrationVersion", failed ? 0 : 1)
             .put("timestamp", sample.time() - started).put("image", image).put("candidates", new JSONArray())
             .put("calibration", new JSObject().put("quality", failed ? "unregistered" : "usable")
                 .put("uncertaintyRadius", failed ? JSONObject.NULL : 5.0 / 200))
             .put("timingsMs", new JSObject().put("total", finite(reply.getDouble("ms"))))
-            .put("score06", new JSObject().put("requestId", Long.toString(requestId)).put("manualReview", true)
-                .put("status", status).put("proposals", proposals).put("pending", pending));
+            .put("score06", paper);
         return new JSObject().put("schemaVersion", 1).put("sessionId", sessionId)
             .put("observations", new JSONArray().put(observation)).put("tracks", new JSONArray())
             .put("frames", new JSONArray().put(new JSObject().put("frameId", frameId).put("url", Uri.fromFile(file).toString())));

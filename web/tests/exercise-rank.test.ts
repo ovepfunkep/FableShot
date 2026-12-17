@@ -246,8 +246,11 @@ test('chooses full 60 and 72 or the first split 72 and keeps condition groups di
   mixedFormats.rounds = mixedFormats.rounds.filter(round => round.id !== 201);
   assert.deepEqual(exerciseRank(mixedFormats, 'male').coverage?.rounds.map(round => round.id), [301]);
 
-  const incompatible = training([firstRound, Array<number>(30).fill(10)]);
-  for (const series of incompatible.rounds[1].series) series.conditions.targetProfileId = 'wa-indoor-full-x-v1';
-  assert.equal(exerciseRank(incompatible, 'male').evaluation?.points, 210);
-  assert.equal(exerciseRank(incompatible, 'male').evaluation?.entered, 30);
+  const equivalent = training([firstRound, Array<number>(30).fill(10)]);
+  for (const series of equivalent.rounds[1].series) series.conditions.targetProfileId = 'wa-indoor-full-x-v1';
+  assert.equal(exerciseRank(equivalent, 'male').evaluation?.points, 510);
+  assert.equal(exerciseRank(equivalent, 'male').evaluation?.entered, 60);
+  for (const series of equivalent.rounds[1].series) series.conditions.targetProfileId = 'wa-indoor-inner-v1';
+  assert.equal(exerciseRank(equivalent, 'male').evaluation?.points, 210);
+  assert.equal(exerciseRank(equivalent, 'male').evaluation?.entered, 30);
 });

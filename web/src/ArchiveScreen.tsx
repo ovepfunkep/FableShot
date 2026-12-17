@@ -7,7 +7,7 @@ import { exportDocument } from './document-export.ts';
 import { DIARY_KEY, loadDiary } from './persistence.ts';
 import { Icon } from './TrainingChrome.tsx';
 import { SettingsAction } from './SettingsScreen.tsx';
-import { archiveDigest, captureArchiveState, createWebArchive, inspectWebArchive, lastRecovery, MAX_ARCHIVE_BYTES, preserveArchiveSource, projectArchivePreview, projectArchiveRecords, replaceArchiveRecords, saveArchiveRecovery } from './web-archive.ts';
+import { archiveDigest, captureArchiveState, createWebArchive, inspectWebArchive, lastRecovery, preserveArchiveSource, projectArchivePreview, projectArchiveRecords, replaceArchiveRecords, saveArchiveRecovery } from './web-archive.ts';
 import type { ArchiveSummary, WebArchivePreview } from './web-archive.ts';
 import type { NativeConversion } from './native-conversion.ts';
 import type { buildNativeRecords } from './native-activation.ts';
@@ -81,7 +81,6 @@ export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: {
   async function checkFile(file: File) {
     setPreview(null); setConfirmedPreview(null); setNativePreview(null); setExpected(null); setRestoreArchived(true);
     if (!file.size) throw new Error('Выбранный файл пуст. Сохрани копию на телефон и выбери её повторно.');
-    if (file.size > MAX_ARCHIVE_BYTES) throw new Error('Размер резервной копии должен быть не больше 76 МБ.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     const original = captureArchiveState(true);
     {

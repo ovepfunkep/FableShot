@@ -1,6 +1,6 @@
 import type { Conditions } from './conditions.ts';
 import type { Practice } from './practice.ts';
-import { acceptsDiameter, getTargetProfile, summarize } from './target.ts';
+import { acceptsDiameter, getTargetProfile, scoringProfileId, summarize } from './target.ts';
 import type { Shot } from './target.ts';
 
 export const STANDARD_PROFILE = 'cg3-standard-v1';
@@ -164,6 +164,10 @@ export function conditionsKey({ distanceMeters, targetProfileId, targetDiameterM
   ]]);
 }
 
+export function scoringConditionsKey(conditions: Conditions): string {
+  return conditionsKey({ ...conditions, targetProfileId: scoringProfileId(conditions.targetProfileId) });
+}
+
 export function practiceCompositeGroups(practice: Practice): PracticeScoringGroup[] {
   const groups = new Map<string, PracticeScoringGroup>();
   practice.rounds.forEach((round, roundIndex) => round.series.forEach((series, seriesIndex) => {
@@ -172,7 +176,7 @@ export function practiceCompositeGroups(practice: Practice): PracticeScoringGrou
     const plannedCount = series.plannedCount ?? Math.max(3, shots.length);
     if (plannedCount < 1 || shots.length !== plannedCount) return;
 
-    const key = conditionsKey(conditions);
+    const key = scoringConditionsKey(conditions);
     let group = groups.get(key);
     if (!group) {
       const target = getTargetProfile(conditions.targetProfileId);

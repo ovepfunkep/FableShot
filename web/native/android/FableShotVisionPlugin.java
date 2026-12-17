@@ -122,8 +122,8 @@ public final class FableShotVisionPlugin extends Plugin {
         Integer expected = call.getInt("expectedCount"), capacity = call.getInt("capacity");
         JSObject spec = call.getObject("spec");
         if (id == null || !Integer.valueOf(SCHEMA).equals(call.getInt("schemaVersion")) || expected == null ||
-            capacity == null || expected < 1 || expected > capacity || capacity > 6 || spec == null ||
-            spec.optInt("diameterMm") != 400 || !"wa-indoor-outer-v1".equals(spec.optString("profileId"))) {
+            capacity == null || expected < 1 || expected > capacity || capacity > 12 || spec == null ||
+            spec.optInt("diameterMm") != 400 || !("wa-indoor-outer-v1".equals(spec.optString("profileId")) || "wa-indoor-full-x-v1".equals(spec.optString("profileId")))) {
             call.reject("Несовместимый сеанс Vision.", "INVALID_SESSION");
             return;
         }

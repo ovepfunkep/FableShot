@@ -1,3 +1,8 @@
+.series-editor-navigation { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 2px; }
+.series-editor-navigation > .icon-button { flex: 0 0 44px; width: 44px; }
+.series-editor-navigation > .series-editor-heading { flex: 1 1 0; min-width: 0; text-align: center; }
+.series-editor-navigation h1 { font-size: .88rem; white-space: normal; }
+.series-editor-navigation span { font-size: .7rem; }
 .report-page {
   position: relative;
   display: flex;

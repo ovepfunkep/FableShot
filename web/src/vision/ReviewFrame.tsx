@@ -16,6 +16,11 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
   const [preview, setPreview] = useState<Point | null>(null);
   const [imageError, setImageError] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [transform, setTransform] = useState({ scale: 1, x: 0, y: 0 });
+  const transformRef = useRef(transform);
+  const fingers = useRef(new Map<number, Point>());
+  const viewMoved = useRef(false);
+  const viewStart = useRef<Point | null>(null);
   const { image, calibration } = frame.observation;
   // This frontal fit uses the selected photo as its orientation reference.
   const cam05 = frame.observation.cam05;
@@ -41,6 +46,31 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
     rect.y = size.height / 2 - (focus.y - rect.y) * 2.5;
     rect.width *= 2.5;
     rect.height *= 2.5;
+  }
+  const originalRect = { ...rect };
+  if (editing === 'view') {
+    rect.x = size.width / 2 + (rect.x - size.width / 2) * transform.scale + transform.x;
+    rect.y = size.height / 2 + (rect.y - size.height / 2) * transform.scale + transform.y;
+    rect.width *= transform.scale; rect.height *= transform.scale;
+  }
+  function applyView(from: Point, to: Point, ratio: number) {
+    const old = transformRef.current;
+    const min = zoomed ? .4 : 1;
+    const scale = Math.max(min, Math.min(zoomed ? 3.2 : 8, old.scale * ratio));
+    const k = scale / old.scale;
+    const cx = size.width / 2, cy = size.height / 2;
+    const x = to.x - cx - (from.x - cx - old.x) * k;
+    const y = to.y - cy - (from.y - cy - old.y) * k;
+    // Keep at least a portion of the frame on screen.
+    const limitX = Math.max(0, originalRect.width * scale / 2);
+    const limitY = Math.max(0, originalRect.height * scale / 2);
+    const next = { scale, x: Math.max(-limitX, Math.min(limitX, x)), y: Math.max(-limitY, Math.min(limitY, y)) };
+    transformRef.current = next; setTransform(next);
+  }
+  function fingerCenter(points: Point[]) {
+    const a = points[0], b = points[1];
+    return { point: b ? { x: (a.x+b.x)/2, y: (a.y+b.y)/2 } : a,
+      distance: b ? Math.hypot(a.x-b.x,a.y-b.y) : 0 };
   }
   const selectedCandidate = candidateFor(selected);
   const shownAxes = selected ? [selectedCandidate] : cam05
@@ -77,6 +107,14 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
   }
 
   function start(event: PointerEvent<HTMLDivElement>) {
+    if (editing === 'view' && event.button === 0) {
+      const position = local(event);
+      if (!fingers.current.size) { viewMoved.current = false; viewStart.current = position; }
+      else viewMoved.current = true;
+      fingers.current.set(event.pointerId, position);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     if (event.button !== 0 || gesture.current || (!editable && !onSelect)) return;
     const position = local(event);
     if (!previewToPaper(image, rect, position)) return;
@@ -96,6 +134,25 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
   }
 
   function move(event: PointerEvent<HTMLDivElement>, done: boolean) {
+    if (editing === 'view' && fingers.current.has(event.pointerId)) {
+      const before = fingerCenter([...fingers.current.values()]);
+      const position = local(event);
+      fingers.current.set(event.pointerId, position);
+      const after = fingerCenter([...fingers.current.values()]);
+      if (fingers.current.size > 1 || viewStart.current && Math.hypot(position.x-viewStart.current.x, position.y-viewStart.current.y) > 5)
+        viewMoved.current = true;
+      if (!done && viewMoved.current) applyView(before.point, after.point, before.distance > 0 && after.distance > 0 ? after.distance / before.distance : 1);
+      if (done) {
+        fingers.current.delete(event.pointerId);
+        if (!fingers.current.size && !viewMoved.current && onSelect) {
+          const nearest = visibleMarks.map(mark => ({ mark, point: positionOf(mark) }))
+            .filter(item => item.point && item.mark.id !== selected?.id)
+            .sort((a,b) => Math.hypot(a.point!.x-position.x,a.point!.y-position.y)-Math.hypot(b.point!.x-position.x,b.point!.y-position.y))[0];
+          if (nearest?.point && Math.hypot(nearest.point.x-position.x,nearest.point.y-position.y) <= 22) onSelect(nearest.mark.id);
+        }
+      }
+      return;
+    }
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
     const position = local(event);
@@ -109,10 +166,16 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
   }
 
   function clear() { gesture.current = null; setPreview(null); }
+  function cancelPointer(event: PointerEvent<HTMLDivElement>) { fingers.current.delete(event.pointerId); clear(); }
 
   return <div ref={surface} className="vision-frame" data-testid="vision-photo" data-editing={editable || undefined}
     onPointerDown={start} onPointerMove={event => move(event, false)} onPointerUp={event => move(event, true)}
-    onPointerCancel={clear} onLostPointerCapture={clear}>
+    onPointerCancel={cancelPointer} onLostPointerCapture={cancelPointer}
+    onWheel={event => { if (editing === 'view') {
+      const box = event.currentTarget.getBoundingClientRect();
+      const p = { x: event.clientX-box.left, y: event.clientY-box.top };
+      applyView(p,p,Math.exp(-event.deltaY * .0025));
+    } }}> 
     {imageError ? <p role="status">Кадр недоступен. Попадания можно поправить на мишени.</p>
       : <img alt="Кадр мишени" src={frame.url} draggable={false} onError={() => setImageError(true)}
         onLoad={() => setImageLoaded(true)}
@@ -132,11 +195,6 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
         return position && <span className="vision-photo-mark" key={mark.id} aria-hidden="true"
           data-selected={active || undefined} data-conflict={(mark.state === 'conflict' || mark.state === 'provisional') || undefined} data-confirmed={mark.state === 'confirmed' || undefined}
           style={{ left: position.x, top: position.y }} >{mark.state === 'confirmed' ? '✓' : marks.indexOf(mark) + 1}</span>;
-      })}
-      {paper?.pending.map((point, index) => {
-        const position = paperToPreview(image, rect, point);
-        return position && <span key={`pending-${index}`} className="vision-photo-mark vision-unassigned-mark"
-          role="img" aria-label="Для ручной проверки, не учтено" style={{ left: position.x, top: position.y }}>◇</span>;
       })}
       {cam05?.unassigned.map(item => {
         const position = originalToPreview(image, rect, item.point);

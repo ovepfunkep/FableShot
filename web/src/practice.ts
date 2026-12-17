@@ -7,7 +7,7 @@ import type { TechniqueReflections } from './technique-reflection.ts';
 import { validNumberedCount } from './equipment.ts';
 import type { PracticeDisplay } from './practice-ui-settings.ts';
 import type { ProgressBaseline } from './progress-scoring.ts';
-import { progressConditionKey } from './progress-scoring.ts';
+import { normalizeProgressConditionKey, progressConditionKey } from './progress-scoring.ts';
 
 export type Series = { id: number; shots: Shot[]; conditions: Conditions; plannedCount?: number; initialTargetCount?: number; progressBaselineId?: number };
 export type Round = { id: number; series: Series[] };
@@ -307,7 +307,7 @@ export function preparePracticeConditionsCorrection(practice: Practice, patch: P
     changedSeriesIds.push(series.id);
     const baseline = practice.progressBaselines?.[series.progressBaselineId ?? ''];
     const { progressBaselineId, ...rest } = series;
-    return { ...rest, conditions, shots, ...(baseline?.conditionKey === progressConditionKey(conditions) && { progressBaselineId }) };
+    return { ...rest, conditions, shots, ...(baseline && normalizeProgressConditionKey(baseline.conditionKey) === progressConditionKey(conditions) && { progressBaselineId }) };
   }) }));
   if (choices.length) throw new ConditionsCorrectionReview(choices);
   return { practice: changedSeriesIds.length ? { ...practice, rounds } : practice,

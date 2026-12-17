@@ -1,4 +1,4 @@
-import { archiveDigest, captureArchiveRecords, createWebArchive, inspectWebArchive, projectArchiveRecords, validateArchiveRecords, MAX_ARCHIVE_BYTES } from './web-archive.ts';
+import { archiveDigest, captureArchiveRecords, createWebArchive, inspectWebArchive, projectArchiveRecords, validateArchiveRecords } from './web-archive.ts';
 import packageInfo from '../package.json';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { demoMode } from './demo-mode.ts';
@@ -310,7 +310,7 @@ export async function previewDriveCopy(file: DriveFile) {
   const session = connection;
   if (!session) throw new Error('Подключи Google Диск.');
   const size = Number(file.size);
-  if (!file.sha256Checksum || !Number.isSafeInteger(size) || size < 1 || size > MAX_ARCHIVE_BYTES) throw new Error('Неверный размер или контрольная сумма архива.');
+  if (!file.sha256Checksum || !Number.isSafeInteger(size) || size < 1) throw new Error('Неверный размер или контрольная сумма архива.');
   const response = await driveRequest(session, files + '/' + encodeURIComponent(file.id) + '?alt=media');
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length !== size || await archiveDigest(bytes) !== file.sha256Checksum) throw new Error('Копия на Диске повреждена.');

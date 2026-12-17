@@ -1,4 +1,6 @@
 import { appStorage } from './app-storage.ts';
+import { validSeriesPhotos } from './gallery.ts';
+import type { SeriesPhoto } from './gallery.ts';
 import { validPracticeDisplay } from './practice-ui-settings.ts';
 import { isImportSource, isLocalDate } from './import-source.ts';
 import { isTournamentList } from './tournaments.ts';
@@ -21,7 +23,7 @@ import type { Practice, Round, Series } from './practice.ts';
 import { isTechniqueSelection } from './technique.ts';
 import { isTechniqueReflections } from './technique-reflection.ts';
 import { validNumberedCount } from './equipment.ts';
-import { isProgressBaseline, progressConditionKey } from './progress-scoring.ts';
+import { isProgressBaseline, normalizeProgressConditionKey, progressConditionKey } from './progress-scoring.ts';
 import { acknowledgeGroupSeries, flushGroupSeries, isGroupSeriesJournal, trackGroupSeries } from './group-series.ts';
 import type { GroupSeriesJournal, GroupSeriesTransport } from './group-series.ts';
 import { isRoomHistory } from './group-leaderboard.ts';
@@ -35,7 +37,8 @@ export type DiaryEntry = { id: string; startedAt: string; createdAt?: string; pr
   groupRoomName?: string;
   groupRoomHistory?: RoomHistory;
   source?: ImportSource; deletedAt?: string | null; trainingTime?: TrainingTime; notes?: DiaryNote[];
-  achievementEnrollment?: AchievementEnrollment; nativeArchiveSession?: string; personalRecords?: PersonalRecordEvent[]; paused?: boolean };
+  achievementEnrollment?: AchievementEnrollment; nativeArchiveSession?: string; personalRecords?: PersonalRecordEvent[]; paused?: boolean;
+  galleryPhotos?: SeriesPhoto[]; galleryBestEvaluated?: true };
 export type NativeArchiveReference = { sha256: string; bytes: number };
 export const NATIVE_ARCHIVE_BYTE_LIMIT = 64 * 1024 * 1024;
 export type TrainingSetup = { conditions: Conditions; rule: RoundRule; numberedArrows: boolean | null };
@@ -149,7 +152,7 @@ function isPractice(value: unknown, legacy = false): value is Practice {
       if (series.progressBaselineId === undefined) continue;
       if (!Number.isSafeInteger(series.progressBaselineId) || series.progressBaselineId <= 0) return false;
       const baseline = progressBaselines?.[String(series.progressBaselineId)];
-      if (!baseline || progressConditionKey(series.conditions) !== baseline.conditionKey) return false;
+      if (!baseline || progressConditionKey(series.conditions) !== normalizeProgressConditionKey(baseline.conditionKey)) return false;
     }
   }
   return savedAt === null || rounds.some(round => round.series.some(series => series.shots.length > 0));
@@ -228,6 +231,9 @@ export function isDiary(value: unknown): value is Diary {
       (entry.achievementEnrollment !== undefined && (entry.source !== undefined || !isAchievementEnrollment(entry.achievementEnrollment))) ||
       (entry.localDate !== undefined && entry.localDate !== null && !isLocalDate(entry.localDate)) ||
       (entry.source !== undefined && !isImportSource(entry.source))) return false;
+    if (entry.galleryBestEvaluated !== undefined && entry.galleryBestEvaluated !== true) return false;
+    if (entry.galleryPhotos !== undefined && !validSeriesPhotos(entry.galleryPhotos,
+      new Set(entry.practice.rounds.flatMap(round => round.series.filter(series => series.shots.length).map(series => series.id))))) return false;
     if (entry.personalRecords !== undefined) {
       if (!Array.isArray(entry.personalRecords)) return false;
       for (const record of entry.personalRecords) {

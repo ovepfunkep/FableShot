@@ -160,10 +160,15 @@ test('Score06 diagnostics preserve raw paper observations and distinguish confir
   const source = capture.observations[0];
   const observation = { ...source, engineVersion: 'score06-paper/1', cam05: undefined, candidates: [],
     score06: { requestId: '42', status: 'ok' as const, manualReview: true as const,
+      registration: 'rings' as const, balanced: false, damageAdjusted: true,
+      details: [false, true].map(positionUncertain => ({ positionUncertain, uncertaintyMm: 3.5,
+        nearby: false, score: 8, range: [8, 8] as const })),
+      pendingDetails: [{ positionUncertain: false, uncertaintyMm: 5, nearby: false, score: 6, range: [6, 6] as const }],
       proposals: [{ x: .25, y: 0 }, { x: 0, y: .25 }], pending: [{ x: .4, y: .2 }] } };
   const copied = observationCopy(observation);
   assert.deepEqual(copied.score06, observation.score06);
   assert.notEqual(copied.score06!.proposals, observation.score06.proposals);
+  assert.notEqual(copied.score06!.details![0].range, observation.score06.details[0].range);
   const mark: DraftMark = { id: `track:${sampleSession}/${source.frameId}/paper-0`, point: { x: .25, y: 0 },
     frame: { sessionId: sampleSession, frameId: source.frameId }, region: null, uncertaintyRadius: .025,
     state: 'confirmed', requiresConfirmation: true, miss: false };

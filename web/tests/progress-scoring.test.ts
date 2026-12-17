@@ -34,6 +34,24 @@ function baseline(sources: readonly DiaryEntry[], setup = conditions, startedAt 
   return freezeProgressBaseline(sources, 'active', startedAt, setup, frozenAt);
 }
 
+test('ordinary ten and X share a baseline while legacy X snapshots retain their evidence', () => {
+  const x = { ...conditions, targetProfileId: 'wa-indoor-full-x-v1' };
+  const small = { ...conditions, targetProfileId: 'wa-indoor-inner-v1' };
+  assert.equal(progressConditionKey(x), progressConditionKey(conditions));
+  assert.notEqual(progressConditionKey(small), progressConditionKey(conditions));
+  const history = [entry('a', 1, ends(12, 8)), entry('b', 2, ends(12, 9, x)), entry('c', 3, ends(12, 7))];
+  const frozen = baseline(history, x);
+  assert.equal(frozen.status, 'ready');
+  assert.equal(frozen.scoredCount, 36);
+  assert.equal(calculateProgress(frozen, ends(12, 9))?.relativePercent, 12.5);
+  const xHistory = [entry('x-a', 1, ends(12, 8, x)), entry('x-b', 2, ends(12, 8, x)), entry('x-c', 3, ends(12, 8, x))];
+  const legacy = { ...baseline(xHistory, x), conditionKey: progressConditionKey(x)!.replace('wa-indoor-outer-v1', 'wa-indoor-full-x-v1') };
+  assert.equal(isProgressBaseline(legacy), true);
+  assert.equal(calculateProgress(legacy, ends(12, 9))?.relativePercent, 12.5);
+  xHistory[0].practice.rounds[0].series.push(...ends(12, 7, conditions, 20));
+  assert.deepEqual(progressSourceChanges(legacy, xHistory), []);
+});
+
 test('a clean series uses an earned award only when the same training still supports it', () => {
   const candidate = entry('clean', 12, ends(3, 10));
   const grant = { id: 'HIT01', scope: 'recurve', sessionId: candidate.id, earnedAt: at(12, 10) };

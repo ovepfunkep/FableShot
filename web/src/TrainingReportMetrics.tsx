@@ -4,7 +4,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { getAchievementDefinition } from './achievement-catalog.ts';
 import { BottomSheet } from './ConditionsScreen.tsx';
 import { CompositeScoreCard } from './CompositeScoreCard.tsx';
-import { conditionsKey } from './composite-scoring.ts';
+import { scoringConditionsKey } from './composite-scoring.ts';
 import type { Conditions } from './conditions.ts';
 import { hitGeometry, maximumSpread } from './hit-map.ts';
 import { useReportView } from './report-view.ts';
@@ -13,7 +13,7 @@ import type { DiaryEntry } from './persistence.ts';
 import { personalRecordContext, personalRecordTitle, personalRecordValue } from './personal-record-events.ts';
 import { ProgressScoreCard } from './ProgressScoreCard.tsx';
 import { formatAverage } from './preferences.ts';
-import { getTargetProfile, summarize } from './target.ts';
+import { getTargetProfile, scoringProfileId, summarize } from './target.ts';
 import type { Shot } from './target.ts';
 import { TrainingHitMap } from './TrainingHitMap.tsx';
 import { NumberedArrowAnalysis } from './NumberedArrowAnalysis.tsx';
@@ -37,7 +37,7 @@ function reportScopes(practice: Practice): Scope[] {
   const scopes = new Map<string, Scope>();
   practice.rounds.forEach((round, r) => round.series.forEach((series, s) => {
     if (!series.shots.length) return;
-    const key = conditionsKey(series.conditions);
+    const key = scoringConditionsKey(series.conditions);
     let scope = scopes.get(key);
     if (!scope) {
       scope = { key, conditions: series.conditions, series: [] };
@@ -50,7 +50,7 @@ function reportScopes(practice: Practice): Scope[] {
 
 function scopeLabel(scope: Scope): string {
   const { distanceMeters, targetDiameterMm, targetProfileId, equipment } = scope.conditions;
-  return [`${distanceMeters} м`, `${targetDiameterMm / 10} см`, getTargetProfile(targetProfileId)?.title,
+  return [`${distanceMeters} м`, `${targetDiameterMm / 10} см`, getTargetProfile(scoringProfileId(targetProfileId))?.title,
     equipment?.name].filter(Boolean).join(' · ');
 }
 

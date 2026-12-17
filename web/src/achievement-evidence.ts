@@ -1,12 +1,12 @@
 import { ACHIEVEMENT_BOW_LABELS } from './achievement-catalog.ts';
 import type { AchievementBowScope, AchievementScope } from './achievement-catalog.ts';
 import type { AchievementObservation } from './achievement-ledger.ts';
-import { calculateCompositeScore, conditionsKey, displayCompositeScore, SCORE_ONLY_PROFILE, STANDARD_PROFILE } from './composite-scoring.ts';
+import { calculateCompositeScore, scoringConditionsKey, displayCompositeScore, SCORE_ONLY_PROFILE, STANDARD_PROFILE } from './composite-scoring.ts';
 import { confirmedExerciseRanks, legacyExerciseRank } from './exercise-rank.ts';
 import { hitGeometry } from './hit-map.ts';
 import type { DiaryEntry } from './persistence.ts';
 import type { Series } from './practice.ts';
-import { calculateProgress, progressConditionKey } from './progress-scoring.ts';
+import { calculateProgress, normalizeProgressConditionKey, progressConditionKey } from './progress-scoring.ts';
 import type { ProgressBaseline } from './progress-scoring.ts';
 import type { RankCategory, RankThreshold } from './sport-ranks.ts';
 import { acceptsDiameter, getTargetProfile, summarize } from './target.ts';
@@ -58,9 +58,9 @@ export function evaluateClosedSeriesSwings(entry: DiaryEntry, finalSeriesId: num
   const target = verifiedTarget(current);
   if (!scope || !target || Math.max(...target.zones.map(zone => zone.points)) !== 10 || arrows < 3) return [];
 
-  const key = conditionsKey(current.conditions);
+  const key = scoringConditionsKey(current.conditions);
   const comparable = (item: Series) => item.shots.length === arrows && (item.plannedCount ?? arrows) === arrows &&
-    conditionsKey(item.conditions) === key;
+    scoringConditionsKey(item.conditions) === key;
   const previous = series[index - 1];
   if (!comparable(current) || !comparable(previous)) return [];
 
@@ -246,7 +246,7 @@ function evaluateProgress(entry: DiaryEntry, ends: readonly EvidenceEnd[], scope
   for (const { baseline, block } of compared) {
     const key = progressConditionKey(block[0].series.conditions);
     if (baseline.status !== 'ready' || baseline.scoreSum <= 0 || baseline.maximumPerArrow !== 10 ||
-      key === null || baseline.conditionKey !== key || baseline.sessionStartCutoff === null ||
+      key === null || normalizeProgressConditionKey(baseline.conditionKey) !== key || baseline.sessionStartCutoff === null ||
       Date.parse(baseline.sessionStartCutoff) !== Date.parse(entry.startedAt) ||
       !(Date.parse(baseline.frozenAt) >= Date.parse(entry.startedAt))) continue;
 
@@ -322,7 +322,7 @@ export function evaluateAchievementEvidence(entries: readonly DiaryEntry[],
     const ends = series.map((item, index): EvidenceEnd => {
       const plannedCount = item.plannedCount ?? Math.max(3, item.shots.length);
       const points = summarize(item.shots).points;
-      return { series: item, key: conditionsKey(item.conditions), plannedCount, closed: complete || index < series.length - 1,
+      return { series: item, key: scoringConditionsKey(item.conditions), plannedCount, closed: complete || index < series.length - 1,
         full: item.shots.length === plannedCount, points, perfect: points === 10 * item.shots.length };
     });
     const populated = ends.filter(end => end.series.shots.length > 0);

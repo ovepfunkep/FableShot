@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BestSeriesCard } from './Gallery.tsx';
+import { galleryEnabled } from './gallery.ts';
 import { currentSeries, findSeries, roundShots } from './practice.ts';
 import { StagePicker } from './StagePicker.tsx';
 import type { Practice } from './practice.ts';
@@ -84,8 +86,9 @@ function ReportDuration({ time }: { time: TrainingTime }) {
   </span>;
 }
 
-export function ReportOverview({ practice, entries, entryId, tournaments = [], onBack, onSelectSeries, onResume, onTechnique, onChange, onOpenMemo, onRank, onRankReference, onRankProfile, onTrash, onNotes, onRename, grants, onAchievement, onOpenRecordSession, onPause, onRepeat, onDeleteStage, onRoomLeaderboard, roomFinalized, moment, onCorrectConditions, navigation, fatigueSeriesId }: {
+export function ReportOverview({ practice, entries, entryId, tournaments = [], onBack, onSelectSeries, onResume, onTechnique, onChange, onOpenMemo, onRank, onRankReference, onRankProfile, onTrash, onNotes, onRename, grants, onAchievement, onOpenRecordSession, onPause, onRepeat, onDeleteStage, onRoomLeaderboard, roomFinalized, moment, onCorrectConditions, navigation, fatigueSeriesId, onLikePhoto }: {
   onCorrectConditions?: () => void;
+  onLikePhoto?: (entryId: string, seriesId: number) => void;
   practice: Practice;
   entries: readonly DiaryEntry[];
   entryId: string | null;
@@ -202,6 +205,7 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
       {deleted && <button type="button" className="report-resume" onClick={async () => { if (await onTrash(false)) onBack(); }}>Восстановить тренировку</button>}
       {entry && !practice.savedAt && !entry.paused && !deleted && <button type="button" className="report-resume" data-testid="session-pause" onClick={onPause}>Приостановить тренировку</button>}
       {!hasShots && <p className="report-empty">Нет попаданий</p>}
+      {entry && onLikePhoto && galleryEnabled(preferences) && <BestSeriesCard entry={entry} entries={entries} onLike={onLikePhoto} onOpen={onSelectSeries}/>}
       <TrainingReportMetrics practice={practice} entries={entries} onRankReference={onRankReference} onRankProfile={onRankProfile} moment={moment} reportId={entryId ?? undefined}
         duration={entry?.trainingTime && visible('training_time') ? <ReportDuration time={entry.trainingTime} /> : undefined} overview={{
       records: visible('records') && !!entry?.personalRecords?.length && <PersonalRecordCard records={entry.personalRecords}

@@ -1,6 +1,6 @@
 import { ACHIEVEMENT_BOW_LABELS } from './achievement-catalog.ts';
 import type { AchievementBowScope } from './achievement-catalog.ts';
-import { conditionsKey } from './composite-scoring.ts';
+import { scoringConditionsKey } from './composite-scoring.ts';
 import { confirmedExerciseRanks, legacyExerciseRank } from './exercise-rank.ts';
 import { isLocalDate } from './import-source.ts';
 import type { DiaryEntry } from './persistence.ts';
@@ -29,7 +29,7 @@ function fullSeriesFacts(entry: DiaryEntry): SeriesFact[] {
     const planned = series.plannedCount ?? Math.max(3, shots.length);
     if (!shots.length || shots.length !== planned || !conditions.equipment || !profile ||
       !acceptsDiameter(profile, conditions.targetDiameterMm)) return [];
-    return [{ key: conditionsKey(conditions), arrows: shots.length, points: summarize(shots).points }];
+    return [{ key: scoringConditionsKey(conditions), arrows: shots.length, points: summarize(shots).points }];
   });
 }
 
@@ -96,7 +96,7 @@ export function evaluateAchievementRecords(candidate: DiaryEntry, previousHistor
   const scopes = new Map<string, AchievementBowScope>();
   for (const series of candidateSeries) {
     const scope = scopeFor(series);
-    if (scope && series.shots.length) scopes.set(conditionsKey(series.conditions), scope);
+    if (scope && series.shots.length) scopes.set(scoringConditionsKey(series.conditions), scope);
   }
   for (const fact of facts) {
     const scope = scopes.get(fact.key);

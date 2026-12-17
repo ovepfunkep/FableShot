@@ -71,6 +71,18 @@ export function getTargetProfile(id: string): TargetProfile | undefined {
   return TARGET_PROFILES.find(profile => profile.id === id);
 }
 
+/** Only explicitly equivalent faces share statistics. The original profile remains the drawing/scoring input. */
+export function scoringProfileId(id: string): string {
+  switch (id) {
+    case 'wa-indoor-full-x-v1': return 'wa-indoor-outer-v1';
+    case 'wa-indoor-triple-x-v1': return 'wa-indoor-triple-outer-v1';
+    default: return id;
+  }
+}
+export function sameScoringProfile(a: string, b: string): boolean {
+  return scoringProfileId(a) === scoringProfileId(b);
+}
+
 /** Visible annulus for the awarded scoring code, including X and small tens. */
 export function scoringRing(profile: TargetProfile, code: string): { inner: number; outer: number; points: number } | null {
   const index = profile.zones.findIndex(zone => zone.code === code);

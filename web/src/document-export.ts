@@ -28,8 +28,8 @@ function validateDocument(document: DocumentExport): void {
     throw new Error('Проверь имя и формат файла перед сохранением.');
   }
   if (!(document.bytes instanceof Uint8Array) || document.bytes.byteLength === 0 ||
-      document.bytes.byteLength > MAX_DOCUMENT_BYTES) {
-    throw new Error('Файл должен содержать от 1 байта до 12 МБ.');
+      (document.mimeType !== 'application/zip' && document.bytes.byteLength > MAX_DOCUMENT_BYTES)) {
+    throw new Error(document.mimeType === 'application/zip' ? 'Архив пуст или повреждён.' : 'Файл должен содержать от 1 байта до 12 МБ.');
   }
 }
 

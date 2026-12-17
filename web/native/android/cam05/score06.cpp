@@ -1,4 +1,4 @@
-// Mobile translation of the single.py default path only. No audit/compact branches.
+// Vision Lab single.py --rings, with the original single-sheet fallback.
 #include "score06.hpp"
 #include "input.hpp"
 #include "preprocess.hpp"
@@ -15,6 +15,9 @@
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+#include <limits>
+#include <set>
+#include <tuple>
 
 extern "C" int visibility_arcs(const std::uint8_t*, std::size_t, std::size_t,
     const std::int32_t*, const std::int32_t*, std::size_t, const std::int32_t*, double*) noexcept;
@@ -87,8 +90,14 @@ struct Sheet {
     // profile_tone.normalize, paper.surface and stable.sharpness_map share a warp.
     bool prepare(const cv::Mat& src, const Matrix& matrix, Cancel cancelled) {
         h = matrix;
-        const Matrix warp = grid * h;
-        inverse = warp.inv();
+        // Match BLAS accumulation of GRID @ H even with implicit contraction disabled.
+        Matrix warp = h;
+        for (int i = 0; i < 2; ++i) for (int j = 0; j < 3; ++j)
+            warp(i,j) = std::fma(double(half), h(2,j), grid(i,i) * h(i,j));
+        // Like numpy.linalg.inv, solve the three identity columns with LU.
+        // Cofactor inversion changes strict 10 mm ties in classic suppression.
+        cv::Mat output(inverse, false);
+        if (!cv::solve(cv::Mat(warp), cv::Mat::eye(3, 3, CV_64F), output, cv::DECOMP_LU)) return false;
         cv::warpPerspective(src, image, warp, {side, side});
         value = brightness(image);
         std::vector<uchar> dark, white;
@@ -147,10 +156,10 @@ struct Mark {
     int areaPixels, clear;
 };
 
-std::array<std::int32_t, 4 * 64 * 2> offsets() {
+std::array<std::int32_t, 4 * 64 * 2> offsets(bool compact = false) {
     std::array<std::int32_t, 4 * 64 * 2> result{};
     int i = 0;
-    for (int r : {7, 10, 14, 19}) for (int k = 0; k < 64; ++k) {
+    for (int r : compact ? std::array<int,4>{5,7,10,14} : std::array<int,4>{7,10,14,19}) for (int k = 0; k < 64; ++k) {
         const double angle = k * (2 * CV_PI / 64);
         result[i++] = cvRound(scale * r * std::cos(angle));
         result[i++] = cvRound(scale * r * std::sin(angle));
@@ -321,6 +330,8 @@ std::optional<Matrix> registration(const cv::Mat& src, Cancel cancelled) {
     std::copy(h0.begin(), h0.end(), matrix.val);
     return matrix;
 }
+#include "score06_registration.inc"
+#include "score06_print.inc"
 } // namespace
 
 std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
@@ -330,20 +341,47 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
     cv::ocl::setUseOpenCL(false);
     cv::setNumThreads(1);
     const cv::Mat original(height, width, CV_8UC3, const_cast<std::uint8_t*>(bgr), stride);
-    std::optional<Matrix> h;
-    Result result;
+    check(cancelled);
+    auto balanced = balancePaper(original);
+    auto h = registerRings(balanced, false, cancelled);
+    Answer result;
     int attempts = 0;
-    for (double gamma : {1., 4./3, .75}) {
-        check(cancelled);
-        ++attempts;
-        const cv::Mat adjusted = gamma == 1 ? original : power(original, gamma);
-        h = registration(adjusted, cancelled);
-        check(cancelled);
-        if (!h) continue;
-        Sheet sheet;
-        if (sheet.prepare(adjusted, *h, cancelled)) result = assess(sheet, cancelled);
-        break;
+    bool compact = true;
+    std::string path = "rings";
+    if (!h) {
+        cv::Mat adjusted;
+        for (double gamma : {1., 4./3, .75}) {
+            check(cancelled);
+            ++attempts;
+            adjusted = gamma == 1 ? original : power(original, gamma);
+            h = registration(adjusted, cancelled);
+            if (h) break;
+        }
+        auto outer = registerRings(balanced, true, cancelled);
+        if (!h || (outer && enoughDetail(*outer))) {
+            compact = h.has_value();
+            h = outer;
+            path = h ? "outer_rings" : "classic";
+        } else {
+            path = "classic";
+            Sheet sheet;
+            Result classic;
+            if (sheet.prepare(adjusted, *h, cancelled)) classic = assess(sheet, cancelled);
+            const bool overflow = classic.proposals.size() > 6;
+            if (overflow && outer) {
+                h = outer;
+                path = "outer_rings";
+            } else if (overflow && matchesRings(balanced, *h)) {
+                path = "verified_rings";
+            } else {
+                for (Point p : classic.proposals)
+                    (overflow ? result.pending : result.proposals).push_back({p});
+                for (Point p : classic.pending) result.pending.push_back({p});
+            }
+        }
     }
+    if (h && path != "classic")
+        result = Print(cancelled).evaluate(balanced, *h, path != "rings", compact, enoughDetail(*h));
     check(cancelled);
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     // Only paper geometry crosses the bridge. The app grades with the user's diameter.
@@ -360,14 +398,26 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
         for (int i = 0; i < 9; ++i) out << (i ? "," : "") << h->val[i];
         out << ']';
     }
-    auto points = [&](const char* name, const std::vector<Point>& values) {
+    out << R"(,"registration":")" << path << R"(","balanced":)"
+        << (path != "classic" && balanced.data != original.data ? "true" : "false")
+        << R"(,"damageAdjusted":)" << (result.damage ? "true" : "false");
+    auto points = [&](const char* name, const char* details, const Hits& hits) {
         out << ",\"" << name << "\":[";
-        for (size_t i = 0; i < values.size(); ++i)
-            out << (i ? "," : "") << '[' << values[i].x << ',' << values[i].y << ']';
+        for (size_t i = 0; i < hits.size(); ++i)
+            out << (i ? "," : "") << '[' << hits[i].mm.x << ',' << hits[i].mm.y << ']';
+        out << "],\"" << details << "\":[";
+        for (size_t i = 0; i < hits.size(); ++i) {
+            const auto& hit = hits[i];
+            auto range = hit.range();
+            out << (i ? "," : "") << R"({"uncertaintyMm":)" << hit.tolerance
+                << R"(,"positionUncertain":)" << (hit.uncertain ? "true" : "false")
+                << R"(,"nearby":)" << (hit.nearby ? "true" : "false")
+                << R"(,"score":)" << hit.score() << R"(,"range":[)" << range[0] << ',' << range[1] << "]}";
+        }
         out << ']';
     };
-    points("proposals", result.proposals);
-    points("pending", result.pending);
+    points("proposals", "details", result.proposals);
+    points("pending", "pendingDetails", result.pending);
     out << '}';
     return out.str();
 }

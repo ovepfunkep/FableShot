@@ -6,13 +6,19 @@ export type TechniqueText = {
   schema: 1 | 2; title: string; context: string; description: string; phases: TechniquePhase[];
   discussed: string | null; change: string;
 };
-export type TechniqueVersion = { id: string; number: number; createdAtMs: number; payload: TechniqueText };
+export type TechniqueRevision = { id: string; createdAtMs: number; payload: TechniqueText };
+export type TechniqueVersion = {
+  id: string; number: number; createdAtMs: number; payload: TechniqueText;
+  // Old libraries have a single implicit edition. Materialize it only on an explicit update.
+  revisions?: TechniqueRevision[];
+};
 export type TechniqueDocument = {
   id: string; draft: TechniqueText; updatedAtMs: number; archived: boolean; isPrimary: boolean; versions: TechniqueVersion[];
 };
 export type TechniqueLibrary = { version: 1; documents: TechniqueDocument[] };
 export type TechniqueSelection = {
   versionId: string | null; title: string; versionNumber: number | null; focus1: string; focus2: string; payload: TechniqueText | null;
+  revisionId?: string;
   focusItems?: TechniqueFocusItem[];
 };
 
@@ -136,7 +142,8 @@ export function isTechniqueSelection(value: unknown): value is TechniqueSelectio
   if (value.focusItems !== undefined && (!Array.isArray(value.focusItems) || value.focusItems.length > 1000 ||
     !value.focusItems.every(item => record(item) && str(item.key, 1024) && !!item.key && str(item.text, 4000) && !!item.text.trim()) ||
     !unique(value.focusItems.map(item => item.key)))) return false;
-  if (value.versionId === null) return value.versionNumber === null && value.payload === null;
+  if (value.versionId === null) return value.revisionId === undefined && value.versionNumber === null && value.payload === null;
+  if (value.revisionId !== undefined && !validId(value.revisionId)) return false;
   return validId(value.versionId) && positive(value.versionNumber) && isTechniqueText(value.payload) && value.title === value.payload.title;
 }
 
@@ -152,6 +159,16 @@ export function isTechniqueLibrary(value: unknown): value is TechniqueLibrary {
     for (const version of document.versions) {
       if (!record(version) || !validId(version.id) || !positive(version.number) || !timestamp(version.createdAtMs) || !isTechniqueText(version.payload)) return false;
       ids.push(version.id);
+      if (version.revisions !== undefined) {
+        const entries = version.revisions;
+        if (!Array.isArray(entries) || !entries.length) return false;
+        for (const entry of entries) {
+          if (!record(entry) || !validId(entry.id) || !timestamp(entry.createdAtMs) || !isTechniqueText(entry.payload)) return false;
+          ids.push(entry.id);
+        }
+        if (entries[0].createdAtMs !== version.createdAtMs ||
+          JSON.stringify(entries.at(-1).payload) !== JSON.stringify(version.payload)) return false;
+      }
       numbers.push(version.number);
     }
     if (new Set(numbers).size !== numbers.length) return false;
@@ -204,14 +221,36 @@ export function updateTechniqueDraft(library: TechniqueLibrary, documentId: stri
   return next;
 }
 
-export function publishTechnique(library: TechniqueLibrary, documentId: string, text: TechniqueText): { library: TechniqueLibrary; version: TechniqueVersion } {
+export function techniqueChanged(text: TechniqueText, previous: TechniqueText): boolean {
+  // Publication clears these two annotations in the working draft.
+  return text.title !== previous.title || text.context !== previous.context || text.description !== previous.description ||
+    (!!text.change && text.change !== previous.change) || (text.discussed !== null && text.discussed !== previous.discussed) ||
+    JSON.stringify(techniqueTree(text)) !== JSON.stringify(techniqueTree(previous));
+}
+
+export function publishTechnique(library: TechniqueLibrary, documentId: string, text: TechniqueText,
+  mode: 'new' | 'update' | 'restore' = 'new'): { library: TechniqueLibrary; version: TechniqueVersion } {
   if (!isTechniqueText(text)) throw new Error('Укажи название памятки и проверь длину полей.');
   const next = copy(library);
   const document = writableDocument(next, documentId);
-  const version = { id: id(), number: Math.max(0, ...document.versions.map(item => item.number)) + 1, createdAtMs: Date.now(), payload: copy(text) };
-  document.versions.push(version);
-  document.draft = { ...copy(text), discussed: null, change: '' };
-  document.updatedAtMs = version.createdAtMs;
+  const latest = latestTechnique(document);
+  if (latest && !techniqueChanged(text, latest.payload)) return { library, version: copy(latest) };
+  const revision = { id: id(), createdAtMs: Date.now(), payload: copy(text) };
+  let version: TechniqueVersion;
+  if (latest && mode === 'update') {
+    latest.revisions ??= [{ id: id(), createdAtMs: latest.createdAtMs, payload: latest.payload }];
+    latest.revisions.push(revision);
+    latest.payload = revision.payload;
+    version = latest;
+  } else {
+    version = { id: id(), number: (latest?.number ?? 0) + 1, createdAtMs: revision.createdAtMs,
+      payload: revision.payload, revisions: [revision] };
+    document.versions.push(version);
+  }
+  if (mode !== 'restore' || !latest || !techniqueChanged(document.draft, latest.payload)) {
+    document.draft = { ...copy(text), discussed: null, change: '' };
+  }
+  document.updatedAtMs = revision.createdAtMs;
   return { library: next, version: copy(version) };
 }
 

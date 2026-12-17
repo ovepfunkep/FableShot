@@ -1,4 +1,5 @@
 import type { Point, TargetSpec } from '../target.ts';
+import { scoringProfileId } from '../target.ts';
 import { inverse, uprightSize } from './geometry.ts';
 
 export const VISION_SCHEMA_VERSION = 1;
@@ -17,16 +18,33 @@ export type Cam05Evidence = {
 export type Cam05Frame = { frameId: string; requestId: string; test: boolean; score06?: true };
 export const SCORE06_ENGINE = 'score06-paper/1';
 export function supportsScore06Profile(spec: TargetSpec) {
-  return spec.profileId === 'wa-indoor-outer-v1' && spec.diameterMm === 400 &&
+  return scoringProfileId(spec.profileId) === 'wa-indoor-outer-v1' && spec.diameterMm === 400 &&
     Number.isFinite(spec.shaftDiameterMm) && spec.shaftDiameterMm > 0;
 }
 
+// Scores recorded here describe the lab's 6 mm profile. The draft uses the
+// local tolerance and the diameter actually selected for the series.
+export type Score06Detail = {
+  uncertaintyMm: number;
+  positionUncertain: boolean;
+  nearby: boolean;
+  score: number;
+  range: Cam05ScoreRange;
+};
 export type Score06Observation = {
   requestId: string;
   status: 'ok' | 'check_manually' | 'registration_failed';
   manualReview: true;
   proposals: readonly Point[]; // Paper coordinates in units of one radius, Y down.
   pending: readonly Point[];
+  registration?: 'rings' | 'outer_rings' | 'verified_rings' | 'classic';
+  balanced?: boolean;
+  damageAdjusted?: boolean;
+  details?: readonly Score06Detail[];
+  pendingDetails?: readonly Score06Detail[];
+  /** Optional explicit decisions from the single-frame recognizer. */
+  scoreRanges?: readonly Cam05ScoreRange[];
+  additional?: readonly { point: Point; score: number }[];
 };
 type StreamSize = { width: number; height: number };
 export type Cam05Resolution = {
@@ -187,6 +205,14 @@ function isCam05Observation(value: Record<string, unknown>, candidates: Candidat
       (candidate.point === null || !!(cam05.scoringEligible && candidate.cam05?.state === 'visible' && candidate.cam05.contact)));
 }
 
+function paperDetails(items: unknown, length: number) {
+  return Array.isArray(items) && items.length === length && Array.from(items).every(item =>
+    record(item) && finite(item.uncertaintyMm) && item.uncertaintyMm >= 0 && item.uncertaintyMm <= 5 &&
+    typeof item.positionUncertain === 'boolean' && typeof item.nearby === 'boolean' &&
+    integer(item.score) && Array.isArray(item.range) && scoreRange(item.range) &&
+    item.range[1] - item.range[0] <= 1 && item.range[0] <= item.score && item.score <= item.range[1]);
+}
+
 function isScore06Observation(value: Record<string, unknown>, image: FrameGeometry) {
   const { score06, calibration, candidates, engineVersion } = value;
   if (score06 === undefined) return engineVersion !== SCORE06_ENGINE;
@@ -194,9 +220,21 @@ function isScore06Observation(value: Record<string, unknown>, image: FrameGeomet
       !requestId(score06.requestId) || value.frameId !== `capture-${score06.requestId}` ||
       !Array.isArray(candidates) || candidates.length || !record(calibration) || score06.manualReview !== true ||
       !Array.isArray(score06.proposals) || !Array.isArray(score06.pending)) return false;
+  if (score06.details !== undefined || score06.pendingDetails !== undefined || score06.registration !== undefined ||
+      score06.balanced !== undefined || score06.damageAdjusted !== undefined) {
+    if (!['rings', 'outer_rings', 'verified_rings', 'classic'].some(name => name === score06.registration) ||
+        typeof score06.balanced !== 'boolean' || typeof score06.damageAdjusted !== 'boolean' ||
+        !paperDetails(score06.details, score06.proposals.length) || !paperDetails(score06.pendingDetails, score06.pending.length) ||
+        score06.scoreRanges !== undefined || score06.additional !== undefined) return false;
+  }
+  if (score06.scoreRanges !== undefined && (!Array.isArray(score06.scoreRanges) ||
+      score06.scoreRanges.length !== score06.proposals.length ||
+      !score06.scoreRanges.every(range => Array.isArray(range) && scoreRange(range) && (range[1] - range[0] <= 1 || range[0] === 0)))) return false;
+  if (score06.additional !== undefined && (!Array.isArray(score06.additional) || score06.additional.length > 12 ||
+      !score06.additional.every(item => record(item) && point(item.point) && integer(item.score) && item.score >= 1 && item.score <= 10))) return false;
   const points = [...score06.proposals, ...score06.pending];
   if (!points.every(point) || !unique(points.map(p => JSON.stringify([p.x, p.y])))) return false;
-  if (score06.status === 'registration_failed') return !points.length && calibration.quality === 'unregistered' &&
+  if (score06.status === 'registration_failed') return !points.length && !(score06.additional as unknown[] | undefined)?.length && calibration.quality === 'unregistered' &&
     image.originalToPaper === null && calibration.uncertaintyRadius === null;
   return calibration.quality === 'usable' && calibration.uncertaintyRadius === 5 / 200 &&
     score06.status === (score06.proposals.length ? 'ok' : 'check_manually');

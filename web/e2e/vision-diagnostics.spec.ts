@@ -27,6 +27,8 @@ async function settings(page: Page) {
 }
 async function scan(page: Page) {
   await page.getByTestId('vision-open').click();
+  const guide = page.getByTestId('vision-capture-guide');
+  if (await guide.isVisible()) await guide.getByTestId('vision-guide-continue').click();
   await expect.poll(() => page.evaluate(() => (window as any).testDiagnosticCamera?.ready)).toBe(true);
   await page.evaluate(() => (window as any).testDiagnosticCamera.finish());
   const review = page.getByTestId('vision-dialog');
@@ -57,6 +59,9 @@ test(`${mode}: consent, exact camera raster, saved diary hits and ZIP export`, a
   const capture = score06 ? { ...base, observations: [{ ...base.observations[0], cam05: undefined,
     engineVersion: 'score06-paper/1', candidates: [], calibration: { quality: 'usable', uncertaintyRadius: .025 },
     score06: { requestId: '42', manualReview: true, status: 'ok',
+      registration: 'rings', balanced: false, damageAdjusted: true,
+      details: [{ positionUncertain: true, uncertaintyMm: 3.5, score: 8, range: [8, 8], nearby: false }],
+      pendingDetails: [{ positionUncertain: false, uncertaintyMm: 5, score: 6, range: [6, 6], nearby: false }],
       proposals: [{ x: .25, y: 0 }], pending: [{ x: .4, y: .2 }] } }], tracks: [] } : nativeCapture();
   await page.route('**/src/vision/native-vision-bridge.ts', route => route.fulfill({ contentType: 'text/javascript', body: `
     import { createNativeVision } from '/src/vision/native-vision.ts';
@@ -126,19 +131,24 @@ test(`${mode}: consent, exact camera raster, saved diary hits and ZIP export`, a
     expect((await cases(page))[0].review).toEqual([]);
   } else {
   if (score06) {
-    const confirm = review.getByRole('button', { name: 'Подтвердить', exact: true });
-    if (!await confirm.isVisible()) await review.getByTestId('shot-1').click();
-    await confirm.click();
+    await expect(review).toContainText('Проверь место входа');
+    await review.getByRole('button', { name: 'Подтвердить', exact: true }).click();
   } else {
     await review.getByRole('button',{name:'+ Добавить попадание',exact:true}).click();
     await review.getByTestId('target').click();
   }
   await review.getByTestId('vision-save').click();
-  await review.getByRole('button',{name:'Записать короткую серию · 1 стрелу'}).click();
+  if (!score06) await review.getByRole('button',{name:'Записать короткую серию · 1 стрелу'}).click();
   await expect(review).toHaveCount(0);
   await expect.poll(async () => (await cases(page))[0]?.review?.[0]?.label).toBe(score06 ? 'accepted-prediction' : 'user-added');
   }
   const diary = await readDiary(page);
+  if (score06 && !manual) {
+    const photos = diary.entries[0].galleryPhotos;
+    expect(photos).toHaveLength(1);
+    expect(photos![0].seriesId).toBe(currentSeries(diary.entries[0].practice)!.series.id);
+    expect(photos![0].jpeg).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+  }
   const saved = currentSeries(diary.entries[0].practice)!.series.shots;
   const actual = saved.map(({points,code,point}) => ({points,code,point}));
   await expect.poll(async () => (await cases(page))[0]?.actualSeries?.shots).toEqual(actual);

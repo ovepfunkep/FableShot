@@ -2,7 +2,7 @@ import type { Conditions } from './conditions.ts';
 import { BOW_CATEGORIES } from './equipment.ts';
 import type { DiaryEntry } from './persistence.ts';
 import type { Practice, Series } from './practice.ts';
-import { acceptsDiameter, getTargetProfile, summarize } from './target.ts';
+import { acceptsDiameter, getTargetProfile, scoringProfileId, summarize } from './target.ts';
 
 const POLICY_VERSION = 'progress-pg1-v1';
 const GEOMETRY = 'single-circle-main';
@@ -67,7 +67,7 @@ export type ProgressResult = {
   fullRankAvailable: boolean;
 };
 
-function comparisonConditions(distance: unknown, diameter: unknown, profileId: unknown, bow: unknown) {
+function comparisonConditions(distance: unknown, diameter: unknown, profileId: unknown, bow: unknown, exact = false) {
   if (typeof distance !== 'number' || !Number.isFinite(distance) || distance <= 0 ||
     typeof diameter !== 'number' || diameter > 10_000 || typeof profileId !== 'string' ||
     !BOW_CATEGORIES.some(category => category.value === bow)) return null;
@@ -75,7 +75,7 @@ function comparisonConditions(distance: unknown, diameter: unknown, profileId: u
   if (!profile || !acceptsDiameter(profile, diameter)) return null;
   const maximum = Math.max(...profile.zones.map(zone => zone.points));
   // Target profile IDs include the version of the scoring zones.
-  return { key: JSON.stringify([distance, diameter, profileId, GEOMETRY, maximum, bow]), maximum };
+  return { key: JSON.stringify([distance, diameter, exact ? profileId : scoringProfileId(profileId), GEOMETRY, maximum, bow]), maximum };
 }
 
 function comparisonFor(conditions: Conditions) {
@@ -85,6 +85,18 @@ function comparisonFor(conditions: Conditions) {
 
 export function progressConditionKey(conditions: Conditions): string | null {
   return comparisonFor(conditions)?.key ?? null;
+}
+
+/** Legacy keys stay valid, but comparisons use the scoring family. */
+export function normalizeProgressConditionKey(key: string | null): string | null {
+  if (key === null) return null;
+  try {
+    const tuple: unknown = JSON.parse(key);
+    if (!Array.isArray(tuple) || tuple.length !== 6) return key;
+    const [distance, diameter, profileId, , , bow] = tuple;
+    const exact = comparisonConditions(distance, diameter, profileId, bow, true);
+    return exact?.key === key ? comparisonConditions(distance, diameter, profileId, bow)!.key : key;
+  } catch { return key; }
 }
 
 function instant(value: unknown): number | null {
@@ -99,9 +111,9 @@ function latestFirst(a: { startedAt: string | null; sessionId: string }, b: { st
     (a.sessionId < b.sessionId ? -1 : Number(a.sessionId > b.sessionId));
 }
 
-function matchingSeries(entry: DiaryEntry, conditionKey: string): Series[] {
+function matchingSeries(entry: DiaryEntry, conditionKey: string, exact = false): Series[] {
   return entry.practice.rounds.flatMap(round => round.series.filter(series =>
-    series.shots.length > 0 && progressConditionKey(series.conditions) === conditionKey));
+    series.shots.length > 0 && (exact ? comparisonConditions(series.conditions.distanceMeters, series.conditions.targetDiameterMm, series.conditions.targetProfileId, series.conditions.equipment?.bow.category, true)?.key : progressConditionKey(series.conditions)) === (exact ? conditionKey : normalizeProgressConditionKey(conditionKey))));
 }
 
 /** The fingerprint detects changed comparison evidence. The frozen totals drive the score. */
@@ -120,10 +132,10 @@ function sourceFingerprint(series: readonly Series[]): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-export function sourceEvidence(entry: DiaryEntry, conditionKey: string): (ProgressSourceTotals & { startedAt: string; fingerprint: string }) | null {
+export function sourceEvidence(entry: DiaryEntry, conditionKey: string, exact = false): (ProgressSourceTotals & { startedAt: string; fingerprint: string }) | null {
   const { id: sessionId, startedAt, practice: { savedAt: completedAt } } = entry;
   if (completedAt === null || entry.deletedAt) return null;
-  const series = matchingSeries(entry, conditionKey);
+  const series = matchingSeries(entry, conditionKey, exact);
   const scoredCount = series.reduce((total, item) => total + item.shots.length, 0);
   if (scoredCount < MIN_SCORED_ARROWS) return null;
   const scoreSum = series.reduce((total, item) => total + summarize(item.shots).points, 0);
@@ -173,7 +185,7 @@ function validConditionKey(key: unknown, maximum: unknown): boolean {
     if (!Array.isArray(tuple) || tuple.length !== 6) return false;
     const [distance, diameter, profileId, , , bow] = tuple;
     const comparison = comparisonConditions(distance, diameter, profileId, bow);
-    return comparison !== null && comparison.key === key && comparison.maximum === maximum;
+    return comparison !== null && (comparison.key === key || comparisonConditions(distance, diameter, profileId, bow, true)?.key === key) && comparison.maximum === maximum;
   } catch {
     return false;
   }
@@ -228,9 +240,11 @@ export function progressSourceChanges(baseline: ProgressBaseline, entries: reado
       changes.push({ sessionId: source.sessionId, status: !entry && source.nativeRevision !== undefined ? 'unavailable' : 'deleted' });
       continue;
     }
-    const current = sourceEvidence(entry, conditionKey);
-    if (!current || (source.startedAt !== null && current.startedAt !== source.startedAt) || current.completedAt !== source.completedAt ||
-      current.scoredCount !== source.scoredCount || current.scoreSum !== source.scoreSum || current.fingerprint !== source.fingerprint) {
+    const matches = (current: ReturnType<typeof sourceEvidence>) => !!current &&
+      (source.startedAt === null || current.startedAt === source.startedAt) && current.completedAt === source.completedAt &&
+      current.scoredCount === source.scoredCount && current.scoreSum === source.scoreSum && current.fingerprint === source.fingerprint;
+    // Old frozen sources were selected by exact face. Accept the original evidence too.
+    if (!matches(sourceEvidence(entry, conditionKey)) && !matches(sourceEvidence(entry, conditionKey, true))) {
       changes.push({ sessionId: source.sessionId, status: 'changed' });
     }
   }
@@ -241,7 +255,7 @@ export function calculateProgress(
   baseline: ProgressBaseline, series: readonly Series[], openSeriesId?: number,
 ): ProgressResult | null {
   if (baseline.status === 'unknown_conditions' || baseline.maximumPerArrow === null) return null;
-  const selected = series.filter(item => progressConditionKey(item.conditions) === baseline.conditionKey);
+  const selected = series.filter(item => progressConditionKey(item.conditions) === normalizeProgressConditionKey(baseline.conditionKey));
   if (selected.at(-1)?.shots.length === 0) selected.pop();
   const scoredCount = selected.reduce((total, item) => total + item.shots.length, 0);
   const scoreSum = selected.reduce((total, item) => total + summarize(item.shots).points, 0);

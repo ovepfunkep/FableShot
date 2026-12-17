@@ -1,7 +1,7 @@
 import type { Conditions } from './conditions.ts';
 import { findSeries } from './practice.ts';
 import type { Practice, Round, Series } from './practice.ts';
-import { summarize } from './target.ts';
+import { sameScoringProfile, summarize } from './target.ts';
 
 export const RANK_REVISION = 'ru-evsk-201-2026-app34-v1';
 export const RANK_SOURCE = 'https://minsport.gov.ru/evsk-2026-2029-strelba-iz-luka/';
@@ -157,7 +157,7 @@ function rankBow(conditions: Conditions | null): RankBow | null {
 
 export function sameRankConditions(a: Conditions, b: Conditions): boolean {
   return (a.equipment?.bow.category ?? null) === (b.equipment?.bow.category ?? null) &&
-    a.distanceMeters === b.distanceMeters && a.targetProfileId === b.targetProfileId && a.targetDiameterMm === b.targetDiameterMm;
+    a.distanceMeters === b.distanceMeters && sameScoringProfile(a.targetProfileId, b.targetProfileId) && a.targetDiameterMm === b.targetDiameterMm;
 }
 
 function stageRank(practice: Practice, round: Round | undefined, series: Series | null, category: RankCategory | null, scopeLabel: string): StageRank {

@@ -1,0 +1,247 @@
+// Pixel-to-paper calibration for a 400 mm five-colour face. Included by score06.cpp.
+cv::Mat balancePaper(const cv::Mat3b &src) {
+    std::vector<int> minima;
+    for (int y = 0; y < src.rows; y += 4)
+        for (int x = 0; x < src.cols; x += 4) {
+            auto p = src(y, x);
+            minima.push_back(std::min({p[0], p[1], p[2]}));
+        }
+    const double limit = percentile(minima, .9);
+    std::vector<int> white[3];
+    for (int y = 0; y < src.rows; y += 4)
+        for (int x = 0; x < src.cols; x += 4) {
+            auto p = src(y, x);
+            int m = std::min({p[0], p[1], p[2]});
+            if (m >= limit && m > 100)
+                for (int c = 0; c < 3; c++)
+                    white[c].push_back(p[c]);
+        }
+    if (white[0].size() < 100) return src;
+    std::vector<double> levels;
+    for (auto &channel : white)
+        levels.push_back(percentile(channel, .5));
+    auto sorted = levels;
+    std::sort(sorted.begin(), sorted.end());
+    if (sorted.back() / sorted.front() < 1.12) return src;
+    cv::Mat3b lut(256, 1), dst;
+    for (int i = 0; i < 256; i++)
+        for (int c = 0; c < 3; c++)
+            lut(i, 0)[c] = cv::saturate_cast<uchar>(i * std::clamp(sorted[1] / levels[c], .8, 1.25));
+    cv::LUT(src, lut, dst);
+    return dst;
+}
+
+bool ink(cv::Vec3b hsv, int band, bool scanning = false) {
+    int h = hsv[0], s = hsv[1], v = hsv[2];
+    bool vivid = v >= 40 && s >= 45;
+    switch (band) {
+    case 0:
+        return vivid && h >= 14 && h <= 48;
+    case 1:
+        return vivid && (h <= 13 || h >= 164);
+    case 2:
+        return vivid && h >= 74 && h <= 138;
+    case 3:
+        return v < 155 && (!scanning || v > 15) && (s <= 125 || v < 70);
+    default:
+        return v >= 115 && s <= 95;
+    }
+}
+
+Point ray(int degrees) {
+    double angle = degrees * (CV_PI / 180.);
+    return {std::cos(angle), std::sin(angle)};
+}
+
+// Audit independent half-degree-offset profiles, rejecting clipped rays.
+bool matchesRings(const cv::Mat &src, const Matrix &h) {
+    const auto inv = h.inv();
+    cv::Mat_<cv::Vec2f> map(720, 65);
+    bool visible[720]{};
+    for (int i = 0; i < 720; ++i) {
+        auto dir = ray(2 * (i % 180) + 1);
+        visible[i] = true;
+        for (int j = 0; j < 65; ++j) {
+            auto p = dir * ((40 * (i / 180 + 1) - 16 + .5 * j) / 200.);
+            auto v = inv * cv::Vec3d(p.x, p.y, 1);
+            double x = v[0] / v[2], y = v[1] / v[2];
+            if (!(x >= 0 && y >= 0 && x <= src.cols - 1 && y <= src.rows - 1)) visible[i] = false;
+            map(i, j) = visible[i] ? cv::Vec2f(float(x), float(y)) : cv::Vec2f();
+        }
+    }
+    cv::Mat3b scans, ends(720, 2), hsv;
+    cv::remap(src, scans, map, cv::noArray(), cv::INTER_LINEAR);
+    for (int i = 0; i < 720; i++)
+        for (int k = 0; k < 2; k++)
+            for (int c = 0; c < 3; c++) {
+                uchar values[11];
+                for (int j = 0; j < 11; j++)
+                    values[j] = scans(i, k * 54 + j)[c];
+                std::nth_element(values, values + 5, values + 11);
+                ends(i, k)[c] = values[5];
+            }
+    cv::cvtColor(ends, hsv, cv::COLOR_BGR2HSV);
+    std::vector<double> errors;
+    std::array<int, 4> count{};
+    for (int i = 0; i < 720; i++) {
+        int band = i / 180;
+        if (!visible[i] || !ink(hsv(i, 0), band) || !ink(hsv(i, 1), band + 1)) continue;
+        cv::Vec3d left = ends(i, 0), right = ends(i, 1);
+        double contrast = cv::norm(left - right);
+        if (contrast < 50) continue;
+        double loss[65], sum = 0, delta = 0;
+        for (int j = 0; j < 65; j++) {
+            cv::Vec3d p = scans(i, j);
+            double r = std::min(cv::norm(p - right) / contrast, .65);
+            sum += r;
+            delta += std::min(cv::norm(p - left) / contrast, .65) - r;
+            loss[j] = delta;
+        }
+        double best = *std::min_element(loss, loss + 64);
+        if ((best + sum) / 65 >= .2) continue;
+        double offset = 0;
+        int n = 0;
+        for (int j = 0; j < 64; j++)
+            if (loss[j] <= best + 1e-4) {
+                offset += j * .5 - 15.75;
+                n++;
+            }
+        if (std::abs(offset / n) > 10) continue;
+        ++count[band];
+        errors.push_back(std::abs(offset / n));
+    }
+    return errors.size() >= 216 &&
+           std::count_if(count.begin(), count.end(), [](int n) { return n >= 36; }) >= 3 &&
+           percentile(errors, .5) <= 2 && percentile(errors, .95) <= 7;
+}
+
+std::optional<Matrix> validatedFit(const cv::Mat &src, const Matrix &initial, Cancel cancelled) {
+    cv::Mat_<Point> xy(180, 520);
+    for (int i = 0; i < 180; i++)
+        for (int j = 0; j < 520; j++)
+            xy(i, j) = ray(i * 2) * (j * .0025);
+    cv::perspectiveTransform(xy, xy, initial.inv());
+    cv::Mat map;
+    xy.convertTo(map, CV_32F);
+    cv::Mat3b hsv;
+    cv::remap(src, hsv, map, cv::noArray(), cv::INTER_LINEAR);
+    cv::cvtColor(hsv, hsv, cv::COLOR_BGR2HSV);
+    std::vector<Point> samples;
+    std::vector<double> targets;
+    int bands = 0;
+    for (int band = 0; band < 4; band++) {
+        check(cancelled);
+        const double radius = std::array<double, 4>{.2, .4, .6, .8}[band];
+        auto start = samples.size();
+        for (int i = 0; i < 180; i++) {
+            int inner[521]{}, outer[521]{};
+            for (int j = 0; j < 520; j++) {
+                inner[j + 1] = inner[j] + ink(hsv(i, j), band, true);
+                outer[j + 1] = outer[j] + ink(hsv(i, j), band + 1, true);
+            }
+            double best = 0;
+            int index = 0;
+            for (int j = 20; j < 500; j++) {
+                int a = inner[j + 1] - inner[j - 19], b = outer[j + 21] - outer[j + 1];
+                double d = std::abs(.0025 * j - radius);
+                if (a < 12 || b < 12 || d > .35 * radius) continue;
+                double support = (a + b) * (1 - .05 * d);
+                if (support > best) {
+                    best = support;
+                    index = j;
+                }
+            }
+            if (index) {
+                samples.push_back(ray(i * 2) * (.0025 * index));
+                targets.push_back(radius);
+            }
+        }
+        bands += samples.size() != start;
+    }
+    int n = int(samples.size());
+    if (n < 180 || bands < 3) return {};
+    // Symmetric linear block fixes the otherwise undetermined rotation.
+    Matrix h = Matrix::eye();
+    cv::Mat1d J(n, 7), residual(n, 1), step;
+    for (double sigma : {.06, .04, .025, .015, .008, .005, .005, .005}) {
+        for (int i = 0; i < n; i++) {
+            auto [x, y] = std::pair<double, double>(samples[i].x, samples[i].y);
+            double divisor = h(2, 0) * x + h(2, 1) * y + 1;
+            if (divisor <= 0) return {};
+            auto p = project(h, samples[i]);
+            double r = cv::norm(p);
+            if (r < 1e-8) return {};
+            double nx = p.x / r, ny = p.y / r, e = r - targets[i], z = e / sigma, w = 1 / (1 + z * z);
+            double row[] = {x * nx, y * nx + x * ny, nx, y * ny, ny, -x * r, -y * r};
+            for (int j = 0; j < 7; j++)
+                J(i, j) = row[j] * (w / divisor);
+            residual(i) = -e * w;
+        }
+        cv::SVD svd(J);
+        if (svd.w.at<double>(6) <= svd.w.at<double>(0) * n * std::numeric_limits<double>::epsilon())
+            return {};
+        svd.backSubst(residual, step);
+        if (!cv::checkRange(step)) return {};
+        h += Matrix(step(0), step(1), step(2), step(1), step(3), step(4), step(5), step(6), 0);
+    }
+    cv::Mat1d sv;
+    cv::SVD::compute(h, sv);
+    if (cv::determinant(h) <= 0 || sv(0) > 10 * sv(2)) return {};
+    h = h * initial;
+    if (!matchesRings(src, h)) return {};
+    return h;
+}
+
+std::optional<Matrix> registerRings(const cv::Mat &src, bool outer, Cancel cancelled) {
+    cv::Mat3b hsv;
+    cv::cvtColor(src, hsv, cv::COLOR_BGR2HSV);
+    int size = std::max(3, cvRound(std::min(src.rows, src.cols) / (outer ? 35. : 45.)) | 1);
+    auto kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, {size, size});
+    std::optional<Matrix> best;
+    for (int band = outer ? 1 : 0; band <= (outer ? 2 : 0); band++) {
+        cv::Mat1b mask(src.size());
+        if (!outer)
+            cv::inRange(hsv, cv::Scalar(14, 65, 125), cv::Scalar(46, 255, 255), mask);
+        else
+            for (int y = 0; y < src.rows; y++)
+                for (int x = 0; x < src.cols; x++)
+                    mask(y, x) = ink(hsv(y, x), band);
+        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
+        if (!outer) cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel);
+        std::vector<std::vector<cv::Point>> contours;
+        cv::findContours(mask, contours, cv::RETR_EXTERNAL,
+                         outer ? cv::CHAIN_APPROX_SIMPLE : cv::CHAIN_APPROX_NONE);
+        std::stable_sort(contours.begin(), contours.end(),
+                         [](auto &a, auto &b) { return cv::contourArea(a) > cv::contourArea(b); });
+        for (int i = 0; i < std::min(int(contours.size()), outer ? 2 : 1); i++) {
+            std::vector<cv::Point> hull;
+            cv::convexHull(contours[i], hull);
+            if (hull.size() < 5 || cv::contourArea(hull) < src.total() * (outer ? .01 : .0025)) continue;
+            auto e = cv::fitEllipse(hull);
+            double x = e.center.x, y = e.center.y, a = e.size.width, b = e.size.height;
+            if (!outer) {
+                double r = (a + b) / .8;
+                if (r > 0 && std::isfinite(r))
+                    return validatedFit(src, Matrix(1 / r, 0, -x / r, 0, 1 / r, -y / r, 0, 0, 1), cancelled);
+                return {};
+            }
+            if (!(x >= 0 && x < src.cols && y >= 0 && y < src.rows && std::min(a, b) >= 1 &&
+                  std::min(a, b) >= .5 * std::max(a, b) && std::isfinite(e.angle)))
+                continue;
+            double theta = e.angle * (CV_PI / 180.), c = std::cos(theta), s = std::sin(theta);
+            double k = (band == 1 ? .8 : 1.2);
+            double u = c * c * k / a + s * s * k / b, v = c * s * (k / a - k / b),
+                   w = s * s * k / a + c * c * k / b;
+            auto found =
+                validatedFit(src, Matrix(u, v, -u * x - v * y, v, w, -v * x - w * y, 0, 0, 1), cancelled);
+            if (!found) continue;
+            if (!best)
+                best = found;
+            else {
+                auto p = (*best * found->inv()) * cv::Vec3d(0, 0, 1);
+                if (std::abs(p[2]) < 1e-8 || std::hypot(p[0], p[1]) > .05 * std::abs(p[2])) return {};
+            }
+        }
+    }
+    return best;
+}

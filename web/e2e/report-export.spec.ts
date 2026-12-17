@@ -70,6 +70,11 @@ test('PNG and paged PDF preview offline without downloading, remain cached and s
   expect(after.achievementLedger.grants.filter((grant: { id: string }) => grant.id === 'APP04')).toHaveLength(1);
   await page.keyboard.press('Escape');
   await page.locator('[data-testid^="report-end-"]').first().click();
+  await expect(page.getByTestId('history-series-previous')).toBeDisabled();
+  await page.getByTestId('history-series-next').click();
+  await expect(page.getByTestId('history-shot-editor')).toContainText('Раунд 1 · серия 2');
+  await page.getByTestId('history-series-previous').click();
+  await expect(page.getByTestId('history-shot-editor')).toContainText('Раунд 1 · серия 1');
   await page.getByTestId('shot-1').click();
   await page.getByTestId('target').click();
   await page.getByTestId('next-end').click();

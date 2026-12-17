@@ -18,7 +18,7 @@ import { CALENDAR_PERIODS, DEFAULT_HISTORY_FILTERS, calendarPeriodRange, filterD
 import type { HistoryFilters } from './diary-history.ts';
 import { compactProgress } from './progress-scoring.ts';
 import { formatAverage } from './preferences.ts';
-import { summarize } from './target.ts';
+import { sameScoringProfile, summarize } from './target.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { statisticVisible } from './statistics-visibility.ts';
 import './journal-tabs.css';
@@ -349,7 +349,7 @@ function ProgressDetails({ totals, wholeSessions, ranks, onOpen }: { totals: Ret
   const visible = (feature: Parameters<typeof statisticVisible>[1]) => statisticVisible(preferences, feature);
   const geometry = totals.geometry.length === 1 ? totals.geometry[0] : undefined;
   const firstConditions = totals.series[0]?.conditions;
-  const mixedProfiles = totals.series.some(series => series.conditions.targetProfileId !== firstConditions?.targetProfileId);
+  const mixedProfiles = !!firstConditions && totals.series.some(series => !sameScoringProfile(series.conditions.targetProfileId, firstConditions.targetProfileId));
   const pct = (value: number | null) => value === null ? '—' : `${formatAverage(value, false)}%`;
   const share = (n: number) => pct(totals.arrows ? n / totals.arrows * 100 : null);
   const distributionView = preferences.statisticsView?.distributionView === 'pie' ? 'pie' : 'mosaic';

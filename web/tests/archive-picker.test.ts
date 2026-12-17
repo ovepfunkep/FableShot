@@ -10,7 +10,7 @@ test('Android archive reader uses actual stream bytes and preserves binary ZIP d
   assert.equal(decodeArchiveRead({ cancelled: true }), null);
 });
 
-test('Android archive reader rejects empty, truncated and oversized bridge results', () => {
+test('Android archive reader rejects empty, truncated and inconsistent bridge results', () => {
   assert.throws(() => decodeArchiveRead({ cancelled: false, bytes: 0, dataBase64: '' }), /содержимое/);
   assert.throws(() => decodeArchiveRead({ cancelled: false, bytes: 3, dataBase64: 'UEs=' }), /не полностью/);
   assert.throws(() => decodeArchiveRead({ cancelled: false, bytes: 77 * 1024 * 1024, dataBase64: '' }), /содержимое/);

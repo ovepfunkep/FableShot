@@ -137,13 +137,18 @@ test('timeline pace uses the arrows of each point, including filtered and whole-
   const mixed = series(22, { conditions: { ...conditions, targetProfileId: 'wa-indoor-full-x-v1' } });
   original.practice.rounds[1].series.push(mixed);
   const groups = buildProgressTimeline([original], preferences);
-  assert.equal(groups.length, 2);
-  const compatible = groups.find(group => group.key === timelineConditionKey(original, partial))!.points[0];
-  assert.deepEqual(compatible.rank, whole.rank);
-  const separate = groups.find(group => group.key === timelineConditionKey(original, mixed))!.points[0];
-  assert.equal(separate.rank?.average, 29 / 3);
-  assert.equal(separate.rank?.entered, 3);
-  assert.equal(buildTrainingHistoryTimeline([original], preferences).points[0].values.rank, null);
+  assert.equal(groups.length, 1);
+  const compatible = groups[0].points[0];
+  assert.equal(compatible.rank?.average, 306 / 35);
+  assert.equal(compatible.rank?.entered, 35);
+  assert.equal(compatible.values.xShare, null);
+  assert.equal(buildTrainingHistoryTimeline([original], preferences).points[0].values.rank, 306 / 35);
+  const selected = filterProgressEntries([original], { ...DEFAULT_PROGRESS_FILTERS,
+    conditionKey: groups[0].key.replace('wa-indoor-outer-v1', 'wa-indoor-full-x-v1') }, '2026-11-12');
+  assert.equal(summarizeProgress(selected).arrows, 35);
+  mixed.conditions = { ...mixed.conditions, targetProfileId: 'wa-indoor-inner-v1' };
+  assert.equal(buildProgressTimeline([original], preferences).length, 2);
+  mixed.conditions = { ...mixed.conditions, targetProfileId: 'wa-indoor-full-x-v1' };
 
   const filtered = filterProgressEntries([original], { ...DEFAULT_PROGRESS_FILTERS, equipmentId: 'kit-2' }, '2026-11-12');
   const [point] = buildProgressTimeline(filtered, preferences)[0].points;

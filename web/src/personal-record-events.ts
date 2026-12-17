@@ -4,7 +4,7 @@ import { confirmedExerciseRanks } from './exercise-rank.ts';
 import type { DiaryEntry } from './persistence.ts';
 import { timelineDate } from './progress-timeline.ts';
 import type { RankCategory } from './sport-ranks.ts';
-import { acceptsDiameter, getTargetProfile, summarize } from './target.ts';
+import { acceptsDiameter, getTargetProfile, scoringProfileId, summarize } from './target.ts';
 
 export type PersonalRecordEvent = {
   id: string;
@@ -73,7 +73,7 @@ export function isPersonalRecordEvent(value: unknown): value is PersonalRecordEv
 
 /** Snapshot equality includes revisions and equipment details, independent of JSON property order. */
 function snapshotKey(conditions: Conditions, arrows: number): string {
-  return JSON.stringify([conditions.distanceMeters, conditions.targetDiameterMm, conditions.targetProfileId,
+  return JSON.stringify([conditions.distanceMeters, conditions.targetDiameterMm, scoringProfileId(conditions.targetProfileId),
     conditions.equipment, arrows], (_key, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.entries(value).sort(([a], [b]) => compareText(a, b)));
@@ -214,7 +214,7 @@ export function personalRecordGroups(entries: readonly DiaryEntry[], stage: Reco
         const scopeInfo = recordScope(display.conditions, scope);
         if (!scopeInfo) continue;
         const { distanceMeters, targetDiameterMm, targetProfileId } = display.conditions;
-        collect(scopeInfo, [distanceMeters, targetDiameterMm, targetProfileId, display.arrows, 'format' in display ? display.format : null], {
+        collect(scopeInfo, [distanceMeters, targetDiameterMm, scoringProfileId(targetProfileId), display.arrows, 'format' in display ? display.format : null], {
           sessionId: entry.id, stageId: 'roundId' in display ? display.roundId : display.seriesId,
           date: display.date, value: display.points, display,
         });

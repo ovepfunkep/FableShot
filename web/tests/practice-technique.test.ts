@@ -15,6 +15,12 @@ test('attaching technique snapshots never starts a series or rewrites shots', ()
   assert.equal(attached.nextId, practice.nextId);
   assert.equal(attached.techniqueUses?.[0].arrowsBefore, 1);
   assert.equal(bindTechnique(attached, selection), attached);
+  const revised = { ...selection, revisionId: 'revision-2' };
+  assert.ok(isTechniqueSelection(revised));
+  assert.equal(isTechniqueSelection({ ...revised, revisionId: '' }), false);
+  const changed = bindTechnique(attached, revised);
+  assert.deepEqual(changed.techniqueUses?.map(use => use.selection.revisionId), [undefined, 'revision-2']);
+  assert.equal(bindTechnique(changed, revised), changed);
   text.title = 'Новая редакция';
   assert.equal(attached.techniqueUses?.[0].selection.payload?.title, 'Моя техника');
   const removed = removeShot(attached, 2, 0);

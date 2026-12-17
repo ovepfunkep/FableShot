@@ -38,6 +38,12 @@ test('empty, nonbinary and oversized exports fail before crossing the bridge', (
   assert.throws(() => documentExportPayload(document({ bytes: [] as unknown as Uint8Array })), /12 МБ/);
 });
 
+test('ZIP backups can cross the former 12 MB document boundary', () => {
+  const bytes = new Uint8Array(MAX_DOCUMENT_BYTES + 1);
+  const payload = documentExportPayload(document({ name: 'backup.zip', mimeType: 'application/zip', bytes }));
+  assert.equal(Buffer.from(payload.dataBase64, 'base64').length, bytes.length);
+});
+
 test('browser dispatches a named Blob download, preserves bytes and releases its URL', async t => {
   let blob: Blob | undefined;
   let revoke: (() => void) | undefined;

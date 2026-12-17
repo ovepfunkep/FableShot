@@ -6,6 +6,15 @@
 }
 .vision-dialog[open] { display: flex; flex-direction: column; }
 .vision-dialog::backdrop { background: rgb(0 0 0 / .55); }
+.vision-guide-body { flex: 1 1 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 16px; padding: 12px 16px 20px; }
+.vision-guide-example { display: block; flex: none; width: min(100%, 360px); height: auto; max-height: 54dvh; }
+.vision-guide-body p { max-width: 360px; margin: 0; color: var(--muted); font-size: .92rem; line-height: 1.5; text-align: center; }
+.vision-guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: min(100%, 380px); }
+.vision-guide-grid .vision-guide-example { width: 100%; max-height: 28dvh; }
+.vision-score-choice { font-size: 1.65rem; min-height: 60px; }
+.vision-extra-score { font-size: 2rem; font-weight: 800; }
+.vision-guide-footer { flex: none; padding: 10px 16px 16px; background: var(--surface); border-top: 1px solid var(--edge); }
+.vision-guide-footer .primary { width: 100%; min-height: 52px; border-radius: 14px; }
 .vision-dialog > .vision-header { flex: none; gap: 8px; padding: 8px 12px; min-height: 56px; }
 .vision-heading { min-width: 0; flex: 1; display: grid; gap: 2px; }
 .vision-heading h1 { margin: 0; font-size: 1.08rem; line-height: 1.2; }
@@ -37,6 +46,7 @@
 .vision-single-label small, .vision-message { font-size: .76rem; color: var(--muted); margin: 0; }
 .vision-message[role=alert] { color: var(--danger, #e59b82); }
 .vision-frame { position: relative; overflow: hidden; background: var(--raised); }
+.vision-frame { touch-action: none; }
 .vision-frame[data-editing] { touch-action: none; cursor: crosshair; }
 .vision-frame img { position: absolute; pointer-events: none; user-select: none; }
 .vision-frame p { padding: 8px 16px; }

@@ -1,6 +1,6 @@
 import { zipSync, strToU8 } from 'fflate';
 import { localFrameUrl } from './adapter.ts';
-import type { VisionResult, FrameObservation, Track, Cam05Resolution } from './contracts.ts';
+import type { VisionResult, FrameObservation, Track, Cam05Resolution, Score06Detail } from './contracts.ts';
 import type { VisionSnapshot } from './commit.ts';
 import type { DraftMark, RejectedPrediction } from './review.ts';
 import type { Diary } from '../persistence.ts';
@@ -165,6 +165,10 @@ export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapsh
       coordinateSource: mark.reviewOrigin ?? (unchanged ? 'prediction' : 'unspecified') };
   });
 }
+function paperDetailCopy({ score, range, nearby, positionUncertain, uncertaintyMm }: Score06Detail) {
+  return { score, range: [range[0], range[1]] as const, nearby, positionUncertain, uncertaintyMm };
+}
+
 function resolutionCopy({ boundAnalysis, boundPreview, fallback, cropTier, lumaSharpness }: Cam05Resolution) {
   const size = (s: Cam05Resolution['boundAnalysis']) => s && { width: s.width, height: s.height };
   return { boundAnalysis: size(boundAnalysis), boundPreview: size(boundPreview), fallback, cropTier, lumaSharpness };
@@ -185,6 +189,11 @@ export function observationCopy(o: FrameObservation): FrameObservation {
     ...(score06 ? { score06: { requestId: score06.requestId, status: score06.status, manualReview: true,
       proposals: score06.proposals.map(({ x, y }) => ({ x, y })),
       pending: score06.pending.map(({ x, y }) => ({ x, y })),
+      ...(score06.details && { registration: score06.registration, balanced: score06.balanced,
+        damageAdjusted: score06.damageAdjusted, details: score06.details.map(paperDetailCopy),
+        pendingDetails: score06.pendingDetails?.map(paperDetailCopy) }),
+      ...(score06.scoreRanges && { scoreRanges: score06.scoreRanges.map(([low, high]) => [low, high] as const) }),
+      ...(score06.additional && { additional: score06.additional.map(({ point: { x, y }, score }) => ({ point: { x, y }, score })) }),
     } } : {}) };
 }
 function trackCopy(t: Track): Track {

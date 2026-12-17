@@ -2,7 +2,7 @@ import { currentSeries } from './practice.ts';
 import type { Practice, Round, Series } from './practice.ts';
 import { RANK_REVISION, roundRank, seriesRank, STAGE_RANK_LABELS } from './sport-ranks.ts';
 import type { RankCategory, StageRank } from './sport-ranks.ts';
-import { summarize } from './target.ts';
+import { sameScoringProfile, summarize } from './target.ts';
 
 export const STAGE_RANK_ENROLLMENT_VERSION = 1;
 
@@ -99,7 +99,7 @@ export function confirmsStageRank(practice: Practice, kind: 'series' | 'round', 
   const sample = kind === 'series' ? round.series.filter(item => item.id === basis.seriesIds[0])
     : round.series.slice(0, basis.seriesIds.length);
   if (sample.length !== basis.seriesIds.length || sample.some((series, index) => series.id !== basis.seriesIds[index] ||
-    series.conditions.targetProfileId !== basis.target || series.conditions.targetDiameterMm !== basis.diameter ||
+    !sameScoringProfile(series.conditions.targetProfileId, basis.target) || series.conditions.targetDiameterMm !== basis.diameter ||
     series.conditions.distanceMeters !== basis.distance || series.conditions.equipment?.bow.category !== basis.bow || !full(series))) return false;
   if (kind === 'round' && !fullRound(practice, sample)) return false;
   const shots = sample.flatMap(series => series.shots);

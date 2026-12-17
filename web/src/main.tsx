@@ -1,5 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { GalleryScreen, GallerySettings, GalleryGuide, PhotoHeart, PhotoViewSwitch } from './Gallery.tsx';
+import { galleryEnabled, autoDeleteEnabled, cleanGallery, finalizeGallery, togglePhotoLike } from './gallery.ts';
 import { AndroidUpdateCard } from './AndroidUpdateCard.tsx';
 import { useAndroidUpdates } from './android-updates.ts';
 import { createRoot } from 'react-dom/client';
@@ -146,6 +148,7 @@ function App() {
   const { settings: techniqueSettings } = useTechniqueSettings();
   const visionAccess = useVisionAccess();
   const [visionReview, setVisionReview] = useState<VisionSnapshot | null>(null);
+  const [photoViewKey, setPhotoViewKey] = useState<string | null>(null);
   const googleAccount = useSyncExternalStore(subscribeDriveBackup, driveBackupState).account;
   const displayName = preferences.displayName || googleAccount?.name;
   const [state, setState] = useState(initialDiary);
@@ -292,6 +295,7 @@ function App() {
         achievementLedger: { ...next.achievementLedger, grants: next.achievementLedger.grants.map(grant =>
           known.has(`${grant.id}:${grant.scope}`) ? grant : { ...grant, noticeMoment,
             ...(!showAchievementNotices ? { notifiedAt: new Date().toISOString() } : {}) }) } };
+      next = finalizeGallery(previous, next, preferences);
       await saveDiary(next, previous);
       void syncVisionDiary(next, previous);
       diaryRef.current = next;
@@ -506,12 +510,33 @@ function App() {
     setPage('editor');
   }
 
+  async function stepSeriesEditor(direction: -1 | 1) {
+    const target = editorSeriesIds[editorPosition + direction];
+    if (target === undefined || pendingShot || !await saveEdit()) return;
+    setSelection(target);
+    setEdit(null);
+  }
+
   function closeSeriesEditor() {
     setSelection(editorReturnSelection.current);
     setPage('report');
   }
 
   const entries = state.diary?.entries ?? [];
+  const showGallery = galleryEnabled(preferences);
+  const deleteGalleryAutomatically = autoDeleteEnabled(preferences);
+  useEffect(() => {
+    if (!showGallery || !deleteGalleryAutomatically || !preferencesReadable || demoMode) return;
+    const clean = () => { if (document.visibilityState === 'visible') void writeDiary(diary => cleanGallery(diary, Date.now())); };
+    clean();
+    const timer = window.setInterval(clean, 60 * 60 * 1000);
+    document.addEventListener('visibilitychange', clean);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', clean); };
+  }, [showGallery, deleteGalleryAutomatically, preferencesReadable]);
+  useEffect(() => { if (!showGallery && tab === 'gallery') setTab('history'); }, [showGallery, tab]);
+  function likePhoto(id: string, seriesId: number) {
+    void writeDiary(diary => togglePhotoLike(diary, id, seriesId));
+  }
   const tournaments = state.diary?.tournaments ?? [];
   const entry = entries.find(item => item.id === sessionId);
   const fatigue = useFatigueSession(entry?.id ?? null);
@@ -739,6 +764,9 @@ function App() {
   const screenError = useKeepScreenOn(!completed && !!entry && page === 'training');
   const editing = edit?.seriesId === series.id ? edit : null;
   const seriesEditor = page === 'editor';
+  const editorPhoto = showGallery && seriesEditor ? entry?.galleryPhotos?.find(photo => photo.seriesId === series.id) : undefined;
+  const editorPhotoKey = sessionId + ':' + series.id;
+  const editorShowsPhoto = !!editorPhoto && photoViewKey === editorPhotoKey && !editing;
   const dirty = editing !== null && JSON.stringify(editing.shot) !== JSON.stringify(series.shots[editing.index]);
   const arrowCount = series.conditions.equipment?.arrows.numberedCount ?? 0;
   const numbering = arrowCount > 0 && (practice.numberedArrows ?? true);
@@ -802,6 +830,8 @@ function App() {
   const allSeries = practice.rounds.flatMap(item => item.series);
   const seriesIds = allSeries.map(end => end.id);
   const position = seriesIds.indexOf(series.id);
+  const editorSeriesIds = allSeries.filter(end => end.shots.length || end.id === series.id).map(end => end.id);
+  const editorPosition = editorSeriesIds.indexOf(series.id);
   const previousVolume = !seriesEditor && !past && !completed ? allSeries[position - 1]?.shots.length ?? 0 : 0;
   const hasHits = practice.rounds.some(item => item.series.some(end => end.shots.length));
   const nextIsRound = !editing && !seriesEditor && !completed && !past && roundFull;
@@ -1267,7 +1297,7 @@ function App() {
       {targetGuide && <TargetGuide kind={targetGuide} onClose={() => setTargetGuide(null)} />}</>;
   }
 
-  if (page === 'journal') return <JournalShell tab={tab} onTab={setTab} onSettings={() => setPage('settings')}
+  if (page === 'journal') return <JournalShell tab={tab} galleryAvailable={showGallery} onTab={setTab} onSettings={() => setPage('settings')}
     displayName={displayName} avatar={googleAccount?.picture} onProfile={() => { setRankProfileOrigin(null); setPage('profile'); }}>
     {offlineLabel}
     {error}
@@ -1303,6 +1333,8 @@ function App() {
     </BottomSheet>}
     {tab === 'progress' && <JournalProgress entries={recent} tournaments={tournaments} onOpen={openSaved} onPractice={() => setTab('home')} view={progressView} onView={setProgressView} />}
     {tab === 'equipment' && <EquipmentCatalog history={recent} />}
+    {tab === 'gallery' && showGallery && <GalleryScreen entries={entries} onLike={likePhoto}
+      onOpen={(item,id) => { setReportBack('journal'); setReportTrail([]); selectEntry(item,'report'); openSeriesEditor(id); setPhotoViewKey(item.id+':'+id); }} />}
     {!demoMode && releaseNotes}
     {notice}
   </JournalShell>;
@@ -1413,6 +1445,7 @@ function App() {
       <StatisticsSettings />
     </>}
     data={<>
+      <GallerySettings entries={entries} onClean={() => writeDiary(diary => cleanGallery(diary,Date.now(),true))}/>
       <div className="settings-actions">
         {!demoMode && <SettingsAction icon="archive" data-testid="settings-archive" onClick={() => { setArchiveBack('settings'); setPage('archive'); }}>Резервная копия</SettingsAction>}
         <SettingsAction icon="download" data-testid="settings-mytargets" aria-haspopup="dialog" onClick={() => setMyTargetsOpen(true)}>Импорт MyTargets</SettingsAction>
@@ -1549,7 +1582,7 @@ function App() {
         if (!membership || membership.roomId !== roomJournal.roomId) throw new Error('Приглашение недоступно.');
         return refreshRoomHistory(entry.id, membership, true);
       } : undefined} />}
-    <ReportOverview key={sessionId} practice={practice} entries={entries} entryId={sessionId} tournaments={tournaments} onBack={leaveReport} onSelectSeries={openSeriesEditor}
+    <ReportOverview key={sessionId} practice={practice} entries={entries} entryId={sessionId} tournaments={tournaments} onBack={leaveReport} onSelectSeries={openSeriesEditor} onLikePhoto={likePhoto}
       fatigueSeriesId={fatigue?.event?.seriesId}
       navigation={(reportIndex >= 0 && recent.length > 1) || reportPosition.current?.id === sessionId ? {
         previous: reportIndex >= 0 ? recent[reportIndex + 1]?.id : undefined, next: reportIndex >= 0 ? recent[reportIndex - 1]?.id : undefined,
@@ -1601,6 +1634,8 @@ function App() {
     {notesWindow}
     {notice}
     {rankWindow}
+    {showGallery && !preferences.galleryGuideSeen && entry?.practice.savedAt && entry.galleryPhotos?.some(photo => photo.liked) && !notice &&
+      <GalleryGuide onClose={() => void patchPreferences({galleryGuideSeen:true})}/>}
   </>;
 
   const numberTarget = pendingShot ?? (numberEditOpen ? editing : null);
@@ -1617,9 +1652,15 @@ function App() {
     }}>
         <Icon name={editing ? 'delete' : completed ? 'back' : 'close'} />
       </button>
-      {seriesEditor ? <div className="series-editor-heading">
-        <h1>{editing ? `Стрела ${editing.index + 1}` : 'Редактор серии'}</h1>
-        <span>Раунд {practice.rounds.indexOf(round) + 1} · серия {round.series.indexOf(series) + 1}</span>
+      {seriesEditor ? <div className="series-editor-navigation">
+        <button type="button" className="icon-button" aria-label="Предыдущая серия" data-testid="history-series-previous"
+          disabled={editorPosition <= 0 || !!pendingShot} onClick={() => void stepSeriesEditor(-1)}><Icon name="left" /></button>
+        <div className="series-editor-heading">
+          <h1>{editing ? `Стрела ${editing.index + 1}` : 'Редактор серии'}</h1>
+          <span>Раунд {practice.rounds.indexOf(round) + 1} · серия {round.series.indexOf(series) + 1}</span>
+        </div>
+        <button type="button" className="icon-button" aria-label="Следующая серия" data-testid="history-series-next"
+          disabled={editorPosition >= editorSeriesIds.length - 1 || !!pendingShot} onClick={() => void stepSeriesEditor(1)}><Icon name="right" /></button>
       </div> : <div className="series-editor-heading">
         {achievementNotice || <h1>{editing ? `Стрела ${editing.index + 1}` : 'Тренировка'}</h1>}
         {roomJournal && <output className="room-sync-status" aria-live="polite" data-testid="room-sync-status">
@@ -1661,7 +1702,8 @@ function App() {
     {lensSettingsOpen && <BottomSheet title="Лупа" onClose={() => setLensSettingsOpen(false)} tag="training-lens-settings">
       <LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} lensShaftGuide={practice.lensShaftGuide} />} />
     </BottomSheet>}
-    <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
+    {editorPhoto && <div className="gallery-editor-controls"><PhotoViewSwitch photo={editorShowsPhoto} onPhoto={value => { if (!value) setPhotoViewKey(null); else void saveEdit().then(saved => { if(saved) {setEdit(null);setPhotoViewKey(editorPhotoKey);} }); }}/><PhotoHeart liked={editorPhoto.liked} onClick={() => sessionId && likePhoto(sessionId,series.id)}/></div>}
+    {editorShowsPhoto ? <img className="gallery-editor-photo" src={editorPhoto!.jpeg} alt="Фотография мишени"/> : <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
       onOpenLensSettings={() => setLensSettingsOpen(true)}
       realArrowDiameter={targetSpec.shaftDiameterMm} lensShaftGuide={practice.lensShaftGuide}
       zoomScope={seriesEditor ? 'editor' : 'training'}
@@ -1675,7 +1717,7 @@ function App() {
       accessory={!seriesEditor && !completed && !past && entry && <TechniqueFocusOverlay selection={technique} showFocus={practiceUi.showFocus}
         onOpen={async () => { if (await saveEdit()) { setFocusDirect(true); setTechniqueOpen(true); } }}
         onNote={async () => { if (await saveEdit()) { setQuickNote(true); setNotesScope({ seriesId: series.id }); } }} />}
-      onBlockedTap={suggestRound ? pulseNextRound : undefined} />
+      onBlockedTap={suggestRound ? pulseNextRound : undefined} />}
     {error}
     <TrainingFooter mainText={visionContext ? "Сканировать" : mainText} newRound={!visionContext && nextIsRound} showPrevious={!seriesEditor}
       onPrevious={!seriesEditor && !editing && !pendingShot && position > 0 ? () => showSeries(seriesIds[position - 1]) : undefined}
@@ -1691,11 +1733,12 @@ function App() {
       undoEnabled={!pendingShot && (seriesEditor ? dirty : editing !== null || (!completed && !past && shots.length > 0))} onUndo={undo} />
     {visionAccess && visibleVision && <HitReview access={visionAccess} snapshot={visibleVision} onClose={() => setVisionReview(null)}
       onDiscard={(marks, rejected) => { if (visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks, rejected, 'abandoned'); }}
-      onSave={async (marks, active, rejected) => {
-        const result = await commitVisionReview(visibleVision, marks, writeDiary, () => diaryRef.current, active);
+      onSave={async (marks, active, rejected, photo, photoFailed) => {
+        const result = await commitVisionReview(visibleVision, marks, writeDiary, () => diaryRef.current, active, showGallery && !demoMode ? photo : undefined);
         if (result === 'saved') {
           if (visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks, rejected);
           if (preferences.haptics) performTrainingHaptic();
+          if (photoFailed) setState(previous => ({...previous,error:'Попадания записаны, но фото сохранить не удалось.'}));
         }
         return result;
       }} />}

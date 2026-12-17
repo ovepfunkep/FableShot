@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FableShot — версии техники · прототип</title>
+<style>
+*{box-sizing:border-box} :root{font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark;--bg:#101610;--surface:#192219;--raised:#222e22;--edge:#354435;--text:#e8f0e5;--muted:#a0b09e;--accent:#b4ed91;--on:#19320c;--diff:#e2bf8b;--outer:#0a100b}
+html[data-theme=light]{color-scheme:light;--bg:#f4f7f0;--surface:#fff;--raised:#e8efe2;--edge:#cdd8c7;--text:#20301d;--muted:#5e705b;--accent:#416e2c;--on:#fff;--diff:#795627;--outer:#e3eae0}
+body{margin:0;background:var(--outer);color:var(--text);min-height:100dvh} button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;touch-action:manipulation}button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}button:disabled{opacity:.42;cursor:default}
+.shell{width:min(100%,550px);min-height:100dvh;height:100dvh;margin:auto;background:var(--bg);display:flex;flex-direction:column;position:relative}
+header{height:64px;flex:none;display:flex;align-items:center;padding:0 12px;gap:4px}header h1{font-size:21px;font-weight:720;letter-spacing:-.4px;margin:0;flex:1}
+.icon{display:grid;place-items:center;min-width:44px;width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--muted);padding:0}.icon:hover{background:var(--raised);color:var(--text)} svg{width:21px;height:21px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+main{flex:1;min-height:0;overflow:auto;padding:8px 16px 24px;overscroll-behavior:contain}
+.eyebrow{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px;margin:0 0 6px}
+.eyebrow .dot{width:6px;height:6px;background:var(--accent);border-radius:50%}
+.title-row{display:flex;align-items:center;gap:8px;justify-content:space-between;margin:0 0 20px}
+h2{font-size:25px;line-height:1.22;letter-spacing:-.6px;margin:0;font-weight:740}h3{margin:0;font-size:16px;line-height:1.4}p{margin:0}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:650;min-height:36px;border:1px solid var(--edge);border-radius:10px;padding:5px 11px;background:transparent;white-space:nowrap}.chip svg{width:16px;height:16px}
+.phase{margin:0 0 20px}.phase-title{font-size:14px;font-weight:700;color:var(--muted);margin:0 0 7px;display:flex;align-items:center;gap:8px}.phase-title span{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:650}
+.step{display:flex;align-items:flex-start;gap:9px;background:var(--surface);border:1px solid var(--edge);border-radius:12px;padding:11px 12px;margin:5px 0;position:relative}
+.step .number{font-size:12px;color:var(--muted);min-width:26px;margin-top:2px;font-variant-numeric:tabular-nums}
+.step .body{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+.step textarea{display:block;min-width:0;width:100%;border:0;resize:none;background:transparent;padding:0;min-height:44px;field-sizing:content;line-height:1.45}
+.step:focus-within{border-color:var(--accent)}.step.changed{border-color:color-mix(in srgb,var(--accent) 45%,var(--edge))}.step.changed:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--accent)}
+.small{font-size:12px;color:var(--muted)}.save-status{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;min-height:21px}.save-status svg{width:15px;height:15px;color:var(--accent)}
+footer{flex:none;padding:10px 16px max(14px,env(safe-area-inset-bottom));display:grid;gap:8px;border-top:1px solid var(--edge);background:var(--bg)}
+.primary{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--accent);color:var(--on);border:0;min-height:48px;border-radius:14px;font-weight:750;width:100%;padding:10px 14px}
+.text-button{min-height:44px;border:0;background:none;color:var(--accent);font-weight:650;padding:8px 0}
+.resume{background:var(--surface);border:1px solid var(--edge);border-radius:12px;padding:12px;margin-bottom:16px;display:flex;gap:10px;align-items:center}.resume>div{flex:1}.resume strong{display:block;font-size:14px}.resume button{color:var(--accent);border:0;background:transparent;min-height:44px;font-weight:650}
+.history{display:grid;gap:9px}.version-card{border:1px solid var(--edge);border-radius:14px;background:var(--surface);overflow:hidden}.version-card.current{border-color:color-mix(in srgb,var(--accent) 45%,var(--edge))}
+.version-top{display:flex;gap:10px;align-items:center;min-height:70px;padding:12px}.version-tag{display:grid;place-items:center;width:37px;height:37px;border:1px solid var(--edge);border-radius:11px;font-weight:750;flex:none}.current .version-tag{color:var(--accent);background:var(--raised)}
+.version-heading{flex:1;min-width:0}.version-heading strong{font-size:15px}.version-heading p{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.current-label{font-size:11px;color:var(--accent);margin-left:7px;white-space:nowrap}
+.history-toggle{width:100%;border:0;border-top:1px solid var(--edge);background:transparent;padding:9px 13px;min-height:44px;display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px}
+.history-toggle svg{width:17px;height:17px}.history-toggle[aria-expanded=true] svg{transform:rotate(180deg)}.revisions{padding:0 12px 8px;display:grid;gap:0}.revision{border:0;background:transparent;display:flex;align-items:center;gap:10px;text-align:left;width:100%;min-height:56px;padding:9px 0}.revision+.revision{border-top:1px solid var(--edge)}.revision .meta{flex:1;min-width:0}.revision strong{display:block;font-size:14px;font-weight:600;overflow-wrap:anywhere}.revision small{font-size:12px;color:var(--muted)}.revision svg{width:17px;color:var(--muted)}.revision-dot{width:7px;height:7px;flex:none;border:1px solid var(--muted);border-radius:50%}
+.diff{display:grid;gap:12px;margin-top:18px}.diff-item{border:1px solid var(--edge);border-radius:12px;overflow:hidden}.diff-item h3{padding:10px 12px;color:var(--muted);font-size:13px;background:var(--surface)}.diff-line{padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;display:flex;gap:8px}.diff-line span{font-weight:700;flex:none}.diff-line.before{color:var(--diff);background:color-mix(in srgb,var(--diff) 7%,var(--bg))}.diff-line.after{color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--bg))}
+dialog{width:min(100%,550px);max-width:100%;max-height:85dvh;margin:auto auto 0;border:1px solid var(--edge);border-bottom:0;border-radius:22px 22px 0 0;background:var(--surface);color:var(--text);padding:0 16px max(18px,env(safe-area-inset-bottom));overflow:auto}dialog::backdrop{background:#0008}.handle{width:38px;height:4px;border-radius:4px;background:var(--muted);opacity:.5;margin:10px auto 16px}.sheet-head{font-size:21px;margin:0 0 5px;line-height:1.3}.sheet-hint{font-size:13px;color:var(--muted);margin-bottom:16px}
+.choice{display:flex;align-items:center;text-align:left;gap:12px;border:1px solid var(--edge);background:var(--bg);border-radius:13px;padding:14px 12px;width:100%;min-height:72px;margin-top:8px}.choice.current-choice{border-color:color-mix(in srgb,var(--accent) 65%,var(--edge))}.choice>svg:first-child{color:var(--accent)}.choice>div{flex:1;min-width:0}.choice strong{display:block;font-size:15px}.choice small{display:block;font-size:12px;color:var(--muted);margin-top:3px}.choice .chev{width:16px;color:var(--muted)}
+.prototype-note{font-size:11px;color:var(--muted);text-align:center;padding:10px 0 0;opacity:.8}
+[hidden]{display:none!important}@media(max-width:350px){header{padding:0 6px}header h1{font-size:19px}main{padding-inline:12px}footer{padding-inline:12px}h2{font-size:22px}.chip{padding-inline:8px}.choice{gap:9px;padding-inline:10px}.current-label{display:block;margin-left:0}}
+@media(prefers-reduced-motion:no-preference){dialog[open]{animation:appear .17s ease-out}@keyframes appear{from{transform:translateY(12px);opacity:.7}to{transform:none;opacity:1}}}
+
+/* Active technique first, management one level deeper. */
+header .icon#collection{color:var(--text)}
+.reader-meta{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;gap:12px}
+.reader-meta .small{overflow-wrap:anywhere}
+.reader-title{margin-bottom:5px}
+.reader-title h2{flex:1}
+.reader-phase{margin:0 0 17px}
+.reader-phase .step{margin:0;background:transparent;border:0;border-radius:0;padding:5px 0}
+.reader-phase .phase-title{margin:0 0 6px;font-size:15px;color:var(--text)}
+.reader-phase .phase-title span{width:24px;color:var(--accent);font-size:13px}
+.reader-phase .step .number{min-width:24px}
+.reader-phase .step .body{font-size:15px}
+.reader-phase+.reader-phase{border-top:1px solid var(--edge);padding-top:15px}
+.draft-flag{display:flex;align-items:center;gap:7px;min-height:22px;font-size:12px;color:var(--muted)}
+.draft-flag svg{width:15px;color:var(--accent)}
+.collection-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0 14px}
+.collection-head h2{font-size:23px}
+.collection-card{display:flex;align-items:center;gap:4px;padding:6px 8px;background:var(--surface);border:1px solid var(--edge);border-radius:14px;margin-bottom:8px}
+.collection-card.is-active{border-color:color-mix(in srgb,var(--accent) 45%,var(--edge))}
+.collection-open{display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:left;border:0;background:none;padding:10px 4px;min-height:64px}
+.collection-open>div{flex:1;min-width:0;overflow-wrap:anywhere}.collection-open strong{font-size:15px;display:block}.collection-open small{font-size:12px;color:var(--muted);display:block;margin-top:3px}
+.collection-open svg{color:var(--accent)}
+.section-label{font-size:12px;font-weight:650;color:var(--muted);margin:18px 0 8px}
+.archive-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:10px;border:0;background:none;color:var(--muted);padding:10px 4px;min-height:44px}
+.archive-toggle svg{width:16px}
+.sheet-form{display:grid;gap:10px;margin-top:14px}.sheet-form label{display:grid;gap:4px;font-size:13px;color:var(--muted)}.sheet-form input,.sheet-form textarea{width:100%;background:var(--bg);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;color:var(--text)}.sheet-form textarea{resize:vertical;min-height:96px}.sheet-form .primary{margin-top:4px}
+.empty-state{padding:42px 12px;text-align:center}.empty-state h2{font-size:22px;margin-bottom:8px}.empty-state p{color:var(--muted);font-size:14px}
+.manage-name{font-size:14px;font-weight:650}
+@media(max-width:350px){.reader-title h2{font-size:21px}.reader-phase .step .body{font-size:14px}.collection-head h2{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="shell">
+<header><button class="icon" id="back" aria-label="Назад"></button><h1 id="heading">Моя техника</h1><button class="icon" id="collection" aria-label="Все техники"></button><button class="icon" id="theme" aria-label="Сменить тему"></button></header>
+<main id="content"></main><footer id="footer"></footer>
+</div>
+<dialog id="sheet" aria-labelledby="sheetTitle"><div class="handle" id="handle"></div><h2 class="sheet-head" id="sheetTitle">Как сохранить?</h2><p class="sheet-hint" id="sheetHint"></p><div id="choices"></div></dialog>
+<script>
+
+const icons={back:'<path d="m15 18-6-6 6-6"/><path d="M9 12h12"/>',history:'<path d="M3 12a9 9 0 1 1 3 6.7M3 5v7h7"/><path d="M12 7v5l3 2"/>',edit:'<path d="m14 5 5 5M4 20l5-1 11-11a2 2 0 0 0-5-5L4 14z"/>',check:'<path d="m5 12 4 4L19 6"/>',chev:'<path d="m9 18 6-6-6-6"/>',down:'<path d="m6 9 6 6 6-6"/>',save:'<path d="M5 4h12l3 3v13H4V4z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/>',branch:'<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10M6 14c7 0 12-2 12-6"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',moon:'<path d="M20 15a9 9 0 1 1-11-11 7 7 0 0 0 11 11z"/>'};
+Object.assign(icons,{collection:'<rect x="4" y="5" width="13" height="15" rx="2"/><path d="M8 5V3h11a2 2 0 0 1 2 2v12h-4M7 10h7M7 14h7"/>',plus:'<path d="M12 5v14M5 12h14"/>',more:'<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',archive:'<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M3 4h18v4H3zM10 12h4"/>',star:'<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z"/>',import:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>'});
+const svg=n=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[n]+'</svg>';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const base=['Расслабить плечи, поставить корпус.','Почувствовать упор в лучной руке.','Выполнить выпуск без активного движения пальцев.'];
+const earlier=['Установить корпус.','Натянуть лук.','Плавно отпустить тетиву.'];
+const refined=[base[0],'Опустить левое плечо, почувствовать упор в лучной руке.',base[2]];
+const seed={memos:[{id:'sample',title:'Алгоритм выстрела',context:'Классический лук',archived:false,versions:[{n:1,entries:[{date:'2026-12-01T10:00:00',label:'Первый алгоритм',text:earlier}]},{n:2,entries:[{date:'2026-12-07T10:00:00',label:'Упор лучной руки',text:base}]},{n:3,entries:[{date:'2026-12-12T10:00:00',label:'Новый подход к плечу',text:base},{date:'2026-12-13T10:00:00',label:'Уточнение натяжения',text:refined}]}],draft:[...refined.slice(0,2),'Расслабить пальцы движением лопатки.']}],active:'sample',primary:'sample',screen:'read',theme:'dark'};
+const key='fableshot.technique-versions.prototype.v2';
+let data=structuredClone(seed),expanded=new Set(),shown=null,returnScreen='read',collectionReturn='read',archiveOpen=false,sheetMode='',menuId=null;
+try{const saved=JSON.parse(localStorage.getItem(key)||'null');if(saved&&Array.isArray(saved.memos)&&saved.memos.every(m=>Array.isArray(m.draft)&&m.draft.length===3&&Array.isArray(m.versions)))data=saved}catch{}
+if(!['read','edit'].includes(data.screen))data.screen='read';
+const $=id=>document.getElementById(id), active=()=>data.memos.find(m=>m.id===data.active&&!m.archived),last=()=>active()?.versions.at(-1),payload=v=>v?.entries.at(-1).text??['','',''],changed=()=>!!active()&&active().draft.some((s,i)=>s!==payload(last())[i]),count=()=>active()?.draft.filter((s,i)=>s!==payload(last())[i]).length??0;
+const titles=['Подготовка','Натяжение','Выпуск'];
+const date=s=>new Date(s).toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
+const stamp=s=>date(s)+' · '+new Date(s).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+function normalize(){const live=data.memos.filter(m=>!m.archived);if(!live.some(m=>m.id===data.primary))data.primary=live[0]?.id??null;if(!active())data.active=data.primary;if(!active()&&data.screen==='edit')data.screen='read'}
+function persist(){try{localStorage.setItem(key,JSON.stringify(data))}catch{}}
+function button(label,id,cls='primary',icon=''){return '<button class="'+cls+'" id="'+id+'">'+(icon?svg(icon):'')+esc(label)+'</button>'}
+function go(screen){data.screen=screen;persist();render()}
+function readScreen(){const m=active(),v=last();if(!m)return '<div class="empty-state"><h2>Моя техника</h2><p>Создай первую памятку для работы на тренировках.</p></div>';return '<div class="title-row reader-title"><h2>'+esc(m.title)+'</h2>'+(v?'<button class="chip" id="version-chip" aria-label="История версий">v'+v.n+svg('down')+'</button>':'<span class="chip">Черновик</span>')+'</div><div class="reader-meta"><span class="small">'+esc(m.context||'Памятка')+(m.id===data.primary&&data.memos.filter(x=>!x.archived).length>1?' · Основная':'')+'</span>'+(v?'<span class="small">Обновлено '+date(v.entries.at(-1).date)+'</span>':'')+'</div>'+(v?phases(payload(v),false):'<div class="empty-state"><p>Первая версия ещё не сохранена.</p></div>')}
+function phases(values,edit){return values.map((value,i)=>'<section class="phase '+(!edit?'reader-phase':'')+'"><h3 class="phase-title"><span>'+(i+1)+'</span>'+titles[i]+'</h3><div class="step '+(edit&&value!==payload(last())[i]?'changed':'')+'"><span class="number">'+(i+1)+'.1</span><div class="body">'+(edit?'<textarea rows="2" data-field="'+i+'" aria-label="'+titles[i]+'" placeholder="Добавить пункт">'+esc(value)+'</textarea>':esc(value||'—'))+'</div></div></section>').join('')}
+function editScreen(){const m=active();return '<div class="title-row"><h2>'+esc(m.title)+'</h2><span class="chip">'+(last()?'v'+last().n:'Черновик')+'</span></div>'+phases(m.draft,true)}
+function historyScreen(){return '<div class="title-row"><h2>История версий</h2></div><div class="history">'+[...active().versions].reverse().map(v=>{const current=v===last(),open=expanded.has(v.n),n=v.entries.length-1;return '<article class="version-card '+(current?'current':'')+'"><div class="version-top"><span class="version-tag">v'+v.n+'</span><div class="version-heading"><strong>Версия '+v.n+'</strong>'+(current?'<span class="current-label">Текущая</span>':'')+'<p>'+esc(v.entries[0].label)+' · '+date(v.entries[0].date)+'</p></div><button class="icon" data-open-version="'+v.n+'" aria-label="Открыть версию '+v.n+'">'+svg('chev')+'</button></div>'+(n?'<button class="history-toggle" data-expand="'+v.n+'" aria-expanded="'+open+'">Изменения · '+n+svg('down')+'</button>':'')+(open&&n?'<div class="revisions">'+[...v.entries].reverse().map((entry,i)=>'<button class="revision" data-revision="'+v.n+':'+(v.entries.length-1-i)+'"><span class="revision-dot"></span><span class="meta"><strong>'+esc(entry.label)+'</strong><small>'+stamp(entry.date)+'</small></span>'+svg('chev')+'</button>').join('')+'</div>':'')+'</article>'}).join('')+'</div>'}
+function snapshotScreen(){const v=active().versions.find(x=>x.n===shown.n),entry=v.entries[shown.r],prev=shown.r>0?v.entries[shown.r-1].text:null;return '<div class="eyebrow">Версия '+v.n+' · '+stamp(entry.date)+'</div><div class="title-row"><h2>'+esc(entry.label)+'</h2></div>'+(prev?'<div class="diff">'+entry.text.map((s,i)=>s===prev[i]?'':'<section class="diff-item"><h3>'+titles[i]+'</h3><div class="diff-line before"><span>−</span>'+esc(prev[i])+'</div><div class="diff-line after"><span>+</span>'+esc(s)+'</div></section>').join('')+'</div>':'')+'<h3 style="margin:22px 0 10px">Снимок техники</h3>'+phases(entry.text,false)}
+function collectionCard(m){const v=m.versions.at(-1),primary=m.id===data.primary,selected=m.id===data.active;return '<article class="collection-card '+(selected&&!m.archived?'is-active':'')+'"><button class="collection-open" data-memo="'+esc(m.id)+'" '+(m.archived?'disabled':'')+'>'+svg(primary?'star':'collection')+'<div><strong>'+esc(m.title)+'</strong><small>'+esc(m.context||'Памятка')+' · '+(v?'v'+v.n:'Черновик')+(primary?' · Основная':'')+'</small></div>'+(selected&&!m.archived?svg('check'):'')+'</button><button class="icon" data-memo-menu="'+esc(m.id)+'" aria-label="Действия: '+esc(m.title)+'">'+svg('more')+'</button></article>'}
+function collectionScreen(){const live=data.memos.filter(m=>!m.archived).sort((a,b)=>Number(b.id===data.primary)-Number(a.id===data.primary)),archived=data.memos.filter(m=>m.archived);return '<div class="collection-head"><h2>Все техники</h2><button class="icon" id="add-memo" aria-label="Добавить технику">'+svg('plus')+'</button></div>'+live.map(collectionCard).join('')+(!live.length?'<p class="small">Нет активных памяток</p>':'')+(archived.length?'<button class="archive-toggle" id="archive-toggle" aria-expanded="'+archiveOpen+'">Архив · '+archived.length+svg('down')+'</button>'+(archiveOpen?archived.map(collectionCard).join(''):''):'')}
+function render(){normalize();document.documentElement.dataset.theme=data.theme;$('back').innerHTML=svg('back');$('collection').innerHTML=svg('collection');$('theme').innerHTML=svg(data.theme==='dark'?'sun':'moon');$('back').style.visibility=data.screen==='read'?'hidden':'visible';$('collection').hidden=data.screen!=='read';$('heading').textContent=data.screen==='edit'?'Редактирование':data.screen==='snapshot'?'Изменение':data.screen==='collection'?'Памятки':'Моя техника';$('content').innerHTML=({read:readScreen,edit:editScreen,history:historyScreen,snapshot:snapshotScreen,collection:collectionScreen}[data.screen]||readScreen)();$('content').scrollTop=0;const f=$('footer');f.hidden=!['read','edit'].includes(data.screen);
+if(data.screen==='edit'){f.innerHTML='<div class="save-status" role="status" id="status">'+svg('check')+'<span>Черновик сохранён автоматически</span></div>'+button('Сохранить','save');$('save').disabled=!changed()}
+else if(data.screen==='read'){f.innerHTML=active()?(changed()?'<div class="draft-flag">'+svg('edit')+'Есть несохранённые в версию изменения</div>':'')+button(changed()||!last()?'Продолжить редактирование':'Редактировать','edit','primary','edit'):button('Создать технику','create-empty','primary','plus')}
+}
+function updateInput(e){const field=e.target.closest('[data-field]');if(!field||!active())return;const i=Number(field.dataset.field);active().draft[i]=field.value;persist();field.closest('.step').classList.toggle('changed',field.value!==payload(last())[i]);$('save').disabled=!changed()}
+function openHistory(){if(!last())return;returnScreen=data.screen;expanded=new Set([last().n]);go('history')}
+function showSheet(mode,title,hint,choices){sheetMode=mode;$('sheetTitle').textContent=title;$('sheetHint').textContent=hint;$('sheetHint').hidden=!hint;$('choices').innerHTML=choices;if(!$('sheet').open)$('sheet').showModal()}
+function choice(id,icon,title,sub,primary=false){return '<button class="choice '+(primary?'current-choice':'')+'" id="'+id+'">'+svg(icon)+'<div><strong>'+esc(title)+'</strong>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</div><span class="chev">'+svg('chev')+'</span></button>'}
+function openSave(){if(!changed())return;const v=last();showSheet('save','Как сохранить?','Изменено пунктов: '+count(),(v?choice('save-current','save','Обновить версию '+v.n,'Уточнение текущей техники',true):'')+choice('save-new','branch','Создать версию '+((v?.n??0)+1),v?'Новый этап развития техники':'Первая сохранённая редакция',!v))}
+function commit(newVersion){if(!changed()){$('sheet').close();return}const m=active(),v=last(),changes=m.draft.map((s,i)=>s!==payload(v)[i]?titles[i]:null).filter(Boolean);const e={date:new Date().toISOString(),label:!v?'Первая редакция':changes.length===1?'Уточнение: '+changes[0].toLowerCase():'Изменено пунктов: '+changes.length,text:[...m.draft]};if(newVersion||!v)m.versions.push({n:(v?.n??0)+1,entries:[e]});else v.entries.push(e);$('sheet').close();go('read')}
+function openCollection(){collectionReturn=data.screen;go('collection')}
+function openCreate(){showSheet('add','Добавить технику','',choice('new-memo','plus','Создать памятку','Начать с пустого алгоритма')+choice('import-memo','import','Импортировать текст','Добавить готовый алгоритм'))}
+function createForm(importing){showSheet('create',importing?'Импорт техники':'Новая техника','', '<form id="memo-form" class="sheet-form"><label>Название<input name="title" maxlength="100" required placeholder="Например, классический лук"></label><label>Лук или контекст<input name="context" maxlength="100" placeholder="Необязательно"></label>'+(importing?'<label>Алгоритм: три строки по фазам<textarea name="algorithm" required placeholder="Подготовка&#10;Натяжение&#10;Выпуск"></textarea></label>':'')+'<button class="primary" type="submit">'+(importing?'Импортировать':'Создать')+'</button></form>')}
+function createMemo(form){const f=new FormData(form),title=String(f.get('title')||'').trim();if(!title)return;const input=String(f.get('algorithm')||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),draft=[input[0]||'',input[1]||'',input.slice(2).join('\n')];const id=globalThis.crypto?.randomUUID?.()??'memo-'+Date.now();data.memos.push({id,title,context:String(f.get('context')||'').trim(),archived:false,versions:[],draft});data.active=id;if(!data.primary)data.primary=id;$('sheet').close();go('edit')}
+function openMemoMenu(id){const m=data.memos.find(x=>x.id===id);if(!m)return;menuId=id;showSheet('memo',m.title,'',m.archived?choice('restore-memo','archive','Восстановить','Вернуть в активные техники'):(m.id!==data.primary?choice('primary-memo','star','Сделать основной','Открывать эту памятку по умолчанию'):'')+choice('archive-memo','archive','Архивировать','История сохранится'))}
+function manage(action){const m=data.memos.find(x=>x.id===menuId);if(!m)return;if(action==='primary'){data.primary=m.id;data.active=m.id}else if(action==='archive'){m.archived=true}else{m.archived=false}normalize();$('sheet').close();go('collection')}
+$('content').addEventListener('input',updateInput);
+$('sheet').addEventListener('submit',e=>{if(e.target.id==='memo-form'){e.preventDefault();createMemo(e.target)}});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const id=b.id;
+if(id==='theme'){data.theme=data.theme==='dark'?'light':'dark';persist();document.documentElement.dataset.theme=data.theme;$('theme').innerHTML=svg(data.theme==='dark'?'sun':'moon')}
+else if(id==='back'){if(data.screen==='snapshot')go('history');else if(data.screen==='history')go(returnScreen);else if(data.screen==='collection')go(collectionReturn);else go('read')}
+else if(id==='collection')openCollection();else if(id==='edit')go('edit');else if(id==='version-chip')openHistory();else if(id==='save')openSave();else if(id==='save-current')commit(false);else if(id==='save-new')commit(true);
+else if(id==='add-memo'||id==='create-empty')openCreate();else if(id==='new-memo')createForm(false);else if(id==='import-memo')createForm(true);else if(id==='archive-toggle'){archiveOpen=!archiveOpen;$('content').innerHTML=collectionScreen()}
+else if(id==='primary-memo')manage('primary');else if(id==='archive-memo'){showSheet('confirm','Архивировать технику?','Версии и черновик останутся в архиве.',choice('confirm-archive','archive','Архивировать',''))}else if(id==='confirm-archive')manage('archive');else if(id==='restore-memo')manage('restore');
+else if(b.dataset.memo){data.active=b.dataset.memo;go('read')}else if(b.dataset.memoMenu)openMemoMenu(b.dataset.memoMenu);
+else if(b.dataset.expand){const n=Number(b.dataset.expand);expanded.has(n)?expanded.delete(n):expanded.add(n);$('content').innerHTML=historyScreen()}
+else if(b.dataset.openVersion){const v=active().versions.find(x=>x.n===Number(b.dataset.openVersion));shown={n:v.n,r:v.entries.length-1};go('snapshot')}
+else if(b.dataset.revision){const [n,r]=b.dataset.revision.split(':').map(Number);shown={n,r};go('snapshot')}});
+$('sheet').addEventListener('click',e=>{if(e.target===$('sheet')){const r=$('sheet').getBoundingClientRect();if(e.clientY<r.top||e.clientX<r.left||e.clientX>r.right)$('sheet').close()}});
+let startY=0;$('handle').addEventListener('touchstart',e=>startY=e.touches[0].clientY,{passive:true});$('handle').addEventListener('touchend',e=>{if(e.changedTouches[0].clientY-startY>28)$('sheet').close()},{passive:true});
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('sheet').open&&data.screen!=='read'){$('back').click()}});
+normalize();render();
+</script>
+</body></html>

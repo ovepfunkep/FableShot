@@ -115,7 +115,6 @@ test('memo drafts, numbered subpoints and immutable training snapshot survive re
   await page.locator('[data-testid^="technique-draft-"]').click();
   await expect(page.getByTestId('technique-title')).toHaveValue('Спокойный выстрел');
   await page.getByTestId('technique-publish').click();
-  await page.locator('[data-testid^="technique-read-"]').click();
   await expect(page.getByTestId('technique-reader')).toContainText('1.1.1 Проверить стойку');
   await page.getByTestId('technique-select-focus').click();
   await page.getByRole('checkbox', { name: '1.1 Плечи расслаблены', exact: true }).check();
@@ -156,7 +155,7 @@ test('memo drafts, numbered subpoints and immutable training snapshot survive re
   await expect(page.getByTestId('technique-reader')).toContainText('Спокойный выстрел');
   await expect(page.getByTestId('technique-reader')).toContainText('1.1.2 Выдохнуть');
   await page.getByTestId('technique-back').click();
-  await page.getByTestId('technique-back').click();
+  await expect(page.getByTestId('technique-window')).toHaveCount(0);
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await page.getByRole('button', { name: 'Завершить тренировку', exact: true }).click();
   await page.getByTestId('training-confirm').click();
@@ -189,7 +188,6 @@ test('legacy memo lines remain editable, reorderable and repeatable', async ({ p
   await page.getByRole('button', { name: 'Отменить действие', exact: true }).click();
   await expect(field(3)).toHaveValue('Стойка');
   await page.getByTestId('technique-publish').click();
-  await page.locator('[data-testid^="technique-read-"]').click();
   const reader = page.getByTestId('technique-reader');
   await expect(reader).toContainText('1.1.1 Дыхание');
   await expect(reader).toContainText('1.1.2 Стойка');
