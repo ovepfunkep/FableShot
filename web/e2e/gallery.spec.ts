@@ -1,6 +1,7 @@
 import { expect,test } from '@playwright/test';
 import { appendShot,advanceSeries,emptyPractice,completePractice } from '../src/practice.ts';
 import { readDiary } from './stored-journal.ts';
+import { DEFAULT_PREFERENCES } from '../src/preferences.ts';
 import { openHistoryEntry } from './journal-navigation.ts';
 
 test('gallery preserves selected images, shows series statistics and supports cleanup and independent settings',async({page})=>{
@@ -86,4 +87,53 @@ test('gallery preserves selected images, shows series statistics and supports cl
   await expect(enabled).toHaveAttribute('aria-checked','true');
   await expect(autolike).toHaveAttribute('aria-checked','false');
   await expect(autodelete).toHaveAttribute('aria-checked','false');
+});
+
+for (const themeMode of ['dark','light'] as const) test(`populated gallery: expiry, favorites and compact ${themeMode} layout`, async ({page},info) => {
+  const now=Date.now();
+  const entries=Array.from({length:8},(_,i)=>{
+    const savedAt=new Date(now-(i<6?i+1:10+i)*86400000).toISOString();
+    let practice=emptyPractice();
+    for (let series=0;series<2;series++) {
+      if(series)practice=advanceSeries(practice);
+      for(let n=0;n<3;n++)practice=appendShot(practice,{code:String(8+series),points:8+series,point:{x:.16,y:.02}});
+    }
+    practice=completePractice(practice,savedAt);
+    return {id:`gallery-filled-${i}`,startedAt:new Date(Date.parse(savedAt)-3600000).toISOString(),practice,galleryBestEvaluated:true};
+  });
+  await page.addInitScript(({entries,preferences})=>{
+    if(localStorage.getItem('app.fableshot.practice-diary.v1'))return;
+    const gallery=entries.map((entry,i)=>({...entry,galleryPhotos:entry.practice.rounds.flatMap(round=>round.series.map((series,j)=>{
+      const canvas=document.createElement('canvas');canvas.width=j?320:240;canvas.height=j?240:320;
+      const ctx=canvas.getContext('2d')!;
+      ctx.fillStyle=i%2?'#ddd5c2':'#4b5360';ctx.fillRect(0,0,canvas.width,canvas.height);
+      for(const [radius,color] of [[100,'#eee'],[80,'#24262b'],[61,'#4084cf'],[42,'#e75148'],[23,'#f3d54e']] as const){
+        ctx.fillStyle=color;ctx.beginPath();ctx.arc(canvas.width/2,canvas.height/2,radius,0,Math.PI*2);ctx.fill();
+      }
+      return {seriesId:series.id,capturedAt:Date.parse(entry.practice.savedAt!),jpeg:canvas.toDataURL('image/jpeg'),liked:j===1};
+    }))}));
+    localStorage.setItem('app.fableshot.practice-diary.v1',JSON.stringify({version:1,entries:gallery}));
+    localStorage.setItem('app.fableshot.training-preferences.v1',JSON.stringify({version:1,preferences}));
+  },{entries,preferences:{...DEFAULT_PREFERENCES,onboardingSeen:true,galleryGuideSeen:true,themeMode,averageHundredths:themeMode==='light'}});
+  await page.setViewportSize({width:320,height:740});
+  await page.goto('./');
+  await expect(page.locator('html')).toHaveAttribute('data-theme-appearance',themeMode);
+  await page.getByTestId('nav-gallery').click();
+  const gallery=page.getByTestId('gallery-screen');
+  await expect(gallery.getByTestId('gallery-card')).toHaveCount(8);
+  await expect(gallery.getByTestId('gallery-card').first()).toContainText(themeMode==='light'?'Средний 9,00':'Средний 9,0');
+  await gallery.getByRole('button',{name:'Все',exact:true}).click();
+  await expect(gallery.getByTestId('gallery-card')).toHaveCount(14);
+  await expect.poll(async()=> (await readDiary(page)).entries.map(entry=>entry.galleryPhotos?.length)).toEqual([2,2,2,2,2,2,1,1]);
+  expect(await gallery.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+  expect(await page.locator('body').evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+  await expect.poll(async()=>gallery.getByRole('img',{name:'Фотография мишени'}).first().evaluate((node:HTMLImageElement)=>node.complete&&node.naturalWidth>0)).toBe(true);
+  await page.screenshot({path:info.outputPath(`populated-gallery-${themeMode}-320.png`)});
+  await gallery.getByRole('button',{name:'Лучшие',exact:true}).click();
+  await expect(gallery.getByTestId('gallery-card')).toHaveCount(8);
+  await page.setViewportSize({width:390,height:844});
+  await gallery.getByRole('button',{name:'Мишень',exact:true}).click();
+  await expect(gallery.getByRole('img',{name:'Мишень серии'})).toHaveCount(8);
+  expect(await gallery.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({path:info.outputPath(`populated-gallery-${themeMode}-390-target.png`)});
 });

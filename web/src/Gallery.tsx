@@ -4,6 +4,7 @@ import { PracticeSwitch, useTrainingPreferences } from './TrainingPreferences.ts
 import { bestSeries, galleryItems, galleryStorage, formatPhotoBytes, seriesStanding, galleryEnabled, autoLikeEnabled, autoDeleteEnabled } from './gallery.ts';
 import type { GalleryItem } from './gallery.ts';
 import type { DiaryEntry } from './persistence.ts';
+import { formatAverage } from './preferences.ts';
 import type { Series } from './practice.ts';
 import { getTargetProfile, summarize, zoneColor, spotOffsets, spotPoint, targetMapMinimum } from './target.ts';
 import './gallery.css';
@@ -36,6 +37,7 @@ export function PhotoViewSwitch({ photo, onPhoto }: { photo: boolean; onPhoto: (
 }
 type Like = (entryId: string, seriesId: number) => void;
 function GalleryCard({ item, entries, best, onLike, onOpen, showPhoto }: { item: GalleryItem; entries: readonly DiaryEntry[]; best?: boolean; onLike: Like; onOpen?: () => void; showPhoto?: boolean }) {
+  const { preferences } = useTrainingPreferences();
   const [photo, setPhoto] = useState(true);
   const viewPhoto = showPhoto ?? photo;
   const result = summarize(item.series.shots);
@@ -50,7 +52,7 @@ function GalleryCard({ item, entries, best, onLike, onOpen, showPhoto }: { item:
     </button>
     {item.photo && showPhoto === undefined && <PhotoViewSwitch photo={photo} onPhoto={setPhoto}/>}
     <div className="gallery-result"><strong>{result.points}/{result.maximum}</strong><span>Топ {standing.rank} из {standing.total}</span></div>
-    <div className="gallery-detail">Средний {result.average?.toLocaleString('ru-RU',{maximumFractionDigits:2})} · Десятки {tens}/{item.series.shots.length}</div>
+    <div className="gallery-detail">Средний {formatAverage(result.average,preferences.averageHundredths)} · Десятки {tens}/{item.series.shots.length}</div>
     <small>{standing.gap ? `До рекорда: ${standing.gap} очк.` : 'Лучший результат'} · {item.series.conditions.distanceMeters} м · {item.series.conditions.targetDiameterMm / 10} см</small>
   </article>;
 }
@@ -67,7 +69,11 @@ export function GalleryScreen({ entries, onLike, onOpen }: { entries: readonly D
       {(['best','liked','all'] as const).map(key => <button type="button" key={key} aria-pressed={filter===key} onClick={() => setFilter(key)}>{key==='best'?'Лучшие':key==='liked'?'Лайкнутые':'Все'}</button>)}
     </div>
     <PhotoViewSwitch photo={photo} onPhoto={setPhoto}/>
-    {!items.length && <p className="gallery-empty">Здесь появятся снимки твоих серий. Сканируй мишень и отмечай любимые кадры сердечком.</p>}
+    {!items.length && <p className="gallery-empty">{filter === 'liked' && galleryItems(entries,'all').length
+      ? 'Нет избранных снимков. Открой «Все» и отметь нужные кадры сердечком.'
+      : filter === 'best' && galleryItems(entries,'all').length
+      ? 'Пока нет сохранённых снимков лучших серий завершённых тренировок.'
+      : 'Здесь появятся снимки твоих серий. Сканируй мишень и отмечай любимые кадры сердечком.'}</p>}
     <div className="gallery-list">{items.map(item => <GalleryCard key={item.entry.id+':'+item.series.id} item={item} entries={entries} showPhoto={photo} onLike={onLike} onOpen={() => onOpen(item.entry,item.series.id)}/>)}</div>
   </div>;
 }
