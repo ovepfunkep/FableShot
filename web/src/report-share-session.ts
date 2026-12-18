@@ -1,4 +1,5 @@
 import type { ReportSnapshot } from './report-export.ts';
+import { posterSections } from './report-composition.ts';
 import type { ReportComposition } from './report-composition.ts';
 
 export type ReportFormat = 'png' | 'pdf';
@@ -14,6 +15,32 @@ export async function loadReportFonts() {
   return { regular, bold };
 }
 
+async function additionalImages(snapshot: ReportSnapshot, composition: ReportComposition): Promise<Uint8Array[]> {
+  const { createReportPdf } = await import('./report-pdf.ts');
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+  const bytes = await createReportPdf(snapshot, await loadReportFonts(), composition);
+  const task = pdfjs.getDocument({ data: bytes, isEvalSupported: false });
+  try {
+    const pdf = await task.promise;
+    if (pdf.numPages > 100) throw new Error('Слишком много страниц. Выбери PDF.');
+    const pages: Uint8Array[] = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const viewport = page.getViewport({ scale: 1080 / page.getViewport({ scale: 1 }).width });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+      try {
+        await page.render({ canvas, viewport }).promise;
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('Не удалось создать страницу PNG.');
+        pages.push(new Uint8Array(await blob.arrayBuffer()));
+      } finally { page.cleanup(); canvas.width = canvas.height = 0; }
+    }
+    return pages;
+  } finally { await task.destroy(); }
+}
+
 /** Owned by one statistics screen. Closing its sheet keeps the immutable files. */
 export function createReportShareSession(snapshot: ReportSnapshot, compositions?: Record<ReportFormat, ReportComposition>) {
   const name = `FableShot-${/^\d{4}-\d{2}-\d{2}/.exec(snapshot.startedAt)?.[0] ?? 'training'}`;
@@ -22,7 +49,17 @@ export function createReportShareSession(snapshot: ReportSnapshot, compositions?
   const pending = new Map<ReportFormat, Promise<PreparedReport>>();
   const urls: string[] = [];
   async function images() {
-    if (!posters) posters = import('./report-poster.ts').then(module => module.createReportPosters(snapshot, compositions?.png)).catch(error => {
+    if (!posters) posters = (async () => {
+      const { createReportPosters } = await import('./report-poster.ts');
+      const choice = compositions?.png;
+      if (!choice) return createReportPosters(snapshot);
+      const basic = choice.sections.filter(id => posterSections.has(id) && (id !== 'general_score' || snapshot.composite !== null));
+      const extra = choice.sections.filter(id => !basic.includes(id));
+      const pages = basic.length || !extra.length ? await createReportPosters(snapshot, { ...choice, sections: basic }) : [];
+      if (extra.length) pages.push(...await additionalImages(snapshot, { ...choice, sections: extra }));
+      if (pages.length > 100) throw new Error('Слишком много страниц. Выбери PDF.');
+      return pages;
+    })().catch(error => {
       posters = undefined; throw error;
     });
     return posters;

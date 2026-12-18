@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { appendShot, advanceSeries, emptyPractice, startRound, completePractice } from '../src/practice.ts';
 import { reportCsv, reportCsvCell, reportSnapshot, REPORT_CSV_COLUMNS } from '../src/report-export.ts';
 import { posterCards, posterTablePages } from '../src/report-poster.ts';
-import { exportSectionOptions } from '../src/report-composition.ts';
+import { defaultComposition, exportSectionOptions, readReportComposition } from '../src/report-composition.ts';
 import { trainingRankPace } from '../src/exercise-rank.ts';
 
 const hit = { code: '9', points: 9, point: { x: .15, y: -.03 } };
@@ -115,4 +115,20 @@ test('four ten-series rounds fit on a compact page and overflow keeps the same o
   const overflow = posterTablePages(cards, columns, 610);
   assert.deepEqual(overflow.map(page => page.flatMap(row => row.cards.map(card => card.round.number))), [[1, 2], [3, 4]]);
   assert.deepEqual(cards[0].rows.slice(-2).map(row => row.total), ['243', '270']);
+});
+
+
+test('PNG and PDF offer the same advanced sections while retaining compact PNG defaults', () => {
+  const snapshot = reportSnapshot(fixture(), null, false);
+  const order = ['result', 'series', 'hit_map', 'distribution', 'mean_trend', 'general_score'] as const;
+  const png = exportSectionOptions(snapshot, 'png', order);
+  const pdf = exportSectionOptions(snapshot, 'pdf', order);
+  assert.deepEqual(png, pdf);
+  assert.equal(png.find(option => option.id === 'hit_map')?.available, true);
+  const composition = { sections: ['hit_map', 'mean_trend', 'hit_map', 'unknown'], showShots: false };
+  assert.deepEqual(readReportComposition(composition, 'png'), { sections: ['hit_map', 'mean_trend'], showShots: false });
+  const selected = defaultComposition(snapshot, 'png', order).sections;
+  assert.ok(selected.includes('result') && selected.includes('series'));
+  assert.ok(!selected.includes('hit_map') && !selected.includes('distribution') && !selected.includes('mean_trend'));
+  assert.ok(defaultComposition(snapshot, 'pdf', order).sections.includes('hit_map'));
 });

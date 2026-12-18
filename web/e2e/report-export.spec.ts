@@ -86,7 +86,7 @@ test('PNG and paged PDF preview offline without downloading, remain cached and s
   await expect(sheet.locator('img')).toHaveCount(1);
   await expect(sheet.locator('img')).not.toHaveAttribute('src', poster!);
   const changed = await sheet.locator('img').getAttribute('src');
-  await sheet.locator('.report-export-composition summary').click();
+  await expect(sheet.locator('.report-export-composition')).toHaveAttribute('open', '');
   await sheet.getByRole('checkbox', { name: 'Все выстрелы', exact: true }).uncheck();
   await expect(sheet.locator('img')).toHaveCount(1);
   await expect(sheet.locator('img')).not.toHaveAttribute('src', changed!);
@@ -97,10 +97,29 @@ test('PNG and paged PDF preview offline without downloading, remain cached and s
   await page.reload();
   await openHistoryEntry(page, 'exports');
   await page.getByTestId('report-share').click();
-  await sheet.locator('.report-export-composition summary').click();
+  await expect(sheet.locator('.report-export-composition')).toHaveAttribute('open', '');
   await expect(sheet.getByRole('checkbox', { name: 'Раунды и серии', exact: true })).not.toBeChecked();
   await expect(sheet.getByRole('checkbox', { name: 'Все выстрелы', exact: true })).toHaveCount(0);
   await page.getByTestId('report-export-pdf').click();
+  await expect(sheet.getByRole('checkbox', { name: 'Раунды и серии', exact: true })).toBeChecked();
+  // PNG can include sections normally rendered by the PDF engine. Formats retain independent choices.
+  await page.getByTestId('report-export-png').click();
+  await sheet.getByRole('button', { name: 'Снять всё' }).click();
+  await expect(sheet.getByRole('checkbox', { name: 'Карта попаданий', exact: true })).not.toBeChecked();
+  await sheet.getByRole('checkbox', { name: 'Карта попаданий', exact: true }).check();
+  await expect(page.getByTestId('report-export-share')).toBeEnabled({ timeout: 20_000 });
+  await expect(sheet.locator('img')).toBeVisible();
+  expect(await sheet.locator('img').evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([1080, 1529]);
+  await sheet.locator('img').screenshot({ path: '../artifacts/report-constructor-hitmap.png' });
+  await sheet.getByRole('button', { name: 'Выбрать всё' }).click();
+  await expect(page.getByTestId('report-export-share')).toBeEnabled({ timeout: 30_000 });
+  await expect(sheet.getByRole('checkbox', { name: 'Карта попаданий', exact: true })).toBeChecked();
+  await expect(sheet.getByRole('button', { name: 'Следующая страница PNG' })).toBeEnabled();
+  await sheet.getByRole('button', { name: 'Следующая страница PNG' }).click();
+  await expect(sheet.locator('img')).toBeVisible();
+  await sheet.locator('img').screenshot({ path: '../artifacts/report-constructor-next-page.png' });
+  await page.getByTestId('report-export-pdf').click();
+  await expect(page.getByTestId('report-pdf-page')).toBeVisible({ timeout: 20_000 });
   await expect(sheet.getByRole('checkbox', { name: 'Раунды и серии', exact: true })).toBeChecked();
 });
 

@@ -111,9 +111,13 @@ export function ReportExport({ entry, open, onClose, onAchievement, grants }: {
       <button type="button" aria-pressed={format === 'png'} data-testid="report-export-png" onClick={() => setFormat('png')}>Красиво (PNG)</button>
       <button type="button" aria-pressed={format === 'pdf'} data-testid="report-export-pdf" onClick={() => setFormat('pdf')}>Подробно (PDF)</button>
     </div>
-    <details className="report-export-composition">
+    <details className="report-export-composition" open>
       <summary>Состав отчёта <span>{composition.sections.length}</span></summary>
       {choiceError && <p role="alert">{choiceError}</p>}
+      <div className="report-export-actions">
+        <button type="button" onClick={() => setComposition({ ...composition, sections: sectionOptions.filter(option => option.available).map(option => option.id) })}>Выбрать всё</button>
+        <button type="button" onClick={() => setComposition({ ...composition, sections: [] })}>Снять всё</button>
+      </div>
       <div className="report-export-sections">
         {sectionOptions.map(option => <label key={option.id}>
           <input type="checkbox" checked={composition.sections.includes(option.id)} disabled={!option.available}
