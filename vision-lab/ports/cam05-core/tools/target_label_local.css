@@ -1,0 +1,44 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0 auto; max-width: 1680px; padding: 18px; color: #233739; background: #f3f5f2; font: 15px/1.45 system-ui,sans-serif }
+header, .bar, fieldset, .item { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+header { justify-content: space-between; margin-bottom: 16px }
+small { font-weight: bold; color: #176358; letter-spacing: .12em }
+h1,h2,p { margin: 0 }
+h1 { font-size: 24px }
+h2 { font-size: 16px; margin: 16px 0 8px; border-top: 1px solid #d6e1de; padding-top: 10px }
+h2:first-child { margin-top: 0; padding: 0; border: 0 }
+p { color: #455e61; margin: 8px 0; font-size: 14px; overflow-wrap: anywhere }
+#start,aside { border-radius: 12px; background: white; padding: 18px }
+fieldset { padding: 0; border: none; margin: 16px 0 }
+button, .picker, select, input:not([type=checkbox]) { font: inherit; color: inherit; background: white; border: 1px solid #9db4b1; border-radius: 6px; padding: 6px 9px }
+button, select, .picker { cursor: pointer }
+button:hover, .picker:hover { background: #e3f0ed }
+.primary { color: white; background: #116459; border-color: #116459; font-weight: 600 }
+.primary:hover { background: #09493f }
+button:disabled, fieldset:disabled .picker, select:disabled { opacity: .48; cursor: default }
+.picker { position: relative; overflow: hidden }
+.picker input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer }
+.picker:focus-within { outline: 2px solid teal }
+#status { background: #deebe8; border-radius: 6px; padding: 9px 14px; margin: 12px 0 }
+#status.error { background: #ffe2cc; color: #832900 }
+main { display: grid; grid-template-columns: minmax(0,1fr) 340px; align-items: start; gap: 18px }
+main section { position: sticky; top: 8px; min-width: 0 }
+#frames { min-width: 0; flex: 1 }
+#view { margin-top: 8px; overflow: auto; height: 61vh; background: #15252a; border-radius: 8px }
+#photo { position: relative; margin: auto; cursor: crosshair }
+canvas,svg { display: block; position: absolute; width: 100%; height: 100%; inset: 0 }
+svg { pointer-events: none }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+aside label { display: block }
+aside select, .grid input, #confirm { display: block; width: 100%; margin-top: 4px }
+.item { font-size: 13px; margin: 6px 0 }
+.item button { padding: 3px 6px }
+.item button:first-child { flex: 1; text-align: left }
+#confirm { margin-top: 14px; padding: 10px }
+#hint { font-weight: 600 }
+@media (max-width: 850px) {
+  main { display: block }
+  main section { position: static }
+  #view { height: 50vh }
+}

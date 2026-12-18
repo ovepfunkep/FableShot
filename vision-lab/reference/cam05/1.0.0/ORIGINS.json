@@ -1,0 +1,93 @@
+{
+  "src\\core.py": {
+    "origin": "core.py",
+    "origin_sha256": "8daa577339a29f38ac4ded6adef8692c785a4d39bc36cd2eddab63109ef49662",
+    "copy": "complete"
+  },
+  "src\\vision.py": {
+    "origin": "vision.py",
+    "origin_sha256": "57e548113df231f430d1f445a5066f8393471af8a79908ea31877646ec49a441",
+    "copy": "complete"
+  },
+  "src\\contact03.py": {
+    "origin": "contact03.py",
+    "origin_sha256": "2d8ec8052cfc37f6cfd05e5f9b8600337caae04b7e8484b054c160ef39fc865e",
+    "copy": "complete"
+  },
+  "src\\calibration02.py": {
+    "origin": "calibration02.py",
+    "origin_sha256": "9e636e5c04ff9b21a603a5e98db4d4bfa154ad7abfc8ef59cb6c97b45ac89b28",
+    "copy": "complete"
+  },
+  "src\\shafts02.py": {
+    "origin": "shafts02.py",
+    "origin_sha256": "716e92b0f79389a90e5cc23ef7e0b4b8e0317d818ddb4ad91d38e2e462a0742c",
+    "copy": "complete"
+  },
+  "src\\shafts03.py": {
+    "origin": "shafts03.py",
+    "origin_sha256": "bbe9ee7bca6388b64bd9d87cbc45edfa1f533327f47c2ac7621d5fe00d2d788f",
+    "copy": "complete"
+  },
+  "src\\cam05_strip.py": {
+    "origin": "cam05_strip.py",
+    "origin_sha256": "b2e157ce91091a90de16dd91552536284cc6623d1f2e431d549a714f4b1c2d61",
+    "copy": "complete"
+  },
+  "src\\experiment.py": {
+    "origin": ".cam05-local/shaft-first/experiment.py",
+    "origin_sha256": "2f488fcc27e58b514b2d07af1b10c79a2e198d835ac4dfc028d70f5cc40915dc",
+    "functions": [
+      "paired_axes"
+    ]
+  },
+  "src\\contact_review.py": {
+    "origin": ".cam05-local/shaft-first/contact_review.py",
+    "origin_sha256": "857bc29e1fa99efc3363af39d9f6eb6b4c0a0e3b36ad8e3d6a4e3a121c766d79",
+    "functions": [
+      "paper_maps",
+      "inspect"
+    ]
+  },
+  "src\\ridge_tracks.py": {
+    "origin": ".cam05-local/shaft-first/ridge_tracks.py",
+    "origin_sha256": "9d07fbfd41f3a43a2c852942fb0d56bea507936228ffa2fc96622b10ae0cb34b",
+    "functions": [
+      "tracks"
+    ]
+  },
+  "src\\bundle_review.py": {
+    "origin": ".cam05-local/shaft-first/bundle_review.py",
+    "origin_sha256": "3bd3ebd611052e08d8074173e92819ca6ae2b1566e76923c21eb6bfaaedc0981",
+    "functions": [
+      "norm",
+      "reconcile",
+      "review_photo"
+    ]
+  },
+  "native\\fast.py": {
+    "origin": ".cam05-local/shaft-first/speed/fast.py",
+    "origin_sha256": "43cf55f3c0c5750b39c9f870bb6f18c5fcff914c8d4454abdb695000e596fef1",
+    "copy": "complete"
+  },
+  "native\\contact_kernel.c": {
+    "origin": ".cam05-local/shaft-first/speed/contact_kernel.c",
+    "origin_sha256": "87f31bcdfe6febf3dda772091e1212ae4774b282c16b2cb6389ee3663c2e3dbf",
+    "copy": "complete"
+  },
+  "native\\strips.c": {
+    "origin": ".cam05-local/shaft-first/speed/strips.c",
+    "origin_sha256": "537f2af125d667948cf5e66147d58f9217ff9625101fffb974151f7e7992106b",
+    "copy": "complete"
+  },
+  "native\\track_kernel.c": {
+    "origin": ".cam05-local/shaft-first/speed/track_kernel.c",
+    "origin_sha256": "e80d024aa70e44f797285f5d0c7f937565c5144765c3171c62087483545ef808",
+    "copy": "complete"
+  },
+  "configuration": {
+    "origin": ".cam05-local/shaft-first/speed/bench.py",
+    "origin_sha256": "28bb8367b8cd36825b37fcea6bfce041dbdbf806678e3e376bfce00b02a2d0d0",
+    "variant": "directed"
+  }
+}

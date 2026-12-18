@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>VISION-DATA-01 · Проверка браузера</title>
+<h1>Проверка локального чтения PNG и JPEG</h1>
+<p>Синтетические кадры создаются в памяти браузера. Выбор файлов не нужен.</p>
+<pre id="result">Проверка…</pre>
+<script src="../tools/target_label_core.mjs"></script>
+<script>
+(async () => {
+  const api = globalThis.TargetLabel;
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 120;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0,0,160,120);
+  ctx.strokeStyle = '#126';
+  ctx.beginPath();
+  ctx.arc(80,60,45,0,Math.PI*2);
+  ctx.stroke();
+  const files = [];
+  const sessionId = 'synthetic';
+  const attempt = {sessionId,frames:[],observations:[],missingFrames:0};
+  const image = {width:160,height:120,orientation:0,crop:{x:0,y:0,width:160,height:120}};
+  for (const [type,ext] of [['png','png'],['jpeg','jpg']]) {
+    const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/'+type));
+    const frameId = 'frame-'+type;
+    files.push(new File([blob],frameId+'.'+ext));
+    attempt.frames.push({frameId,[type+'Bytes']:blob.size});
+    attempt.observations.push({schemaVersion:1,sessionId,frameId,image});
+  }
+  const target = {profileId:'practice-full-10-v1',diameterMm:333,shaftDiameterMm:6};
+  files.push(new File([JSON.stringify({id:'test',target,attempts:[attempt]})],'case.json'));
+  const frames = await api.loadFrames(await api.indexFiles(files));
+  if (frames.size !== 2) throw new Error('Ожидались два кадра');
+  for (const {meta,blob} of frames.values()) {
+    const bitmap = await createImageBitmap(blob);
+    ctx.drawImage(bitmap,0,0);
+    bitmap.close();
+    if (ctx.getImageData(80,60,1,1).data[0] < 220 || !/^[0-9a-f]{64}$/.test(meta.sha256)) {
+      throw new Error('Проверка растра или SHA-256 не прошла');
+    }
+  }
+  document.getElementById('result').textContent = 'OK · PNG, JPEG, размеры, декодирование, canvas, SHA-256';
+})().catch(error => { document.getElementById('result').textContent = 'Ошибка · '+error.message; });
+</script>
+</html>

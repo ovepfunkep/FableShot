@@ -1,0 +1,8 @@
+[
+  {"capture":1,"bgrSha256":"9b4afe51635caf07fbe5fdfc8b3043042f54a738868aa0cd7c17a25a0f417bda","expected":3,"visible":0,"candidates":0,"unassignedSensor":[[625.5,535.5],[640.5,559.5]]},
+  {"capture":2,"bgrSha256":"f7b8e95dff08e4ed4b20c5df76168ee97b1247f7d0d67a1fc322ea4250a642ae","expected":5,"visible":0,"candidates":0,"unassignedSensor":[]},
+  {"capture":3,"bgrSha256":"99fd736610c810e5c7e38e0d2bdba64277a1ef5ba4d1c46a508a6258e2f2b956","expected":5,"visible":1,"candidates":3,"unassignedSensor":[[546.5,517.5],[633.5,477.5],[665.5,570.5],[710.5,488.5]]},
+  {"capture":4,"bgrSha256":"2455bdd3949bfae9ed5ae10f14c0b4b8f4763256059c759648859f14591c3d87","expected":6,"visible":3,"candidates":5,"unassignedSensor":[]},
+  {"capture":5,"bgrSha256":"770902f374f03ca938ed91ce360d65f32d6b7800dbb05d3a82ef2e6deaa240c3","expected":6,"visible":4,"candidates":6,"unassignedSensor":[]},
+  {"capture":6,"bgrSha256":"f2d21559f87438b623aa60ae283673ff5ba26e4d00b3ccbe3746be7bc79a90d0","expected":5,"visible":4,"candidates":4,"unassignedSensor":[[755.5,409.5],[820.5,613.5]]}
+]

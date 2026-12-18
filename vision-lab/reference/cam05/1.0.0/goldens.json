@@ -1,0 +1,75 @@
+{
+  "capture": {
+    "photo_sha256": "576ecac862cdc7d0284161e6825ba940345c9d329e039570b748e69a76326646",
+    "size": [
+      352,
+      640
+    ],
+    "mode": "ridge",
+    "count": 6,
+    "result_sha256": "7a016389f07be5288cb89c42aa0694c46066fb618c753585866543c14105a9bc",
+    "stages": {
+      "analyze": 1,
+      "calibrate": 1,
+      "caps_calls": 1,
+      "caps_sample": 1,
+      "collar_seeds": 1,
+      "color_masks": 1,
+      "compact_collar": 115,
+      "decode": 1,
+      "detect_arrow_objects": 1,
+      "detect_shafts": 1,
+      "directions_from_seed": 25,
+      "fit": 10,
+      "inspect": 1,
+      "localize_native_contacts": 1,
+      "paired_axes": 1,
+      "paper_maps": 2,
+      "reconcile": 1,
+      "seed_models": 1,
+      "strip_calls": 1,
+      "tail_seeds": 1,
+      "track_calls": 1,
+      "track_sample": 1,
+      "tracks": 1,
+      "transitions": 1
+    },
+    "trace_sha256": "1011140b865e3b8328f013e556e9e8cb108c8e523f5eac1969b2f037a88002c4",
+    "calibration_sha256": "8b4e0aecbd813c69bb7668b641fabcaa7920c545d766f46cad1cec866a67f573"
+  },
+  "group": {
+    "photo_sha256": "5f69067cbeced749c8f3314c5a42c7fb011352ce395d67ef0857874cf396e71d",
+    "size": [
+      960,
+      1280
+    ],
+    "mode": "original",
+    "count": 5,
+    "result_sha256": "63f403b837b7cc2cb060b9e6aed866b155b5c42da0b50de6f8eb9c74b231c09c",
+    "stages": {
+      "analyze": 1,
+      "calibrate": 1,
+      "caps_calls": 1,
+      "collar_seeds": 1,
+      "color_masks": 1,
+      "compact_collar": 115,
+      "decode": 1,
+      "detect_arrow_objects": 1,
+      "detect_shafts": 1,
+      "directions_from_seed": 57,
+      "fit": 14,
+      "fit_seed_ray": 54,
+      "last_strip_break": 5,
+      "localize_native_contacts": 1,
+      "seed_models": 1,
+      "strip_calls": 1,
+      "strip_sample": 1,
+      "tail_seeds": 1,
+      "tail_spine": 7,
+      "track_calls": 1,
+      "transitions": 1
+    },
+    "trace_sha256": "4da17bf9df9c3fd43dd0479aa783b083de80f710e04a9c50c9f3f629055a6d4d",
+    "calibration_sha256": "90d0047ff18752ba125f4d8fd010b38c7eb9fb2c52eeeb09109636000127ada0"
+  }
+}

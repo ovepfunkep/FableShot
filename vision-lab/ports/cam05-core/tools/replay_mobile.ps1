@@ -6,9 +6,11 @@ param(
     [Parameter(Mandatory)][string]$Metadata,
     [Parameter(Mandatory, ParameterSetName='Replay')][string]$Replay,
     [Parameter(ParameterSetName='Replay')][switch]$Stages,
+    [Parameter(ParameterSetName='Replay')][switch]$ContactTrace,
     [Parameter(Mandatory, ParameterSetName='Inspect')][switch]$InspectOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($Stages -and $ContactTrace) { throw 'Choose either persistent registration stages or transient contact trace.' }
 if (!$IsWindows) { throw 'This decoder requires System.Drawing on Windows.' }
 Add-Type -AssemblyName System.Drawing
 $file = Get-Item -LiteralPath $Png
@@ -69,12 +71,16 @@ $result = [ordered]@{
 if (!$InspectOnly) {
     $exe = (Get-Item -LiteralPath $Replay).FullName
     $raw = [IO.Path]::GetTempFileName()
+    $traceDir = $null
     try {
         [IO.File]::WriteAllBytes($raw, $bgr)
         $arguments = @('frame', $w, $h, $stride, $raw)
         if ($Stages) {
             $result.stages = Join-Path ([IO.Path]::GetTempPath()) ('cam05-' + [guid]::NewGuid())
             $arguments += @('--stages', $result.stages)
+        } elseif ($ContactTrace) {
+            $traceDir = $raw + '.trace'
+            $arguments += @('--contact-stages', $traceDir)
         }
         $reply = & $exe @arguments
         if ($LASTEXITCODE) { throw "cam05_replay exited with $LASTEXITCODE" }
@@ -84,8 +90,28 @@ if (!$InspectOnly) {
             throw "Unexpected native reply ($($native.status), $($native.reason))."
         }
         $result.replay = $native
+        if ($ContactTrace) {
+            # Retain geometry only. Work rasters and paper maps stay in TEMP.
+            $result.trace = @{}
+            foreach ($line in [IO.File]::ReadLines((Join-Path $traceDir 'directed.jsonl'))) {
+                if ($line -notmatch '^\{"stage":"(directed_axes|paired_axes|tracks|inspect|reconcile)"') { continue }
+                $event = ConvertFrom-Json -InputObject $line
+                if ($event.call -ne 1 -or $event.value -isnot [array]) { throw 'Invalid contact trace.' }
+                $result.trace.Add($event.stage, $event.value)
+            }
+        }
         $result.sameOutcome = $native.status -ceq $cam.status -and $native.reason -ceq $cam.reason -and
             $native.mode -ceq $cam.mode -and $native.candidates.Count -eq $result.device.candidates
-    } finally { Remove-Item -LiteralPath $raw -ErrorAction Stop }
+    } finally {
+        Remove-Item -LiteralPath $raw -ErrorAction Stop
+        if ($traceDir -and (Test-Path -LiteralPath $traceDir -PathType Container)) {
+            # Only the flat directory adjacent to our unique temporary file.
+            $dir = Get-Item -LiteralPath $traceDir
+            if ($dir.Parent.FullName -ne [IO.Path]::GetDirectoryName($raw) -or
+                $dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unsafe trace directory.' }
+            Get-ChildItem -LiteralPath $dir.FullName -File | Remove-Item
+            [IO.Directory]::Delete($dir.FullName)
+        }
+    }
 }
 [pscustomobject]$result

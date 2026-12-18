@@ -1,0 +1,141 @@
+# Generated from native/fast.py on Reference 1.0.0; see its globals and call wrappers.
+
+def inspect(im,cal,seeds,mode):
+    radius,dark,foreign=paper_maps(im,cal)
+    ref_radius=np.median(np.linalg.norm(np.array(cal["outline_original_px"])-cal["center_original_px"],axis=1))
+    center=np.array(cal["center_original_px"])
+    y,x=np.indices(radius.shape,dtype=np.float32)
+    if mode=="soft": dark=np.maximum(dark,foreign*.8)
+    if mode=="black": dark=np.where(foreign>34,125,dark).astype(np.float32)
+    gray=cv.cvtColor(im,cv.COLOR_BGR2GRAY).astype(np.float32)
+    dark=np.ascontiguousarray(dark,dtype=np.float32)
+    proposals=[]
+    for seed in seeds:
+        outer,inner=np.array([p["original_px"] for p in seed["shaft_ends"]])
+        axis=outer-inner
+        axis/=np.linalg.norm(axis)
+        width=seed["width_px"]
+        normal=np.array([-axis[1],axis[0]])
+        # Test all possible ends on the face in the vicinity of this long strip,
+        # including a neighbouring shaft sharing part of the same projection.
+        along=(x-inner[0])*axis[0]+(y-inner[1])*axis[1]
+        across=(x-inner[0])*normal[0]+(y-inner[1])*normal[1]
+        mask=(radius<.96)&(np.abs(across)<max(3*width,.12*ref_radius))&(along<.5*ref_radius)
+        py,px=np.where(mask)
+        if not len(px): continue
+        points=np.stack((px,py),axis=1)
+        for angle in np.arange(-12,13,3):
+            rad=np.deg2rad(angle)
+            v=axis*np.cos(rad)+normal*np.sin(rad)
+            n=np.array([-v[1],v[0]])
+            def sample(channel,t,s):
+                q=points+t*v+s*n
+                a,b=np.rint(q).astype(int).T
+                return channel[b.clip(0,im.shape[0]-1),a.clip(0,im.shape[1]-1)]
+            for diam in (max(2.5,width*.58),width*.9):
+                value=kernel(gray,dark,points,v,diam)
+                idx=np.where(value>=0)[0]
+                if not len(idx):continue
+                for j in idx[np.argsort(value[idx])[-16:]]:
+                    proposals.append((float(value[j]),points[j],v,diam,outer))
+    accepted=[]
+    for rank,p,v,d,outer in sorted(proposals,key=lambda item:-item[0]):
+        if any(np.linalg.norm(p-q)<max(2*d,2*d0) for _,q,_,d0,_ in accepted): continue
+        # The extended centreline has to rejoin the frame-edge bundle.
+        n=np.array([-v[1],v[0]])
+        if abs((outer-p)@n)>max(3*d,.12*ref_radius): continue
+        accepted.append((rank,p,v,d,outer))
+    return accepted
+
+
+def tracks(im, cal, seeds, mode):
+    rings, dark, foreign = paper_maps(im,cal)
+    radius = np.median(np.linalg.norm(np.array(cal["outline_original_px"])-cal["center_original_px"],axis=1))
+    center=np.array(cal["center_original_px"])
+    gray=cv.cvtColor(im,cv.COLOR_BGR2GRAY).astype(np.float32)
+    if mode=="black":
+        gray=np.where(foreign>34,0,gray).astype(np.float32)
+    h,w=gray.shape
+    def read(channel, p):
+        x,y=np.rint(p).astype(int).T
+        return channel[y.clip(0,h-1),x.clip(0,w-1)]
+    rings=np.ascontiguousarray(rings,dtype=np.float64)
+    evidence=np.ascontiguousarray(np.maximum(dark,.8*foreign),dtype=np.float64)
+    workspace=int(np.hypot(w,h))+2
+    scratch=np.empty(4*workspace)
+    hits=np.empty(workspace,np.int32)
+    merits=np.empty(workspace)
+    candidates=[]
+    for seed in seeds:
+        outer,inner=np.array([p["original_px"] for p in seed["shaft_ends"]])
+        axis=outer-inner
+        axis/=np.linalg.norm(axis)
+        normal=np.array([-axis[1],axis[0]])
+        # A family spans distinct lines that share a projection near the face.
+        for deg in np.arange(-12,12.1,1):
+            v=axis*np.cos(np.deg2rad(deg))+normal*np.sin(np.deg2rad(deg))
+            n=np.array([-v[1],v[0]])
+            for shift in np.arange(-.16*radius,.16*radius,1.5):
+                p=inner+shift*n
+                xy=p+np.arange(-int(2*radius),int(np.hypot(w,h)))[:,None]*v
+                xy=xy[(xy[:,0]>=1)&(xy[:,0]<w-1)&(xy[:,1]>=1)&(xy[:,1]<h-1)]
+                if len(xy)<radius*.7 or np.linalg.norm(xy[-1]-outer)>.24*radius: continue
+                xy=np.ascontiguousarray(xy)
+                for d in (max(2.5,seed["width_px"]*.55),seed["width_px"]*.90):
+                    count=compiled.track(gray,rings,evidence,xy,len(xy),w,h,*p,*v,d,radius,*center,scratch,hits,merits)
+                    for j,merit in zip(hits[:count],merits[:count]):
+                        candidates.append((merit,xy[j],xy[-1],float(d),v))
+    keep=[]
+    for val,p,b,d,v in sorted(candidates,key=lambda row:-row[0]):
+        # Suppress only lines occupying the same corridor over the common span.
+        duplicate=False
+        for _,q,end,d2,v2 in keep:
+            normal=np.array([-v2[1],v2[0]])
+            offsets=np.abs(np.array([p+(b-p)*f-q for f in (.15,.45,.75,.95)])@normal)
+            if np.mean(offsets) < .7*(d+d2)+1 or (np.linalg.norm(p-q)<max(d,d2)*1.5 and np.linalg.norm(b-end)<.12*radius):
+                duplicate=True
+                break
+        if not duplicate:keep.append((val,p,b,d,v))
+    return keep
+
+
+def tail_seeds(lab):
+    """Find compact intensity or chroma changes at several blur scales.
+
+    A component may contribute several local maxima, including separate collars
+    on overlapping vanes. A maximum by itself says nothing about arrow count.
+    """
+    candidates = []
+    image = lab.astype(np.float32)
+    window = np.ones((5, 5), np.uint8)
+    def scale_peaks(sigma):
+        middle = cv.GaussianBlur(image, (0, 0), sigma)
+        surrounding = cv.GaussianBlur(middle, (0, 0), 1.65 * sigma)
+        delta = middle - surrounding
+        light, a, b = cv.split(delta)
+        weighted_a, weighted_b = a.astype(np.float64) * 1.3, b.astype(np.float64) * 1.3
+        energy = np.sqrt(light.astype(np.float64) ** 2 + weighted_a ** 2 + weighted_b ** 2).astype(np.float32)
+        contrast_floor = max(6., float(np.quantile(energy, .94)))
+        # Local scale-space peaks on the chroma components and on bright or
+        # dark collars. Penalize the elongated response of a single hard edge.
+        contours = cv.cornerEigenValsAndVecs(middle[:, :, 0].copy(), 9, 3)
+        luma = np.minimum(1, contours[:, :, 1] / np.maximum(.25, .16 * contours[:, :, 0]))
+        chroma = np.sqrt(a * a + b * b)
+        energy *= np.maximum(.3 + .7 * luma, np.minimum(1, chroma / np.maximum(1, .6 * energy)))
+        y, x = np.where((energy >= contrast_floor) & (energy == cv.dilate(energy, window)))
+        order = np.argsort(-energy[y, x], kind="stable")[:160]
+        return list(TailSeed(np.array([x[i], y[i]], dtype=float), sigma, float(energy[y[i], x[i]]))
+                          for i in order)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for peaks in pool.map(scale_peaks,(2.,3.5,6.,10.)):
+            candidates.extend(peaks)
+    seeds, cells = [], Counter()
+    for seed in sorted(candidates, key=lambda item: -item.strength):
+        cell = tuple((seed.center // 85).astype(int))
+        if cells[cell] >= 5 or any(np.linalg.norm(seed.center - other.center) < 9 for other in seeds):
+            continue
+        cells[cell] += 1
+        seeds.append(seed)
+        if len(seeds) == 115:
+            break
+    return seeds

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FableShot Vision · Разметка</title>
+  <link rel="stylesheet" href="target_label_local.css">
+  <!-- Classic scripts intentionally avoid file:// module imports. -->
+  <script defer src="target_label_core.mjs"></script>
+  <script defer src="target_label_ui.mjs"></script>
+</head>
+<body>
+<header>
+  <div><small>FABLESHOT VISION &nbsp; / &nbsp; ЛОКАЛЬНО</small><h1>Разметка фотографий</h1></div>
+  <button id="save" class="primary" disabled>Скачать JSON · 0</button>
+</header>
+<section id="start">
+  <p>Распакуйте ZIP на устройстве. Выберите папку с <b>cases</b> или добавьте по очереди
+    manifest.json (если есть), case.json и соответствующие PNG / JPG. Имена сохраните.</p>
+  <label><input id="consent" type="checkbox"> У меня есть согласие на обработку этих снимков только локально.</label>
+  <fieldset id="inputs" disabled>
+    <label class="picker">Выбрать папку<input type="file" id="folder" webkitdirectory multiple></label>
+    <label class="picker">Добавить файлы<input type="file" id="files" multiple accept=".json,.png,.jpg"></label>
+    <button id="clear">Очистить выбор</button>
+    <button id="load" class="primary">Открыть <span id="count">0</span></button>
+  </fieldset>
+  <p>Прогнозы скрыты. Данные хранятся в памяти вкладки до перезагрузки. Скачивайте подтверждённые кадры по ходу работы.</p>
+</section>
+<div id="status" role="status">Ожидание выбора файлов</div>
+<main id="work" hidden>
+  <section>
+    <div class="bar">
+      <button id="prev" aria-label="Предыдущий кадр">←</button>
+      <select id="frames" aria-label="Кадр"></select>
+      <button id="next" aria-label="Следующий кадр">→</button>
+      <label class="picker">Вернуть JSON<input id="restore" type="file" accept=".json"></label>
+    </div>
+    <p id="info"></p>
+    <div class="bar">
+      <button id="fit">Вписать</button>
+      <button id="minus" aria-label="Уменьшить">−</button>
+      <output id="zoom"></output>
+      <button id="plus" aria-label="Увеличить">+</button>
+      <button id="undo">Отменить шаг</button>
+      <label><input type="checkbox" id="hide"> Скрыть метки</label>
+    </div>
+    <div id="view"><div id="photo"><canvas id="raster"></canvas>
+      <svg id="overlay" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+    </div></div>
+    <p id="hint"></p>
+    <p id="summary"></p>
+    <details>
+      <summary>Подготовить JSONL по описанию HIT-01</summary>
+      <p>Сначала сохраните полный JSON. В JSONL войдут подтверждённые кадры с проверенной привязкой
+        и назначенным набором. Радиусы областей останутся в полном JSON.</p>
+      <button id="paper">JSONL · бумага</button>
+      <button id="screen">JSONL · экран</button>
+    </details>
+  </section>
+  <aside>
+    <h2>Серия</h2>
+    <div class="grid">
+      <label>Снимок<select id="source"><option value="">Выберите</option><option value="paper">Бумага</option><option value="screen">Фото экрана</option></select></label>
+      <label>Набор<select id="split"><option value="unassigned">Не назначен</option><option>train</option><option>val</option><option>test</option></select></label>
+      <label>Лист / экран<input id="target" maxlength="40" placeholder="p01" autocomplete="off"></label>
+      <label>Сеанс<input id="session" maxlength="40" placeholder="s01" autocomplete="off"></label>
+    </div>
+    <p>Анонимные коды a–z, 0–9, _ и -. Для одного листа сохраняйте код и набор между съёмками.</p>
+    <button id="copy">Группы с предыдущего кадра</button>
+    <h2>Разметка</h2>
+    <div class="grid">
+      <label>Режим<select id="mode">
+        <option value="visible">Вход виден</option><option value="uncertain">Не уверен</option>
+        <option value="hidden">Скрыт</option><option value="ref">Опоры кольца</option>
+      </select></label>
+      <label>Радиус области, px<input type="number" id="radius" value="15" min="0.1" step="any"></label>
+    </div>
+    <div id="marks"></div>
+    <label><input type="checkbox" id="blank"> Проверил весь кадр, входов нет</label>
+    <h2>Опоры на бумаге</h2>
+    <label>Радиус в долях номинального<select id="ring"></select></label>
+    <div id="refs"></div>
+    <p id="quality"></p>
+    <label><input type="checkbox" id="verified"> Проверил верх, центры, профиль и совпадение колец с рисунком</label>
+    <button class="primary" id="confirm">Подтвердить разметку вручную</button>
+    <p>В JSON попадут только подтверждённые кадры. Изменения снимают подтверждение.</p>
+  </aside>
+</main>
+</body>
+</html>

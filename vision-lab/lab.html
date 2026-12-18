@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FableShot Vision Lab</title>
+  <link rel="stylesheet" href="/lab.css">
+  <script defer src="/lab.js"></script>
+</head>
+<body>
+<main>
+  <header class="masthead">
+    <h1>FableShot Vision Lab</h1>
+    <p>Локальная проверка попаданий · Мишень 40 см</p>
+  </header>
+  <section class="panel intake" aria-labelledby="input-title">
+    <h2 id="input-title">1. Кадр и анализ</h2>
+    <div class="controls intake-controls">
+      <label>Фото или видео <input id="media" type="file" accept=".jpg,.jpeg,.png,.mp4,.mov,.avi,.m4v"></label>
+      <label id="review-algorithm">Алгоритм <select id="algorithm"><option value="cam02">CAM-02</option><option value="cam09">CAM-09 · локальные контакты</option><option value="cam07">CAM-07 · эксперимент</option><option value="cam06">CAM-06 · эксперимент</option><option value="cam05">CAM-05 · эксперимент</option><option value="cam04">CAM-04 · эксперимент</option><option value="cam03">CAM-03</option><option value="cam01">CAM-01</option></select></label>
+      <label>Ожидается стрел <input id="expected" type="number" min="0" max="6" step="1" placeholder="Не задано"></label>
+      <button id="open-frame" type="button" disabled>Открыть кадр</button>
+      <button id="analyze" class="primary" type="button" disabled>Анализировать</button>
+    </div>
+    <div class="status-line">
+      <p id="status" role="status" aria-live="polite">Выберите локальный файл или загрузите результат JSON.</p>
+      <span id="elapsed" class="subtle"></span>
+    </div>
+    <div id="scan-controls" class="actions" hidden>
+      <button id="scan-reset" type="button">Начать новую серию</button>
+      <p id="scan-status" class="subtle" role="status"></p>
+    </div>
+    <details id="input-options">
+      <summary>Параметры кадра и импорт</summary>
+      <div class="controls">
+        <label>Импорт результата JSON <input id="import" type="file" accept=".json,application/json"></label>
+        <label>Время кадра, с <input id="timestamp" type="number" min="0" step="any" value="0" disabled></label>
+        <label>Древко, мм <input id="shaft" type="number" min="1" max="20" step="any" value="6"></label>
+      </div>
+      <div class="actions">
+        <label class="inline"><input id="synthetic" type="checkbox"> Синтетический кадр</label>
+        <button id="reanalyze" type="button" disabled>Переанализировать открытый кадр</button>
+      </div>
+    </details>
+  </section>
+
+  <nav class="lab-modes actions" aria-label="Режим работы">
+    <button id="mode-review" type="button" aria-pressed="true">Проверка результата</button>
+    <button id="mode-truth" type="button" aria-pressed="false">Разметка эталона</button>
+    <button id="mode-compare" type="button" aria-pressed="false">Сравнение с эталоном</button>
+  </nav>
+  <section aria-label="Рабочая область кадра">
+    <div id="result-bar" class="panel result-bar">
+      <h2 id="review-title">2. Результат и проверка</h2>
+      <div id="result-stats" class="stats" aria-live="polite" hidden>
+        <div><span>Обнаружено</span><strong id="detected"></strong></div>
+        <div><span>Вход локализован</span><strong id="localized"></strong></div>
+        <div><span>Вход не найден</span><strong id="unresolved"></strong></div>
+        <div><span>Очки неизвестны</span><strong id="unknown"></strong></div>
+        <div><span id="subtotal-label">Известная часть</span><strong id="subtotal"></strong></div>
+      </div>
+      <p id="summary" class="subtle">Результат появится после анализа.</p>
+      <p id="series-prediction" class="series-total" hidden></p>
+    </div>
+  <div class="views">
+    <section class="panel view">
+      <header class="view-head"><h2>Исходный кадр</h2>
+        <div class="actions photo-tools">
+          <label id="review-overlay" class="inline"><input id="overlay" type="checkbox" checked> Наложение</label>
+          <button id="zoom" type="button" aria-pressed="false" disabled>Увеличить</button>
+        </div>
+      </header>
+      <div id="review-layers" class="actions overlay-controls">
+        <label class="inline"><input id="rings" type="checkbox" checked> Кольца</label>
+        <label class="inline"><input id="traces" type="checkbox" checked> Стрелы и входы</label>
+      </div>
+      <div id="truth-photo-tools" class="actions truth-actions truth-photo-tools" hidden>
+        <button id="truth-add" type="button" class="primary">Добавить стрелу</button>
+        <button id="truth-undo" type="button">Отменить правку</button>
+        <div id="truth-photo-steps" class="actions truth-actions" aria-label="Инструмент на фото" hidden>
+          <button id="truth-nock" type="button" aria-pressed="false">1 Хвост</button>
+          <button id="truth-shaft" type="button" aria-pressed="false">2 Ось</button>
+          <button id="truth-contact" type="button" aria-pressed="false">3 Вход</button>
+          <button id="truth-edit" type="button" aria-pressed="false">Правка</button>
+          <button id="truth-pan" type="button" aria-pressed="false">Прокрутка</button>
+          <button id="truth-break" type="button" hidden>Новый участок (B)</button>
+        </div>
+      </div>
+      <div id="photo-stage" class="stage" tabindex="0" aria-label="Фото. При увеличении используйте полосы прокрутки или клавиши со стрелками.">
+        <p id="photo-empty">Здесь будет исходный кадр</p>
+        <canvas id="original" width="640" height="480" aria-label="Исходный кадр для разметки" hidden></canvas>
+      </div>
+      <p id="review-legend" class="legend"><span class="candidate">○ Оценка</span><span class="alternative">◇ Неоднозначно</span><span class="track">– – Вход неизвестен</span><span class="verified">✓ Проверено вручную</span></p>
+      <p id="truth-legend" class="legend" hidden><span class="verified">◆ Хвостовик · ■ Ось · ○ Вход</span><span id="prediction-legend" class="candidate" hidden>– – Результат CAM</span></p>
+      <p id="photo-instruction" class="subtle" role="status"></p>
+    </section>
+    <section id="review-panel" class="panel review" aria-labelledby="arrows-title">
+      <h2 id="arrows-title">Стрелы</h2>
+      <p id="selection-status" role="status" class="subtle">Выберите стрелу в списке или на фото.</p>
+      <div id="predictions"></div>
+      <div class="actions manual-actions">
+        <button id="add" type="button" disabled>Добавить точку</button>
+        <button id="add-hidden" type="button" disabled>Добавить стрелу без точки</button>
+      </div>
+      <div id="annotations"></div>
+    </section>
+    <section id="truth-panel" class="panel" aria-labelledby="truth-title" hidden>
+      <h2 id="truth-title">Разметка эталона</h2>
+      <p id="truth-frame-status" class="subtle"></p>
+      <div id="truth-editor" hidden>
+        <div id="truth-arrow-editor" hidden>
+          <div class="actions truth-actions">
+            <label class="truth-arrow-picker">Стрела <select id="truth-arrow"></select></label>
+            <button id="truth-earlier" type="button" aria-label="Переместить стрелу выше">↑</button>
+            <button id="truth-later" type="button" aria-label="Переместить стрелу ниже">↓</button>
+          </div>
+          <div id="truth-span-tools" class="truth-fields" hidden>
+            <label>Тип участка
+              <select id="truth-span-kind"><option value="observed">Виден</option><option value="uncertain">Сомнительный</option><option value="extrapolated">Предполагаемый</option></select>
+            </label>
+            <label>Разрыв перед новым участком
+              <select id="truth-gap"><option value="occluded">Перекрыт</option><option value="unobserved">Не виден</option></select>
+            </label>
+          </div>
+          <div class="truth-fields">
+            <label>Вход в бумагу
+              <select id="truth-contact-state"><option value="unmarked">Не отмечен</option><option value="observed">Виден · отметить</option><option value="hidden">Скрыт</option><option value="uncertain">Неоднозначен</option></select>
+            </label>
+            <label>Видимость / примечание <input id="truth-visibility" maxlength="500" type="text"></label>
+          </div>
+          <details id="truth-point-tools">
+            <summary>Точки и координаты</summary>
+            <label>Точка <select id="truth-point"></select></label>
+            <div class="truth-fields">
+              <label>X, px <input id="truth-x" type="number" min="0" step="any"></label>
+              <label>Y, px <input id="truth-y" type="number" min="0" step="any"></label>
+              <button id="truth-move" type="button">Применить X/Y</button>
+              <button id="truth-remove-point" type="button">Удалить точку</button>
+              <button id="truth-resume-span" type="button">Добавлять после точки</button>
+            </div>
+          </details>
+          <details open>
+            <summary>Очки по независимому источнику</summary>
+            <p id="truth-score-saved" class="subtle"></p>
+            <div class="truth-fields">
+              <label>Подтверждение
+                <select id="truth-score-state"><option value="unknown">Неизвестны</option><option value="exact">Точные</option><option value="range">Диапазон</option></select>
+              </label>
+              <label id="truth-score-exact-field" hidden>Очки <input id="truth-score-value" type="number" min="0" max="10" step="1"></label>
+              <label id="truth-score-min-field" hidden>От <input id="truth-score-min" type="number" min="0" max="10" step="1"></label>
+              <label id="truth-score-max-field" hidden>До <input id="truth-score-max" type="number" min="0" max="10" step="1"></label>
+            </div>
+            <label id="truth-score-reason-label"><span id="truth-score-reason-title">Причина</span><input id="truth-score-reason" maxlength="500" type="text"></label>
+            <button id="truth-save-score" type="button">Применить очки</button>
+          </details>
+          <details>
+            <summary>Связь ракурсов и удаление</summary>
+            <label>ID физической стрелы в других ракурсах <input id="truth-physical" maxlength="500" type="text"></label>
+            <div class="actions truth-actions">
+              <button id="truth-clear" type="button">Очистить стрелу</button>
+              <button id="truth-delete" type="button">Удалить стрелу</button>
+            </div>
+          </details>
+        </div>
+        <p id="truth-counts" class="subtle"></p>
+        <details>
+          <summary>Серия и калибровка</summary>
+          <label class="inline"><input id="truth-complete" type="checkbox"> Все стрелы кадра учтены</label>
+          <div class="truth-fields">
+            <label>ID физической серии <input id="truth-series" maxlength="500" type="text"></label>
+            <label>Сессия <input id="truth-session" maxlength="500" type="text"></label>
+            <label>Раздел <select id="truth-split"><option value="">Не задан</option><option value="dev">dev</option><option value="held-out">held-out</option></select></label>
+            <label>Древко, мм <input id="truth-diameter" type="number" min="1" max="20" step="any"></label>
+          </div>
+          <label>Независимая калибровка <input id="truth-calibration" maxlength="500" type="text"></label>
+          <label>Заметки к кадру <input id="truth-notes" maxlength="500" type="text"></label>
+        </details>
+        <div class="actions truth-actions">
+          <button id="truth-export" type="button">Сохранить эталон JSON</button>
+          <button id="truth-import-button" type="button">Открыть эталон JSON</button>
+          <input id="truth-import" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+      <p id="truth-status" class="subtle" role="status"></p>
+    </section>
+    <section id="compare-panel" class="panel" aria-labelledby="compare-title" hidden>
+      <h2 id="compare-title">Сравнение с эталоном</h2>
+      <p id="compare-frame-status" class="subtle"></p>
+      <div id="compare-tools" hidden>
+        <div class="truth-fields">
+          <label>Результат кадра <select id="compare-algorithm"></select></label>
+          <button id="compare-import-button" type="button">Открыть результат JSON</button>
+          <input id="compare-import" type="file" accept=".json,application/json" hidden>
+        </div>
+        <div class="actions truth-actions">
+          <button id="compare-analyze" type="button">Анализировать этот кадр</button>
+          <button id="compare-save-prediction" type="button" disabled>Сохранить результат CAM JSON</button>
+          <button id="compare-export" type="button" disabled>Сохранить сравнение JSON</button>
+        </div>
+        <p id="compare-status" class="subtle" role="status"></p>
+        <p id="compare-summary"></p>
+        <div id="compare-arrows"></div>
+        <details>
+          <summary>Ручное соответствие</summary>
+          <p class="subtle">Укажите связь, если можете подтвердить её для этого кадра. Эталон хранится отдельно.</p>
+          <div class="truth-fields">
+            <label>Стрела эталона <select id="compare-arrow"></select></label>
+            <label>Кандидат CAM <select id="compare-candidate"></select></label>
+          </div>
+          <div class="actions truth-actions">
+            <button id="compare-link" type="button">Связать</button>
+            <button id="compare-unlink" type="button">Вернуть автоматическое</button>
+          </div>
+        </details>
+      </div>
+    </section>
+  </div>
+  </section>
+
+  <details id="review-technical" class="panel technical">
+    <summary>3. Технические детали</summary>
+    <section>
+    <header class="view-head"><h2>Калибровка</h2><span id="quality" class="subtle"></span></header>
+    <div class="actions">
+      <button id="select-roi" type="button" disabled>Выбрать область мишени</button>
+      <button id="reset" type="button" disabled>Сбросить к авто</button>
+    </div>
+    <p id="roi-status" class="subtle" role="status"></p>
+    <div id="diagnostics" class="subtle"></div>
+    <details>
+      <summary>Нормализованный вид и слои диагностики</summary>
+      <div class="actions">
+        <label class="inline"><input id="arcs" type="checkbox"> Измеренные дуги</label>
+        <label id="fragment-control" class="inline" hidden><input id="fragments" type="checkbox"> Фрагменты осей</label>
+        <label id="rejected-control" class="inline" hidden><input id="rejected" type="checkbox"> Отклонённые следы</label>
+      </div>
+      <canvas id="rectified" width="512" height="512" aria-label="Нормализованная мишень"></canvas>
+    </details>
+    <details>
+      <summary>Ручная гомография по четырём известным точкам</summary>
+      <p>Укажите известные координаты X/Y относительно центра и радиуса мишени, Y вниз.
+        Отметьте соответствующие точки на исходном кадре по часовой стрелке. Для маркера нужны
+        известные размер и положение относительно мишени и общая плоскость.</p>
+      <label>Координаты маркера в порядке кликов
+        <input id="marker-coords" type="text" placeholder="[[-0.8,-0.8],[0.8,-0.8],[0.8,0.8],[-0.8,0.8]]">
+      </label>
+      <div class="actions">
+        <label class="inline"><input id="coplanar" type="checkbox"> Геометрия известна, точки в плоскости мишени</label>
+        <button id="mark-corners" type="button" disabled>Отметить 4 точки</button>
+        <button id="apply-marker" type="button" disabled>Применить</button>
+      </div>
+      <p id="marker-status" class="subtle"></p>
+    </details>
+    <details id="track-details" hidden>
+      <summary>Диагностика стрел</summary>
+      <div id="track-diagnostics" class="subtle"></div>
+    </details>
+  </section>
+
+  <details class="passport">
+    <summary>Паспорт кадра</summary>
+    <div class="controls">
+      <label>Файл относительно манифеста <input id="path" type="text"></label>
+      <label>ID физической серии <input id="series" type="text"></label>
+      <label>Сессия <input id="session" type="text"></label>
+      <label>Место <input id="venue" type="text"></label>
+      <label>Устройство <input id="device" type="text"></label>
+      <label>URL источника <input id="url" type="text"></label>
+      <label>Лицензия / разрешение <input id="permission" type="text"></label>
+      <label>Источник проверенных очков <input id="truth-source" type="text"></label>
+      <label>Неопределённость / перекрытия <input id="uncertainty" type="text"></label>
+      <label>Фактическое число стрел <input id="actual" type="number" min="0" max="6" step="1" placeholder="Неизвестно"></label>
+      <label>Раздел выборки <select id="split"><option value="dev">dev</option><option value="held-out">held-out</option></select></label>
+    </div>
+  </details>
+    <div class="actions export-actions">
+      <button id="export-manifest" type="button" disabled>Сохранить манифест JSON</button>
+      <button id="export-bundle" type="button" disabled>Сохранить кадр с разметкой JSON</button>
+      <button id="export-overlay" type="button" disabled>Сохранить наложение PNG</button>
+    </div>
+    <p id="export-status" class="subtle" role="status"></p>
+  </details>
+</main>
+</body>
+</html>
