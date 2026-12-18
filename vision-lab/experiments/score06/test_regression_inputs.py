@@ -135,6 +135,20 @@ class RegressionInputsTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'target profile'):
                     load_cases(self.downloads / name)
 
+    def test_full_x_face_import_preserves_profile_and_ten_point_x(self):
+        case = _case('series')
+        case['target']['profileId'] = 'wa-indoor-full-x-v1'
+        case['actualSeries']['shots'][0].update(points=10, code='X')
+        case['actualSeries']['total'] = 18
+        self.export('FableShot-Vision-test.zip', case, [_PNG])
+        rows, _, _ = self.collect()
+        self.assertEqual(rows[0]['target'], case['target'])
+        self.assertEqual(rows[0]['diary'], [10, 8, 0])
+        case['actualSeries']['target'] = dict(case['target'], profileId='wa-indoor-outer-v1')
+        self.export('FableShot-Vision-test.zip', case, [_PNG])
+        with self.assertRaises(ValueError):
+            self.collect()
+
     def test_profile_variants_require_a_valid_number_and_the_same_sheet(self):
         invalid = [dict(shaftDiameterMm=v) for v in (None, True, '4.5', .99, 20.1, float('nan'), float('inf'))]
         invalid.extend([dict(profileId='other'), dict(diameterMm=600), dict(unknown=1)])

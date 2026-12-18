@@ -16,7 +16,7 @@ def _supported_target(target):
     if not isinstance(target, dict) or target.keys() != _PROFILE.keys():
         return False
     value = target['shaftDiameterMm']
-    return (target['profileId'] == _PROFILE['profileId'] and target['diameterMm'] == _PROFILE['diameterMm']
+    return (target['profileId'] in (_PROFILE['profileId'], 'wa-indoor-full-x-v1') and target['diameterMm'] == _PROFILE['diameterMm']
             and type(value) in (int, float) and 1 <= value <= 20)
 
 
