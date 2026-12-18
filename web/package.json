@@ -1,13 +1,13 @@
 {
   "name": "fableshot-web",
   "private": true,
-  "version": "0.30.46",
+  "version": "0.30.47",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "config": {
-    "androidVersionCode": 90
+    "androidVersionCode": 91
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort --mode demo",

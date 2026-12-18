@@ -11,10 +11,12 @@ const releaseTitleByCode = new Map([
   ['84', 'Тестировщикам +10 к точности'],
   ['85', 'ВОЛЬНЫЕ ВПЕРЕД!!!'],
   ['90', 'Мы научились видеть дырки'],
+  ['91', 'Стрела сейчас с нами в одной комнате?'],
 ]);
 const defaultReleaseBody = 'Доступно обновление!';
 const releaseBodyByCode = new Map([
   ['90', 'Родители гордятся. Vision обновлён.'],
+  ['91', 'Мишень отказалась от дачи показаний. Обновлён'],
 ]);
 
 export function releasePushMessage(release, { tag, code, commit, releaseId }) {
