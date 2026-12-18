@@ -23,6 +23,7 @@ test('centered-group preview changes only the map and respects the selected seri
   await expect(map.getByTestId('hit-map-centered')).toHaveCount(0);
   await map.getByTestId('hit-map-next').click();
   await expect(map.getByTestId('hit-map-score')).toHaveText('18/30');
+  await expect(map.getByTestId('hit-map-average')).toHaveText('· 6,0');
   await expect(map.getByTestId('hit-map-potential-delta')).toHaveText('+12 очк.');
   await expect(map.getByRole('switch', { name: 'Без смещения' })).toHaveAttribute('aria-checked', 'false');
   await expect(map.getByRole('switch', { name: 'Без смещения' })).toHaveAccessibleDescription('+12 очк. Показать потенциал группы');
@@ -41,6 +42,7 @@ test('centered-group preview changes only the map and respects the selected seri
   const actualX = await map.getByTestId('hit-map-hit').first().getAttribute('cx');
   await map.getByTestId('hit-map-centered').click();
   await expect(map.getByTestId('hit-map-score')).toHaveText('30/30');
+  await expect(map.getByTestId('hit-map-average')).toHaveText('· 10,0');
   await expect(map.getByRole('switch', { name: 'Без смещения' })).toHaveAttribute('aria-checked', 'true');
   await expect(map.getByRole('switch', { name: 'Без смещения' })).toHaveAccessibleDescription('+12 очк. Симуляция · исходная кучность');
   await expect(map.getByTestId('hit-map-plot')).toHaveAccessibleName(/симуляция без смещения/);

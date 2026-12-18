@@ -18,6 +18,7 @@ import { statisticVisible } from './statistics-visibility.ts';
 import { clampTargetZoom, TargetZoom } from './TargetZoom.tsx';
 import { ReportRoundFilter } from './ReportRoundFilter.tsx';
 import { useReportView } from './report-view.ts';
+import { formatAverage } from './preferences.ts';
 
 type MapSeries = { id: number; round: number; roundId?: number; number: number; shots: readonly Shot[]; conditions?: Conditions };
 const side = 260;
@@ -184,6 +185,7 @@ export function TrainingHitMap({ series, conditions, reportId, aggregate = false
   const geometry = hitGeometry(shots, conditions.targetDiameterMm);
   const spread = preferences.maximumSpread ? maximumSpread(shots, conditions.targetDiameterMm) : geometry?.rmsMm;
   const score = summarize(shots);
+  const shownAverage = centered && shots.length ? potential.score / shots.length : score.average;
   const millimeterValue = (value?: number | null) => value == null ? '—' : `${millimeters.format(value)} мм`;
   const previous = <button type="button" className="icon-button" aria-label="Предыдущая серия на карте" data-testid="hit-map-previous"
     disabled={index < 0} onClick={() => setSelectedId(roundSeries[index - 1]?.id ?? null)}><Icon name="left" /></button>;
@@ -217,7 +219,11 @@ export function TrainingHitMap({ series, conditions, reportId, aggregate = false
     </div>}
     {(visible('result') || visible('grouping') || visible('offset')) && <div className="hit-map-summary">
       <dl className="report-metric-grid hit-map-readings" aria-live="polite">
-        {visible('result') && <div><dt>{centered ? 'Расчётные очки' : 'Очки'}</dt><dd data-testid="hit-map-score">{centered ? potential.score : score.points}/{score.maximum}</dd></div>}
+        {visible('result') && <div><dt>{centered ? 'Расчётные очки' : 'Очки'}</dt>
+          <dd className="hit-map-score-reading"><span data-testid="hit-map-score">{centered ? potential.score : score.points}/{score.maximum}</span>
+            {visible('average') && shownAverage !== null && <span className="hit-map-average" data-testid="hit-map-average"
+              title="Средний балл" aria-label={`Средний балл: ${formatAverage(shownAverage, preferences.averageHundredths)}`}>· {formatAverage(shownAverage, preferences.averageHundredths)}</span>}
+          </dd></div>}
         {!relativeMap && visible('grouping') && <div><dt>{preferences.maximumSpread ? 'Макс. разброс' : aggregate ? 'Общий RMS' : 'Разброс RMS'}</dt><dd data-testid="hit-map-rms">{millimeterValue(spread)}</dd></div>}
         {!relativeMap && visible('offset') && <div><dt>Смещение</dt><dd data-testid="hit-map-shift">{millimeterValue(centered ? 0 : geometry?.shiftMm)}</dd></div>}
       </dl>

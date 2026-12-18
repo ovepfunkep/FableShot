@@ -133,6 +133,7 @@ test('traffic-light map filters individual faces and keeps map and score consist
   await map.getByTestId('hit-map-spot-2').click();
   await expect(map.getByTestId('hit-map-miss')).toHaveCount(1);
   await expect(map.getByTestId('hit-map-score')).toHaveText('8/20');
+  await expect(map.getByTestId('hit-map-average')).toHaveText('· 4,0');
   await map.getByTestId('hit-map-spot-all').click();
   await expect(map.getByTestId('hit-map-hit')).toHaveCount(3);
   const zoom = await map.getByRole('group', { name: 'Приближение мишени' }).boundingBox();
@@ -221,6 +222,7 @@ test('map and zone distribution share conditions while the map can isolate one s
   await expect(map.getByTestId('hit-map-mode-points')).toHaveCount(0);
   await expect(map.getByTestId('hit-map-hit')).toHaveCount(4);
   await expect(map.getByTestId('hit-map-score')).toHaveText('39/50');
+  await expect(map.getByTestId('hit-map-average')).toHaveText('· 7,8');
   await expect(page.getByTestId('report-result-score')).toHaveText(/49\s*\/\s*60/);
   await expect(map.getByRole('list', { name: 'Попадания по зонам' })).toHaveCount(0);
   await expect(page.getByTestId('report-zone-M')).toHaveAccessibleName('Промах, стрел: 1');
