@@ -7,7 +7,9 @@ import statistics
 def _assignment(cost):
     """Rectangular Hungarian algorithm, with at least as many columns as rows."""
     n, m = len(cost), len(cost[0])
-    u, v = [0.0] * (n + 1), [0.0] * (m + 1)
+    # Integer costs (including exact priority bits) stay integral. Spatial
+    # assignments with floating-point distances promote these as needed.
+    u, v = [0] * (n + 1), [0] * (m + 1)
     owner = [0] * (m + 1)
     for row in range(1, n + 1):
         # Column zero is the root of the augmenting path for this row.

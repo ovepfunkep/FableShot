@@ -28,7 +28,14 @@ small,.small{font-size:13px;color:var(--sub)}
 .logo{display:inline-grid;place-items:center;width:25px;height:25px;border:2px solid var(--mint);border-radius:50%}
 .logo:before{content:"";border-radius:50%;border:2px solid var(--mint);background:var(--mint);background-clip:content-box;padding:2px;box-sizing:border-box;width:15px;height:15px}
 .brand span:last-child{color:var(--sub);font-weight:500;letter-spacing:0;border-left:1px solid var(--line);padding-left:12px}
-.heading{margin:22px 0 16px;align-items:baseline}
+.heading{margin:22px 0 16px}
+#coverage{margin-top:5px}
+#timing{border-collapse:collapse;font-size:14px;white-space:nowrap}
+#timing th,#timing td{text-align:right;font-weight:400;padding:1px 0 1px 24px}
+#timing th:first-child{text-align:left;padding-left:0}
+#timing thead{color:var(--sub);font-size:13px}
+#timing tbody tr:first-child{color:var(--mint)}
+#timing tbody td:first-of-type{font-weight:650}
 .panel,.totals{background:var(--card);border:1px solid var(--line);border-radius:18px}
 .totals{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:18px 0}
 .stat{padding:0 22px;min-width:0}
@@ -159,6 +166,8 @@ dialog .canvas img{max-height:none;max-width:none}
 @media(max-width:650px){
   main{padding:14px 10px 36px;width:100%}
   header{gap:5px!important}.heading{margin:15px 0 12px;gap:4px}
+  #timing{margin-top:6px;width:100%;font-size:13px}
+  #timing th,#timing td{padding-left:6px}
   .totals{display:block;padding:4px 12px}
   .stat{padding:7px 0;display:grid;grid-template-columns:minmax(186px,1.3fr) 1fr;align-items:center;gap:0 12px}
   .stat+.stat{border:0;border-top:1px solid var(--line)}
@@ -190,8 +199,14 @@ dialog .canvas img{max-height:none;max-width:none}
   <div class="row"><small id="date"></small><button id="add" hidden>＋ Добавить</button><button id="openTrash" hidden>Корзина</button></div>
 </header>
 <div class="row between heading">
-  <h1>Сверка результатов</h1>
-  <span class="small" id="coverage"></span>
+  <div>
+    <h1>Сверка результатов</h1>
+    <p class="small" id="coverage"></p>
+  </div>
+  <table id="timing" aria-label="Время распознавания одного фото за весь прогон" hidden>
+    <thead><tr><th id="runCount"></th><th>Среднее</th><th>Мин.</th><th>Макс.</th></tr></thead>
+    <tbody></tbody>
+  </table>
 </div>
 <section class="totals" aria-label="Итоги выбранного набора" id="stats"></section>
 <div id="savebar" class="row between">
@@ -237,10 +252,10 @@ dialog .canvas img{max-height:none;max-width:none}
       <form id="entry">
         <div class="fields">
           <label>Ожидается на фото
-            <input id="points" autocomplete="off" placeholder="10, 9–10, 8" maxlength="100" aria-describedby="error">
+            <input id="points" autocomplete="off" placeholder="10, 9–10, 8" aria-describedby="error">
           </label>
           <label>Необязательно
-            <input id="optional" autocomplete="off" placeholder="7–8" maxlength="100" aria-describedby="error">
+            <input id="optional" autocomplete="off" placeholder="7–8" aria-describedby="error">
           </label>
         </div>
         <div class="row actions">
@@ -365,6 +380,19 @@ function make(tag, label, cls) {
   if (label != null) node.textContent = label
   if (cls) node.className = cls
   return node
+}
+function showTiming() {
+  const timing = data.totals?.timingMs
+  if (!data.rows.length || !timing) return
+  $('runCount').textContent = 'Всего '+data.rows.length+' фото'
+  const format = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
+  for (const key of kinds) {
+    const row = $('timing').tBodies[0].insertRow()
+    row.append(make('th',modeLabels[key]))
+    for (const field of ['mean','min','max'])
+      row.append(make('td',format.format(timing[key][field])+' мс'))
+  }
+  $('timing').hidden = false
 }
 function metric(title, value, total, base, info, set) {
   const slot = make('div',null,'stat')
@@ -673,7 +701,8 @@ function show() {
   if (result.proposals.some(p => p.positionUncertain)) {
     if (result.exact) title = 'Очки совпали, проверьте контуры'
     $('verdict').className = 'amber'
-    const reason = result.damageAdjusted ? 'Отметки восстановлены по краям разрыва.' :
+    const reason = result.proposals.some(p => p.reason === 'shaft') ? 'Место входа стрелы частично скрыто. Контур определён по древку.' :
+      result.damageAdjusted ? 'Отметки восстановлены по краям разрыва.' :
       'На повреждённом участке трудно разделить отметки.'
     explanation = reason + (result.exact ? '' : ' '+explanation)
   }
@@ -817,13 +846,14 @@ function importMessage(text,error=false) {
 function selectFiles(files) {
   selection = Array.from(files)
   const invalid = selection.find(f => !/\.(zip|png|jpe?g)$/i.test(f.name))
-  const large = sum(selection.map(f => f.size)) > 47*1024*1024
+  // Match the server's 224 MiB JSON limit, reserving room for Base64 and metadata.
+  const large = sum(selection.map(f => f.size)) > 160*1024*1024
   $('confirmAdd').disabled = !!invalid || large || !selection.length
   $('pickFiles').replaceChildren(
     document.createTextNode(selection.length ? selection[0].name : 'Выбрать файлы'),
     make('small',selection.length ? (selection.length > 1 ? 'Ещё файлов — '+(selection.length-1)+' · ' : '')+
       'Изменить выбор' : 'ZIP, JPG, PNG'))
-  importMessage(invalid ? 'Выберите ZIP, JPG или PNG.' : large ? 'За раз можно добавить до 47 МБ.' : '',
+  importMessage(invalid ? 'Выберите ZIP, JPG или PNG.' : large ? 'За раз можно добавить до 160 МиБ.' : '',
     !!invalid || large)
 }
 function openImport(files=[]) {
@@ -985,8 +1015,49 @@ $('trash').onclick = e => {
   if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)
     $('trash').close()
 }
-// Low six bits are correct matches. The next six record clarification errors.
-// Retain the first path to each state to break ties as in score_expectations.py.
+// Same rectangular assignment as metrics._assignment. BigInt preserves
+// the low priority bits for repeated ranges on long score sheets.
+function assignScores(cost) {
+  if (!cost.length) return []
+  const n = cost.length, m = cost[0].length
+  const u = Array(n+1).fill(0n), v = Array(m+1).fill(0n), owner = Array(m+1).fill(0)
+  for (let row = 1; row <= n; row++) {
+    owner[0] = row
+    let col = 0
+    const used = new Set(), slack = [], parent = []
+    while (owner[col]) {
+      used.add(col)
+      const i = owner[col]
+      let next
+      for (let j = 1; j <= m; j++) {
+        if (used.has(j)) continue
+        const gap = cost[i-1][j-1] - u[i] - v[j]
+        if (slack[j] === undefined || gap < slack[j]) {
+          slack[j] = gap
+          parent[j] = col
+        }
+        if (next === undefined || slack[j] < slack[next]) next = j
+      }
+      const delta = slack[next]
+      for (let j = 0; j <= m; j++) {
+        if (used.has(j)) {
+          u[owner[j]] += delta
+          v[j] -= delta
+        } else slack[j] -= delta
+      }
+      col = next
+    }
+    while (col) {
+      owner[col] = owner[parent[col]]
+      col = parent[col]
+    }
+  }
+  const pairs = []
+  for (let j = 1; j <= m; j++) {
+    if (owner[j] && cost[owner[j]-1][j-1] < 0n) pairs.push([j-1,owner[j]-1])
+  }
+  return pairs
+}
 function compareExpected(scores,required,optional,ranges=null,allowAnswers=false) {
   const sorted = scores.map((s,i) => ({s,range:ranges?.[i] ?? [s,s]})).sort((a,b) => a.s-b.s)
   scores = sorted.map(p => p.s)
@@ -994,54 +1065,45 @@ function compareExpected(scores,required,optional,ranges=null,allowAnswers=false
   const slots = required.concat(optional).map(bounds)
   const width = i => slots[i][1]-slots[i][0]
   const order = slots.map((_,i) => i).sort((a,b) => width(a)-width(b) || a-b)
-  const has = (mask,i) => (mask >> i) & 1
-  let states = new Map([[0,[]]])
-  for (const [j,value] of scores.entries()) {
-    const next = new Map(states)
-    for (const [mask,pairs] of states) {
-      for (const i of order) {
-        const [low,high] = slots[i]
-        const selectable = allowAnswers && low === high && low >= ranges[j][0] && low <= ranges[j][1]
-        if (has(mask,i) || has(mask,i+6) || !((value >= low && value <= high) || selectable)) continue
-        const correct = low === high || (ranges[j][0] === low && ranges[j][1] === high)
-        const target = mask | (1 << (correct ? i : i+6))
-        if (!next.has(target)) next.set(target,[...pairs,[j,i]])
-      }
-    }
-    states = next
-  }
-  const mandatory = mask => sum(required.map((_,i) => has(mask,i)))
-  const occupied = mask => sum(order.map(i => has(mask,i)))
-  let best = 0, priority = -1
-  for (const mask of states.keys()) {
-    const errors = mask >> 6
-    // At most six slots. Give complete answers priority over diagnoses.
-    let rank = mandatory(mask)*7+occupied(mask)
-    rank = (rank*7+mandatory(errors))*7+occupied(errors)
-    rank = rank*7+sum(order.map(i => width(i) ? has(mask,i) : 0))
-    for (const i of order) rank = rank*2+has(mask | errors,i)
-    if (rank > priority) { best = mask; priority = rank }
-  }
-  const pairs = states.get(best)
-  const missingIndices = required.map((_,i) => i).filter(i => !has(best,i) && !has(best,i+6))
+  const n = slots.length, base = BigInt(n+1)
+  const m = BigInt(scores.length), tieScale = base**m
+  const place = scores.map((_,j) => base**(m-BigInt(j)-1n))
+  const correct = (i,j) => !width(i) || (ranges[j][0] === slots[i][0] && ranges[j][1] === slots[i][1])
+  // One dummy column per expectation. Keep the priority order in score_expectations.py.
+  const cost = slots.map(([lo,hi],i) => {
+    const specific = BigInt(n-order.indexOf(i))
+    const priority = i < required.length ? base+1n : 1n
+    return scores.map((value,j) => {
+      const selectable = allowAnswers && lo === hi && lo >= ranges[j][0] && lo <= ranges[j][1]
+      if (!selectable && (value < lo || value > hi)) return 1n
+      const ok = correct(i,j)
+      const rank = priority * (ok ? base*base : 1n)
+      const priorityBits = ((rank*base + (ok && lo !== hi ? 1n : 0n)) << BigInt(n)) + (1n << (specific-1n))
+      return -(((priorityBits << m) - (1n << BigInt(j))) * tieScale + specific*place[j])
+    }).concat(Array(n).fill(0n))
+  })
+  const pairs = assignScores(cost)
+  const filled = new Set(pairs.map(([,i]) => i))
+  const missingIndices = required.map((_,i) => i).filter(i => !filled.has(i))
   const used = new Set(pairs.map(([j]) => j))
   const extraIndices = scores.map((_,j) => j).filter(j => !used.has(j))
-  const optionalIndices = pairs.filter(([,i]) => i >= required.length && has(best,i)).map(([j]) => j)
-  const rangeIssues = pairs.filter(([,i]) => has(best,i+6)).map(([index,slot]) => ({
+  const matches = pairs.filter(([j,i]) => i < required.length && correct(i,j)).length
+  const optionalIndices = pairs.filter(([j,i]) => i >= required.length && correct(i,j)).map(([j]) => j)
+  const rangeIssues = pairs.filter(([j,i]) => !correct(i,j)).map(([index,slot]) => ({
     index,slot,optional:slot >= required.length,score:scores[index],expected:slots[slot],actual:ranges[index]
   }))
   if (allowAnswers) {
     const answers = []
     for (const [j,slot] of pairs) {
-      if (!has(best,slot)) continue
+      if (!correct(slot,j)) continue
       const [lo,hi] = slots[slot]
       if (lo === hi && lo !== scores[j]) answers.push({index:j,slot,score:lo})
     }
-    return {matches:mandatory(best),optionalMatches:optionalIndices.length,
+    return {matches,optionalMatches:optionalIndices.length,
       exact:!missingIndices.length && !extraIndices.length && !rangeIssues.length,rangeIssues,answers}
   }
   const delta = optional.length || required.some(Array.isArray) ? null : sum(scores)-sum(required)
-  return {matches:mandatory(best),missingIndices,missing:missingIndices.map(i => required[i]),
+  return {matches,missingIndices,missing:missingIndices.map(i => required[i]),
     extraIndices,extra:extraIndices.map(i => scores[i]),
     optionalIndices,optionalMatches:optionalIndices.length,optionalScores:optionalIndices.map(i => scores[i]),
     rangeIssues,exact:!missingIndices.length && !extraIndices.length && !rangeIssues.length,delta}
@@ -1106,8 +1168,12 @@ $('entry').onsubmit = event => {
     $('error').textContent = error.message
     return
   }
-  if (!required.length && !optional.length || required.length + optional.length > 6) {
-    $('error').textContent = 'Введите от 1 до 6 отметок суммарно в двух полях.'
+  if (!required.length && !optional.length) {
+    $('error').textContent = 'Введите хотя бы одну отметку или выберите «Нет отметок».'
+    return
+  }
+  if (required.length + optional.length > data.reviewLimit) {
+    $('error').textContent = 'В двух полях можно указать до '+data.reviewLimit+' отметок суммарно.'
     return
   }
   updateScores(optional.length || required.some(Array.isArray) ?
@@ -1199,6 +1265,7 @@ document.addEventListener('keydown',e => {
 })
 $('date').textContent = new Date(data.generated).toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short'})
 $('gate').textContent = 'В разметке фото нужна отдельная пара для каждой отметки. Учитывается оценка в указанном диапазоне на расстоянии до '+data.gate+' мм включительно. Учитываем все размеченные фото, в том числе повторные.'
+showTiming()
 openReview()
 </script>
 </body>

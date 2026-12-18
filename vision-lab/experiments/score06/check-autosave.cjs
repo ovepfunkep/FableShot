@@ -31,7 +31,7 @@ async function check(browser, width) {
   const sha = await page.evaluate(() => active.sha)
   assert.equal(await page.inputValue('#points'), '')
   assert.equal(await page.inputValue('#comment'), '')
-  await page.fill('#points', '10, 5-6')
+  await page.fill('#points', '10, 9, 8, 8, 7, 6, 5-6')
   await page.fill('#optional', '2–3')
   assert.match(await page.innerText('#error'), /черновике/)
   await page.click('#add')
@@ -44,7 +44,7 @@ async function check(browser, width) {
   await page.click('#entry button[type=submit]')
   await current(page, 'saved')
   assert.equal(await page.innerText('#error'), '')
-  const expected = { required: [10, [5, 6]], optional: [[2, 3]] }
+  const expected = { required: [10, 9, 8, 8, 7, 6, [5, 6]], optional: [[2, 3]] }
   assert.deepEqual(read().scores[sha], expected)
   await inspect('saved')
 

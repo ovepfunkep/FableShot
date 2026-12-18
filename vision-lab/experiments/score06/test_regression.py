@@ -40,6 +40,20 @@ class RegressionTests(unittest.TestCase):
         self.assertTrue(row['shafts']['exact'])
         self.assertEqual(totals([row])['diary']['shafts']['exact'], 1)
 
+    def test_times_include_unlabelled_failed_and_nonfinal_photos_once_per_mode(self):
+        unknown = score_row(photo('unknown'), {}, {}, {},
+                            dict(rings=dict(failed(), ms=91), classic=dict(output(), ms=3)))
+        early = score_row(photo('early', [9], final=False), {}, {}, {},
+                          dict(rings=dict(output(), ms=0), classic=dict(failed(), ms=14)))
+        edited = score_row(photo('edited', [8]), {}, {}, {'edited': [9]},
+                           dict(rings=dict(output(), ms=10), classic=dict(output(), ms=7)))
+        self.assertEqual(totals([unknown, early, edited])['timingMs'], {
+            'rings': dict(mean=33.7, min=0, max=91),
+            'classic': dict(mean=8, min=3, max=14),
+        })
+        self.assertEqual(totals([unknown])['timingMs']['rings'], dict(mean=91, min=91, max=91))
+        self.assertEqual(totals([])['timingMs'], {})
+
     def test_paper_correction_is_the_primary_result_for_all_references(self):
         frame = photo('tear', [9])
         rings = output((22, 10))
@@ -304,6 +318,17 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(outside['matches'], 0)
         self.assertFalse(outside['exact'])
         self.assertTrue(compare_expectations([6], [6], [], [[5, 6]])['exact'])
+
+    def test_large_multiset_keeps_duplicates_and_late_clarification_slots_distinct(self):
+        expected = [8] * 32 + [[8, 9]]
+        scores = [8] * 33 + [9]
+        result = compare_expectations(scores, expected, [9])
+        self.assertEqual((result['matches'], result['optionalIndices']), (32, [33]))
+        self.assertEqual(result['rangeIssues'][0]['slot'], 32)
+        self.assertEqual(result['rangeIssues'][0]['index'], 32)
+        self.assertFalse(result['exact'])
+        ranges = [None] * 32 + [[8, 9], None]
+        self.assertTrue(compare_expectations(scores, expected, [9], ranges)['exact'])
 
     def test_optional_range_may_be_absent_but_must_match_if_present(self):
         absent = compare_expectations([], [], [[5, 6]])

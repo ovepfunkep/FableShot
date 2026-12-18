@@ -42,8 +42,8 @@ def _archive(raw):
     try:
         with ZipFile(BytesIO(raw)) as archive:
             entries = archive.infolist()
-            if sum(item.file_size for item in entries) > 10 * 1024**2:
-                raise InvalidUpload('Распакованный размер одной части ZIP превышает 10 МБ.')
+            if sum(item.file_size for item in entries) > 160 * 1024**2:
+                raise InvalidUpload('Распакованный размер ZIP превышает 160 МБ.')
             manifest = json.loads(archive.read('manifest.json'))
             if not isinstance(manifest, dict) or manifest.get('product') != 'FableShot Vision':
                 raise InvalidUpload('Выберите ZIP с диагностикой FableShot Vision.')
@@ -82,10 +82,13 @@ def _stage(batch, owner, files):
             raw = b64decode(item['data'], validate=True)
         except ValueError as exc:
             raise InvalidUpload('Не удалось прочитать данные файла.') from exc
-        if suffix == '.zip':
-            _archive(raw)
-        else:
-            _image(raw, suffix)
+        try:
+            if suffix == '.zip':
+                _archive(raw)
+            else:
+                _image(raw, suffix)
+        except InvalidUpload as exc:
+            raise InvalidUpload(f'{name}: {exc}') from exc
         with (batch / name).open('xb') as stream:
             stream.write(raw)
         fingerprint.append((name, sha256(raw).hexdigest()))

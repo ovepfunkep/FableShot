@@ -10,6 +10,9 @@ from diary_archive import _component, _PROFILE, png_bytes, recorded_scores
 from diary_positions import diary_points
 
 OUTPUT = LOCAL / 'diary-score06'
+# Bound the cost of matching user-supplied expectations in an imported file.
+# This applies only to the editor, never to the detector or recorded series.
+MAX_REVIEW_MARKS = 100
 
 
 def _supported_target(target):
@@ -44,12 +47,12 @@ def _has_export_manifest(path):
     return isinstance(manifest, dict) and manifest.get('product') == 'FableShot Vision'
 
 
-def _archive_rows(path, parts, folder_owner):
+def _archive_rows(path, folder_owner):
     with ZipFile(path) as archive:
         names = archive.namelist()
         require(len(names) == len(set(names)), f'{path.name} — повтор записи ZIP')
-        require(sum(entry.file_size for entry in archive.infolist()) <= 10 * 1024**2,
-                f'{path.name} — превышен размер части')
+        require(sum(entry.file_size for entry in archive.infolist()) <= 160 * 1024**2,
+                f'{path.name} — превышен размер архива')
         manifest = json.loads(archive.read('manifest.json'))
         require(isinstance(manifest, dict) and manifest.get('product') == 'FableShot Vision'
                 and type(manifest.get('schemaVersion')) is int and manifest['schemaVersion'] == 1,
@@ -63,11 +66,6 @@ def _archive_rows(path, parts, folder_owner):
         stem = re.sub(r'-part-\d+-of-\d+(?: \(\d+\))?$', '', path.stem)
         prefix, marker, _ = stem.partition('FableShot-Vision')
         owner = prefix.strip(' _-') if marker else ''
-        if total > 1:
-            named = marker or stem != path.stem
-            found = parts.setdefault((path.parent, stem if named else '', total), set())
-            require(named or number not in found, f'{path.name} — неоднозначный набор частей в {path.parent.name}')
-            found.add(number)
         for case_id in cases:
             folder = 'cases/' + _component(case_id)
             case = json.loads(archive.read(folder + '/case.json'))
@@ -158,18 +156,15 @@ def collect(downloads, lab=LAB, inbox=OUTPUT / 'input', extra=()):
             if path.suffix.lower() == '.zip' and _plain_entry(path):
                 if 'FableShot-Vision' in path.name or _has_export_manifest(path):
                     archives.append((path, owner))
-    images, parts = {}, {}
+    images = {}
     duplicates = 0
     for archive, owner in archives:
-        for row in _archive_rows(archive, parts, owner):
+        for row in _archive_rows(archive, owner):
             old = images.get(row['sha'])
             if old:
                 duplicates += 1
                 row = _merge_photo(old, row)
             images[row['sha']] = row
-    for (_, name, total), found in parts.items():
-        missing = set(range(1, total + 1)) - found
-        require(not missing, f'{name or "ZIP"} — отсутствуют части {sorted(missing)}')
     # Select once across all exports of a series, including non-overlapping snapshots.
     latest = {}
     for row in images.values():
@@ -236,11 +231,12 @@ def _is_score(value):
 def _valid_answer(scores, extended):
     # [] confirms a blank photo, [0] records one miss.
     if isinstance(scores, list):
-        return len(scores) <= 6 and all(_is_score(value) for value in scores)
+        return len(scores) <= (MAX_REVIEW_MARKS if extended else 6) and all(_is_score(value) for value in scores)
     if not extended or not isinstance(scores, dict) or scores.keys() != {'required', 'optional'}:
         return False
     required, optional = scores['required'], scores['optional']
-    if not isinstance(required, list) or not isinstance(optional, list) or not 1 <= len(required) + len(optional) <= 6:
+    if (not isinstance(required, list) or not isinstance(optional, list)
+            or not 1 <= len(required) + len(optional) <= MAX_REVIEW_MARKS):
         return False
     for value in required + optional:
         if _is_score(value):

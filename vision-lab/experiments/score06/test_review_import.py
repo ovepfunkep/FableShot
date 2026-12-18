@@ -1,6 +1,7 @@
 from base64 import b64encode
 from io import BytesIO
 import json
+import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -32,6 +33,31 @@ def archive_bytes(raw):
         z.writestr('cases/example/case.json', json.dumps(case))
         z.writestr('cases/example/s4/capture-4.png', raw)
     return buf.getvalue()
+
+
+def large_archive_bytes():
+    """One realistic, incompressible ZIP over the former 47 MiB upload threshold."""
+    width, height, count = 704, 1280, 20
+    rng = random.Random(20261218)
+    buf = BytesIO()
+    ids = [f'large-{index}' for index in range(count)]
+    with ZipFile(buf, 'w') as archive:
+        archive.writestr('manifest.json', json.dumps(dict(product='FableShot Vision', schemaVersion=1,
+                                                          cases=ids, part=1, parts=1)))
+        for case_id in ids:
+            case = dict(_case(case_id), date='2026-01-01')
+            case['attempts'] = case['attempts'][:1]
+            attempt = case['attempts'][0]
+            attempt['observations'][0]['image']['crop'] = dict(width=width, height=height)
+            frame = attempt['frames'][0]
+            image = BytesIO()
+            Image.frombytes('RGB', (width, height), rng.randbytes(width * height * 3)).save(image, 'PNG', compress_level=0)
+            raw = image.getvalue()
+            frame['pngBytes'] = len(raw)
+            folder = 'cases/' + case_id
+            archive.writestr(folder + '/case.json', json.dumps(case))
+            archive.writestr(f"{folder}/{attempt['sessionId']}/{frame['frameId']}.png", raw)
+    return buf.getvalue(), ids
 
 
 def file_data(name, raw):

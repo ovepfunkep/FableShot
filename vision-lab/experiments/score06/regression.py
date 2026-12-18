@@ -14,7 +14,7 @@ from capture import decode, read, require, save
 from diary_benchmark import compare, summarize
 from diary_positions import compare_positions
 from metrics import evaluate, stats
-from regression_inputs import LAB, OUTPUT, collect, reviewed_photos
+from regression_inputs import LAB, MAX_REVIEW_MARKS, OUTPUT, collect, reviewed_photos
 from review_store import _lock, load_review
 from score import grade, grading_radius, paper_mm
 from score_expectations import compare_expectations, summarize_reviews
@@ -140,12 +140,18 @@ def score_row(photo, labels, owner, manual, outputs):
 
 def totals(rows):
     modes = tuple(key for key in MODES if all(key in row for row in rows))
+    # Time each processed image once, including failed and unlabelled attempts.
+    timing = {}
+    if rows:
+        for key in modes:
+            times = [r[key]['ms'] for r in rows]
+            timing[key] = dict(mean=round(sum(times) / len(times), 1), min=min(times), max=max(times))
     final = [r for r in rows if r['kind'] == 'diary' and r['final']]
     all_diary = [r['original'] for r in rows if r['original']['kind'] == 'diary' and r['final']]
     points = [r for r in rows if r['kind'] == 'points']
     singles = [r for r in rows if r['kind'] in ('owner', 'manual')]
     manual = [r for r in rows if r['kind'] == 'manual']
-    return dict(unknown=sum(r['kind'] == 'unknown' for r in rows),
+    return dict(timingMs=timing, unknown=sum(r['kind'] == 'unknown' for r in rows),
                 diary={k: summarize(final, k) for k in modes},
                 allDiary={k: summarize(all_diary, k) for k in modes},
                 manual={k: summarize_reviews(manual, k) for k in modes},
@@ -163,7 +169,8 @@ def render(report, photos, destination):
     template = Path(__file__).with_suffix('.html').read_text(encoding='utf-8')
     require(template.count('__REPORT__') == 1, 'Неверный шаблон отчёта')
     images = {p['sha']: jpeg(decode(p['raw'])) for p in photos}
-    data = json.dumps(dict(report, images=images), ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    data = json.dumps(dict(report, images=images, reviewLimit=MAX_REVIEW_MARKS),
+                      ensure_ascii=False, allow_nan=False, separators=(',', ':'))
     html = template.replace('__REPORT__', data.replace('<', r'\u003c'))
     tmp = destination.with_suffix('.html.tmp')
     tmp.write_text(html, encoding='utf-8')
@@ -292,6 +299,10 @@ def _run(batch, reviewed):
         from review_store import mark_for_review
         mark_for_review(review_ids, revision)
     for key in MODES:
+        timing = report['totals']['timingMs'].get(key)
+        if timing:
+            print(key, f"Время на фото за весь прогон ({len(rows)} фото) · среднее {timing['mean']:.1f} мс · "
+                       f"мин. {timing['min']} мс · макс. {timing['max']} мс", flush=True)
         exact = report['totals']['diary'][key]
         coord = report['totals']['points'][key]
         marked = report['totals']['manual'][key]

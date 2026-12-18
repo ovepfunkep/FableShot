@@ -9,7 +9,8 @@ from unittest.mock import Mock
 from urllib.parse import urlsplit
 
 from review_server import create_server
-from test_review_import import file_data, image_bytes
+from test_review_import import file_data, image_bytes, large_archive_bytes
+from regression_inputs import collect
 
 
 FIRST = 'a' * 64
@@ -42,8 +43,8 @@ class ReviewServerTests(unittest.TestCase):
         self.addCleanup(thread.join, 2)
         self.addCleanup(server.shutdown)
 
-    def request(self, path, status=200, *, headers=None, payload=None):
-        connection = HTTPConnection(*self.address, timeout=3)
+    def request(self, path, status=200, *, headers=None, payload=None, timeout=3):
+        connection = HTTPConnection(*self.address, timeout=timeout)
         try:
             body = json.dumps(payload, ensure_ascii=False).encode('utf-8') if payload is not None else None
             connection.request('POST' if body is not None else 'GET', path, body=body, headers=headers or {})
@@ -68,12 +69,46 @@ class ReviewServerTests(unittest.TestCase):
         self.upload(payload, 403, Origin='https://invalid.example')
         self.upload(payload, 403, Host='invalid.example')
         self.assertIn('error', self.upload(payload, 415, **{'Content-Type': 'application/octet-stream'}))
-        self.assertIn('error', self.upload(payload, 413, **{'Content-Length': str(64 * 1024**2 + 1)}))
+        self.assertIn('error', self.upload(payload, 413, **{'Content-Length': str(224 * 1024**2 + 1)}))
         self.assertIn('error', self.upload(dict(payload, files=[]), 400))
         self.assertIn('error', self.upload(dict(payload, path='other'), 400))
         self.assertIn('error', self.upload(dict(payload, revision='a'*64), 409))
         self.importer.assert_not_called()
         self.assertEqual(self.upload(payload), self.importer.return_value)
+        self.importer.assert_called_once()
+        self.assertEqual(self.current(), original)
+        self.assertEqual(set(self.report.parent.iterdir()), {self.report, self.review})
+
+    def test_form_upload_budget_matches_server(self):
+        import re
+        template = Path(__file__).with_name('regression.html').read_text(encoding='utf-8')
+        match = re.search(r'const large = sum\(selection\.map\(f => f\.size\)\) > (\d+)\*1024\*1024', template)
+        self.assertIsNotNone(match)
+        limit = int(match.group(1)) * 1024**2
+        self.assertGreaterEqual(limit, 160 * 1024**2)
+        self.assertLess(4 * ((limit + 2) // 3) + 1024**2, 224 * 1024**2)
+        self.assertLess(60 * 1024**2, limit)
+
+    def test_single_zip_over_47_mib_reaches_real_local_importer(self):
+        original = self.current()
+        raw, ids = large_archive_bytes()
+        self.assertGreater(len(raw), 47 * 1024**2)
+        self.assertLess(len(raw), 160 * 1024**2)
+
+        def finish(*, batch):
+            self.assertEqual((batch / 'large.zip').stat().st_size, len(raw))
+            empty = batch / '.unused'
+            images, archives, duplicates = collect(empty, empty, empty, extra=(batch,))
+            self.assertEqual((len(images), archives, duplicates), (len(ids), 1, 0))
+            self.assertEqual({row['case'] for row in images}, set(ids))
+            self.assertTrue(all(row['diary'] == [8, 8, 0] for row in images))
+            return dict(added=len(ids), ordinals=list(range(1, len(ids) + 1)), duplicates=0)
+
+        self.importer.side_effect = finish
+        payload = dict(owner='', revision=original['revision'], files=[file_data('large.zip', raw)])
+        result = json.loads(self.request(self.prefix + 'import', payload=payload, timeout=60,
+                            headers={'Content-Type': 'application/json', 'Origin': self.origin}))
+        self.assertEqual(result['added'], len(ids))
         self.importer.assert_called_once()
         self.assertEqual(self.current(), original)
         self.assertEqual(set(self.report.parent.iterdir()), {self.report, self.review})

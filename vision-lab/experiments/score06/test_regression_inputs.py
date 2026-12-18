@@ -13,7 +13,7 @@ import numpy as np
 
 from capture import digest
 from diary_archive import load_cases
-from regression_inputs import collect, manual_scores, read_edits, read_review, reviewed_photos
+from regression_inputs import MAX_REVIEW_MARKS, collect, manual_scores, read_edits, read_review, reviewed_photos
 from test_diary_archive import _case, _PNG
 
 
@@ -76,17 +76,13 @@ class RegressionInputsTests(unittest.TestCase):
         self.assertEqual(archives, 3)
         self.assertEqual({r['case']: r['owner'] for r in rows}, {'plain': '', 'named': 'A', 'prefix': 'B'})
 
-    def test_arbitrary_part_names_must_be_complete_and_unambiguous_within_a_folder(self):
+    def test_arbitrary_parts_import_independently(self):
         self.export('input/A/first.zip', _case('one'), [_PNG], parts=2)
+        self.assertEqual(len(self.collect()[0]), 1)
         self.export('input/B/second.zip', _case('two'), [_png(10)], parts=2, part=2)
-        with self.assertRaises(ValueError):
-            self.collect()
+        self.assertEqual(self.collect()[1:], (2, 0))
         self.export('input/A/second.zip', _case('two'), [_png(10)], parts=2, part=2)
-        self.export('input/B/first.zip', _case('one'), [_PNG], parts=2)
-        self.assertEqual(self.collect()[1:], (4, 2))
-        self.export('input/A/ambiguous.zip', _case('three'), [_png(30)], parts=2)
-        with self.assertRaises(ValueError):
-            self.collect()
+        self.assertEqual(self.collect()[1:], (3, 1))
 
     def test_batch_preview_uses_owner_metadata_without_changing_normal_collection(self):
         self.export('FableShot-Vision-test.zip', _case('same'), [_PNG])
@@ -258,10 +254,9 @@ class RegressionInputsTests(unittest.TestCase):
         rows, _, _ = self.collect()
         self.assertEqual([r['sha'] for r in rows if r['final']], [digest(_png(40))])
 
-    def test_incomplete_export_rejected(self):
+    def test_incomplete_export_imported(self):
         self.export('FableShot-Vision-part-1-of-2.zip', _case('series'), [_PNG], parts=2)
-        with self.assertRaises(ValueError):
-            self.collect()
+        self.assertEqual(len(self.collect()[0]), 1)
 
     def test_conflicting_diary_scores_for_same_image_rejected(self):
         self.export('FableShot-Vision-a.zip', _case('a'), [_PNG])
@@ -301,6 +296,16 @@ class RegressionInputsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     manual_scores(self.downloads, self.inbox)
 
+    def test_long_photo_answers_and_import_guard(self):
+        sha = digest(_PNG)
+        path = self.inbox / 'FableShot-Score06-labels.json'
+        for answer in ([8] * 8, dict(required=[8] * 7, optional=[[8, 9]]), [7] * MAX_REVIEW_MARKS):
+            path.write_text(json.dumps(dict(schema='score06-labels/2', scores={sha: answer})))
+            self.assertEqual(manual_scores(self.downloads, self.inbox), {sha: answer})
+        path.write_text(json.dumps(dict(schema='score06-labels/2', scores={sha: [8] * (MAX_REVIEW_MARKS+1)})))
+        with self.assertRaises(ValueError):
+            manual_scores(self.downloads, self.inbox)
+
     def test_ranges_optional_marks_and_comments_round_trip(self):
         first, second, blank, zero = (digest(_png(i)) for i in range(4))
         scores = {first: dict(required=[[6, 8], 7, 7, [0, 0]], optional=[10, [2, 4]]),
@@ -332,7 +337,7 @@ class RegressionInputsTests(unittest.TestCase):
         sha = digest(_PNG)
         path = self.inbox / 'FableShot-Score06-labels.json'
         invalid = [dict(required=[1]), dict(optional=[1]), dict(required=[], optional=[]),
-                   dict(required=[1], optional=None), dict(required=[1] * 5, optional=[2, 3]),
+                   dict(required=[1], optional=None), dict(required=[1] * MAX_REVIEW_MARKS, optional=[2]),
                    [[3, 5]]]
         for mark in (True, [True, 5], [2, 1], [-1, 0], [1, 11], [1, 2, 3], [5], '1', 1.5):
             invalid.append(dict(required=[5], optional=[mark]))

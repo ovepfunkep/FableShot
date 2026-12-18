@@ -1,4 +1,6 @@
-"""One-to-one comparison against up to six required or optional score ranges."""
+"""One-to-one comparison against required and optional score ranges."""
+
+from metrics import _assignment
 
 
 def compare_expectations(scores, required, optional, ranges=None, *, allow_answers=False):
@@ -13,56 +15,56 @@ def compare_expectations(scores, required, optional, ranges=None, *, allow_answe
     slots = required + optional
     bounds = [[s, s] if isinstance(s, int) else s for s in slots]
     order = sorted(range(len(slots)), key=lambda i: bounds[i][1] - bounds[i][0])
-    required_mask = (1 << len(required)) - 1
+    # Each slot can take one real prediction or an unused dummy column.
+    # Pack the priorities into integer digits with no carry between totals.
+    # Low bits favour narrower ranges and then the original reference order.
+    n = len(slots)
+    base = n + 1
+    specific = {i: n - rank for rank, i in enumerate(order)}
+    m = len(scores)
+    place = [base**(m-j-1) for j in range(m)]
+    tie_scale = base**m
 
-    questions = sum(1 << i for i, (low, high) in enumerate(bounds) if low != high)
-    # Keep correct matches and missed clarifications in separate masks.
-    # One score can fill just one slot, even when two scores have the same value.
-    states = {(0, 0): []}
-    for index, score in enumerate(scores):
-        following = states.copy()
-        for (ok, issue), pairs in states.items():
-            for i in order:
-                bit = 1 << i
-                lo, hi = bounds[i]
-                selectable = allow_answers and lo == hi and ranges[index][0] <= lo <= ranges[index][1]
-                if (ok | issue) & bit or not (lo <= score <= hi or selectable):
-                    continue
-                correct = lo == hi or bounds[i] == ranges[index]
-                updated = (ok | bit, issue) if correct else (ok, issue | bit)
-                if updated not in following:
-                    following[updated] = pairs + [(index, i)]
-        states = following
+    def weight(i, j):
+        lo, hi = bounds[i]
+        selectable = allow_answers and lo == hi and ranges[j][0] <= lo <= ranges[j][1]
+        if not (lo <= scores[j] <= hi or selectable):
+            # A real column must stay free for a later valid match.
+            return -1
+        correct = lo == hi or ranges[j] == bounds[i]
+        required_first = base + 1 if i < len(required) else 1
+        # Required matches, all matches, required issues, all issues, questions.
+        rank = required_first * (base**2 if correct else 1)
+        value = ((rank * base + int(correct and lo != hi)) << n) + (1 << (specific[i]-1))
+        # Preserve the old first-path rule for ties. Prefer the earliest
+        # prediction subset, then the earliest slot for each prediction.
+        return ((value << m) - (1 << j)) * tie_scale + specific[i] * place[j]
 
-    def priority(state):
-        ok, issue = state
-        specific = tuple(bool((ok | issue) & (1 << i)) for i in order)
-        return ((ok & required_mask).bit_count(), ok.bit_count(),
-                (issue & required_mask).bit_count(), issue.bit_count(),
-                (ok & questions).bit_count(), specific)
-
-    ok, issue = max(states, key=priority)
-    assigned = dict(states[ok, issue])
-    missing_indices = [i for i in range(len(required)) if not (ok | issue) & (1 << i)]
+    cost = [[-weight(i, j) for j in range(len(scores))] + [0] * n for i in range(n)]
+    assigned = {j: i for j, i in _assignment(cost) if cost[i][j] < 0} if cost else {}
+    used = set(assigned.values())
+    incorrect = {i for j, i in assigned.items() if bounds[i][0] != bounds[i][1] and ranges[j] != bounds[i]}
+    matches = sum(i < len(required) for i in used - incorrect)
+    missing_indices = [i for i in range(len(required)) if i not in used]
     extra_indices = [i for i in range(len(scores)) if i not in assigned]
-    bonus_indices = [i for i, slot in assigned.items() if slot >= len(required) and ok & (1 << slot)]
+    bonus_indices = [j for j, i in assigned.items() if i >= len(required) and i not in incorrect]
     issues = [dict(index=i, slot=slot, optional=slot >= len(required),
                    score=scores[i], expected=bounds[slot], actual=ranges[i])
-              for i, slot in assigned.items() if issue & (1 << slot)]
+              for i, slot in assigned.items() if slot in incorrect]
     if allow_answers:
         # Keep the answer-dependent comparison separate from the actual total.
         answers = []
         for i, slot in assigned.items():
-            if not ok & (1 << slot):
+            if slot in incorrect:
                 continue
             lo, hi = bounds[slot]
             if lo == hi and lo != scores[i]:
                 answers.append(dict(index=i, slot=slot, score=lo))
-        return dict(matches=(ok & required_mask).bit_count(), optionalMatches=len(bonus_indices),
+        return dict(matches=matches, optionalMatches=len(bonus_indices),
                     exact=not missing_indices and not extra_indices and not issues,
                     rangeIssues=issues, answers=answers)
     fixed = not optional and all(isinstance(s, int) for s in required)
-    return dict(scores=scores, matches=(ok & required_mask).bit_count(),
+    return dict(scores=scores, matches=matches,
                 missingIndices=missing_indices, missing=[required[i] for i in missing_indices],
                 extraIndices=extra_indices, extra=[scores[i] for i in extra_indices],
                 optionalIndices=bonus_indices, optionalMatches=len(bonus_indices),

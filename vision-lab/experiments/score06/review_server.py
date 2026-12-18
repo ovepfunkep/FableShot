@@ -76,7 +76,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def post_json(self, *, upload):
         if self.headers.get_content_type() != 'application/json' or 'Transfer-Encoding' in self.headers:
             return self.respond(415, dict(error='Ожидается запрос в формате JSON.'))
-        limit = 64 if upload else 4
+        limit = 224 if upload else 4
         keys = {'owner', 'files', 'revision'} if upload else {'data', 'revision'}
         try:
             size = int(self.headers.get('Content-Length', '0'))
@@ -100,7 +100,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
         except InvalidUpload as exc:
             return self.respond(400, dict(error=str(exc)))
         except (ValueError, KeyError, TypeError, RecursionError, BadZipFile):
-            message = 'Проверьте данные и наличие всех частей ZIP.' if upload else 'Неверный формат разметки.'
+            message = 'Проверьте содержимое ZIP и совместимость профиля мишени.' if upload else 'Неверный формат разметки.'
             return self.respond(400, dict(error=message))
         except Exception:
             # Local decoder and filesystem errors can contain private paths.

@@ -132,9 +132,20 @@ async function checkRanges(page, edits) {
   await checkDownload(page, edits)
   const submit = page.locator('#entry button[type=submit]')
   await page.fill('#points', '10, 9 - 10, 8, 5, 2–3')
-  await page.fill('#optional', '7–8, 6')
+  await page.fill('#optional', '7–8, 6, 6')
+  await submit.click()
+  assert.equal(await page.innerText('#error'), '')
+  assert.deepEqual(await page.evaluate(() => active.optional), [[7,8],6,6])
+  const many = await page.evaluate(() =>
+    compareExpected([...Array(33).fill(8),9],[...Array(32).fill(8),[8,9]],[9]))
+  assert.deepEqual(many.optionalIndices,[33])
+  assert.equal(many.matches,32)
+  assert.equal(many.rangeIssues[0].index,32)
+  assert.equal(many.rangeIssues[0].slot,32)
+  await page.fill('#optional', Array(await page.evaluate(() => data.reviewLimit)).fill('6').join(','))
   await submit.click()
   assert.ok(await page.innerText('#error'))
+  assert.deepEqual(await page.evaluate(() => active.optional), [[7,8],6,6])
   await page.fill('#optional', '9-7')
   await submit.click()
   assert.ok(await page.innerText('#error'))
@@ -228,7 +239,8 @@ async function checkClarifications(page) {
     })
     active.original = {
       kind: 'unknown', expected: null,
-      rings: prediction([6,6]), classic: prediction([6,7])
+      rings: prediction([6,6]), classic: prediction([6,7]),
+      ...(kinds.includes('shafts') ? {shafts: prediction([5,6])} : {})
     }
     return active.index
   })
@@ -242,6 +254,10 @@ async function checkClarifications(page) {
   assert.equal(await selected.getAttribute('aria-current'), 'true')
   await page.click('[data-mode=classic]')
   assert.match(await page.innerText('#verdict'), /Другой диапазон/)
+  if (await page.locator('[data-mode=shafts]').isVisible()) {
+    await page.click('[data-mode=shafts]')
+    assert.equal(await page.innerText('#verdict'), 'Полное совпадение')
+  }
   await page.click('[data-mode=rings]')
   await page.evaluate(() => {
     const result = active.original.rings
@@ -335,6 +351,7 @@ async function check(browser, width, height) {
   await page.goto(url)
   const buttons = page.locator('#frames button')
   const count = await buttons.count()
+  assert.equal(await page.isVisible('#timing'), count > 0)
   if (!count) {
     assert.ok(await page.isVisible('#openTrash'))
     await page.click('#openTrash')
@@ -342,6 +359,18 @@ async function check(browser, width, height) {
     assert.deepEqual(errors, [])
     await page.close()
     return
+  }
+  const timing = await page.innerText('#timing')
+  assert.equal(await page.innerText('#runCount'), 'Всего '+count+' фото')
+  for (const [i,key] of ['rings','classic'].entries()) {
+    const times = await page.evaluate(key => data.rows.map(row => row[key].ms),key)
+    const cells = await page.locator('#timing tbody tr').nth(i).locator('td').allTextContents()
+    assert.equal(cells.length, 3)
+    for (const cell of cells) assert.match(cell, /^\d[\d\s]*(,\d)? мс$/)
+    const [mean,min,max] = cells.map(cell => Number(cell.replace(/[\sмс]/g,'').replace(',','.')))
+    assert.ok(Math.abs(mean - times.reduce((a,b) => a+b,0)/count) < .050001)
+    assert.equal(min, Math.min(...times))
+    assert.equal(max, Math.max(...times))
   }
   const checked = await page.evaluate(async () => {
     const byId = id => document.getElementById(id)
@@ -405,6 +434,7 @@ async function check(browser, width, height) {
   const initialTotals = await page.innerText('#stats')
   await page.click('#remove')
   assert.equal(await buttons.count(), count-1)
+  assert.equal(await page.innerText('#timing'), timing)
   edits.removed[firstSha] = true
   await checkDownload(page, edits)
   await page.click('#undo')
@@ -425,6 +455,7 @@ async function check(browser, width, height) {
   let filtered = 0
   for (const f of ['diff', 'exact', 'unknown']) {
     await page.click('[data-filter="' + f + '"]')
+    assert.equal(await page.innerText('#timing'), timing)
     filtered += await buttons.count()
     assert.equal(await page.isVisible('#empty'), (await buttons.count()) === 0)
   }
@@ -439,6 +470,7 @@ async function check(browser, width, height) {
   const groups = await page.locator('#group option').count()
   for (let index = 0; index < groups; index++) {
     await page.selectOption('#group', {index})
+    assert.equal(await page.innerText('#timing'), timing)
     const label = await page.locator('#group option:checked').innerText()
     assert.equal(await buttons.count(), Number(label.split(' · ').at(-1)))
   }
