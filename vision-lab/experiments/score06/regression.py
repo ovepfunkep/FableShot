@@ -21,7 +21,7 @@ from score_expectations import compare_expectations, summarize_reviews
 from single import BIN, load, recognize
 
 
-MODES = ('rings', 'classic')
+MODES = ('rings', 'classic', 'shafts')
 GATE_MM = 10
 
 
@@ -103,6 +103,8 @@ def score_row(photo, labels, owner, manual, outputs):
     elif override is not None:
         row.update(kind='manual', expected=sorted(override))
     for key in MODES:
+        if key not in outputs:
+            continue
         output = outputs[key]
         props = _report_marks(output['proposals'], diameter)
         # Keep the original marker order for spatial assignment. The score sheet
@@ -137,17 +139,18 @@ def score_row(photo, labels, owner, manual, outputs):
 
 
 def totals(rows):
+    modes = tuple(key for key in MODES if all(key in row for row in rows))
     final = [r for r in rows if r['kind'] == 'diary' and r['final']]
     all_diary = [r['original'] for r in rows if r['original']['kind'] == 'diary' and r['final']]
     points = [r for r in rows if r['kind'] == 'points']
     singles = [r for r in rows if r['kind'] in ('owner', 'manual')]
     manual = [r for r in rows if r['kind'] == 'manual']
     return dict(unknown=sum(r['kind'] == 'unknown' for r in rows),
-                diary={k: summarize(final, k) for k in MODES},
-                allDiary={k: summarize(all_diary, k) for k in MODES},
-                manual={k: summarize_reviews(manual, k) for k in MODES},
-                points={k: stats([r[k] for r in points]) for k in MODES},
-                singles={k: summarize_reviews(singles, k) for k in MODES})
+                diary={k: summarize(final, k) for k in modes},
+                allDiary={k: summarize(all_diary, k) for k in modes},
+                manual={k: summarize_reviews(manual, k) for k in modes},
+                points={k: stats([r[k] for r in points]) for k in modes},
+                singles={k: summarize_reviews(singles, k) for k in modes})
 
 
 def jpeg(image):
@@ -235,6 +238,10 @@ def run(*, batch=None, reviewed=()):
         return _run(batch, reviewed)
 
 
+def recognize_modes(image, arc):
+    return {key: recognize(image, arc, rings=key == 'rings', shafts_only=key == 'shafts') for key in MODES}
+
+
 def _run(batch, reviewed):
     downloads = Path.home() / 'Downloads'
     incoming, repeats = [], 0
@@ -265,7 +272,7 @@ def _run(batch, reviewed):
 
     def infer(photo):
         image = decode(photo['raw'])
-        outputs = {key: recognize(image, arc, rings=key == 'rings') for key in MODES}
+        outputs = recognize_modes(image, arc)
         row = score_row(photo, labels, owner, manual, outputs)
         row.update(width=image.shape[1], height=image.shape[0])
         return row

@@ -231,7 +231,7 @@ dialog .canvas img{max-height:none;max-width:none}
       <div id="scores"></div>
       <p id="sourceScores" hidden></p>
       <div id="layers" class="row" role="group" aria-label="Разметка на фото">
-        <button data-mode="rings">Новый</button><button data-mode="classic">Базовый</button><button data-mode="original">Без меток</button>
+        <button data-mode="rings">Новый</button><button data-mode="classic">Базовый</button><button data-mode="shafts" hidden>Древки</button><button data-mode="original">Без меток</button>
       </div>
       <p id="legend" class="small"></p>
       <form id="entry">
@@ -307,7 +307,9 @@ const $ = id => document.getElementById(id)
 const data = JSON.parse($('data').textContent)
 const rows = data.rows.slice()
 const names = { diary:'Дневник', points:'Разметка', owner:'Владелец', manual:'По фото', unknown:'Без оценок' }
-const kinds = ['rings','classic']
+const kinds = ['rings','classic',...(rows.length && rows.every(r => r.shafts && r.original.shafts) ? ['shafts'] : [])]
+const modeLabels = {rings:'Новый',classic:'Базовый',shafts:'Древки'}
+if (kinds.includes('shafts')) document.querySelector('[data-mode=shafts]').hidden = false
 const sum = list => list.reduce((a,b) => a+b, 0)
 const number = r => String(r.index+1).padStart(2,'0')
 const shortDate = r => r.date ? r.date.split('-').reverse().slice(0,2).join('.') : 'Фото'
@@ -352,6 +354,10 @@ function updateGroups() {
   addGroup('better','Стало лучше', r => r.kind !== 'unknown' && errors(r,'rings') < errors(r,'classic'))
   addGroup('worse','Стало хуже', r => r.kind !== 'unknown' && errors(r,'rings') > errors(r,'classic'))
   addGroup('failed','Мишень не найдена', r => r.rings.status === 'registration_failed')
+  if (kinds.includes('shafts')) {
+    addGroup('shaftsDiff','Древки: расхождения', r => r.kind !== 'unknown' && !r.shafts.exact)
+    addGroup('shaftsExact','Древки: совпадения', r => r.kind !== 'unknown' && r.shafts.exact)
+  }
   if (groups.has(prior)) $('group').value = prior
 }
 function make(tag, label, cls) {
@@ -376,6 +382,11 @@ function metric(title, value, total, base, info, set) {
   slot.append(top,bars,make('p',total ? info+'  ·  Базовый '+base+'/'+total : set?.length ? info : 'Нет данных'))
   if (set?.length) {
     const points = set[0].kind === 'points'
+    if (kinds.includes('shafts')) {
+      const hits = sum(set.map(r => r.shafts.matches))
+      const exact = set.filter(r => r.shafts.exact).length
+      slot.append(make('p','Древки: '+hits+'/'+total+' · целиком '+exact+' из '+set.length,'amber'))
+    }
     const misses = sum(set.map(r => points ? r.rings.fn.length : r.rings.missing.length))
     const extra = sum(set.map(r => points ? r.rings.fp.length : r.rings.extra.length))
     const wrong = points ? total-value-misses : 0
@@ -506,11 +517,11 @@ function photo() {
   for (const p of r.points || []) mark(p.pt,radius*1.65,'#fff',true)
   const uncertain = r[mode].proposals.some(p => p.positionUncertain)
   for (const p of r[mode].proposals)
-    mark(p.pt,radius,p.positionUncertain ? '#ff94a0' : mode === 'rings' ? '#38ffbd' : '#9eb9ff',false)
+    mark(p.pt,radius,p.positionUncertain ? '#ff94a0' : mode === 'shafts' ? '#ffca76' : mode === 'rings' ? '#38ffbd' : '#9eb9ff',false)
   $('photo').append(svg)
   if (r[mode].proposals.length || r.points) {
     const ordinary = r[mode].proposals.some(p => !p.positionUncertain)
-    const parts = [ordinary && (mode === 'rings' ? 'Мятный' : 'Голубой')+' контур — алгоритм',
+    const parts = [ordinary && (mode === 'shafts' ? 'Янтарный' : mode === 'rings' ? 'Мятный' : 'Голубой')+' контур — алгоритм',
       r.points && 'Белый пунктир — разметка'].filter(Boolean)
     $('legend').textContent = parts.join(' · ')
     if (uncertain) $('legend').append(make('span',(parts.length ? ' · ' : '')+'Розовый — проверьте положение','rose'))
@@ -594,7 +605,7 @@ function displayScores(r,key) {
       for (const j of result.fp) values.push(result.proposals[j].score)
       flags = values.map((_,i) => i).filter(i => !result.pairs.some(p => p.truth === i && p.ok))
     }
-    const label = k === 'rings' ? 'Новый' : 'Базовый'
+    const label = modeLabels[k]
     const match = count(r) ? ' · '+result.matches+'/'+count(r) : ''
     const possible = result.withQuestions
     const bonus = result.optionalMatches || 0
@@ -612,7 +623,7 @@ function displayScores(r,key) {
 }
 function show() {
   const r = active
-  const key = mode === 'classic' ? mode : 'rings'
+  const key = kinds.includes(mode) ? mode : 'rings'
   const result = r[key]
   $('frameTitle').textContent = 'Кадр '+number(r)+(r.owner ? ' · '+r.owner : '')
   $('meta').textContent = [r.date && r.date.split('-').reverse().join('.'),
@@ -620,7 +631,7 @@ function show() {
   $('prev').disabled = subset[0] === r
   $('next').disabled = subset[subset.length-1] === r
   $('verdict').className = r.kind === 'unknown' ? '' : result.exact ? 'mint' : 'amber'
-  const label = key === 'rings' ? 'Новый' : 'Базовый'
+  const label = modeLabels[key]
   let title = 'Нет оценок для сверки'
   let explanation = r.state === 'removed' ? 'Запись удалена из дневника.' : 'Очки пользователя не сохранены.'
   if (r.kind === 'unknown' && r.expectedCount && result.scores.length > r.expectedCount) {
@@ -688,7 +699,7 @@ function show() {
   $('file').open = false
   $('provenance').replaceChildren(
     make('p',r.source),make('p',r.capture+' · '+r.width+' × '+r.height+' · SHA-256 '+r.sha.slice(0,12)),
-    make('p','Новый '+r.rings.ms+' мс · базовый '+r.classic.ms+' мс'),
+    make('p',kinds.map(k => modeLabels[k]+' '+r[k].ms+' мс').join(' · ')),
     make('p','Слабые предложения вне подсчёта — '+r.rings.pending+' и '+r.classic.pending),
     make('p','Попыток вне архива у серии — '+r.discarded+' · отсутствует кадров — '+r.missing))
   const pos = result.positions

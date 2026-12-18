@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from regression import frame_numbers, partition, publish, render, score_row, totals, with_profile
+from regression import frame_numbers, partition, publish, recognize_modes, render, score_row, totals, with_profile
 from score_expectations import compare_expectations
 
 
@@ -26,6 +26,20 @@ def failed():
 
 
 class RegressionTests(unittest.TestCase):
+    def test_explicit_shafts_mode_is_independent_and_reported(self):
+        image = object()
+        results = [output((12, 9)), failed(), output((12, 10))]
+        with patch('regression.recognize', side_effect=results) as infer:
+            outputs = recognize_modes(image, None)
+        self.assertEqual(list(outputs), ['rings', 'classic', 'shafts'])
+        self.assertEqual([call.kwargs for call in infer.call_args_list], [
+            dict(rings=True, shafts_only=False), dict(rings=False, shafts_only=False),
+            dict(rings=False, shafts_only=True)])
+        row = score_row(photo('new', [10]), {}, {}, {}, outputs)
+        self.assertFalse(row['rings']['exact'])
+        self.assertTrue(row['shafts']['exact'])
+        self.assertEqual(totals([row])['diary']['shafts']['exact'], 1)
+
     def test_paper_correction_is_the_primary_result_for_all_references(self):
         frame = photo('tear', [9])
         rings = output((22, 10))
