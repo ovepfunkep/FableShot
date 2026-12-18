@@ -339,7 +339,7 @@ if ($cam05Enabled) {
 if ($VisionPilot) {
     $visionTestDestination = Join-Path $shell ('app/src/androidTest/java/' + $capConfig.appId.Replace('.', '/'))
     New-Item -ItemType Directory -Path $visionTestDestination -Force | Out-Null
-    foreach ($testFile in @('VisionCameraViewTest.java', 'Cam05MobileTest.java')) {
+    foreach ($testFile in @('VisionCameraViewTest.java', 'Cam05MobileTest.java', 'DocumentExportPluginTest.java')) {
         $visionTest = [IO.File]::ReadAllText((Join-Path $nativeSource "tests/$testFile")).Replace('package app.fableshot.android.webpilot;', "package $($capConfig.appId);")
         [IO.File]::WriteAllText((Join-Path $visionTestDestination $testFile), $visionTest, $utf8)
     }

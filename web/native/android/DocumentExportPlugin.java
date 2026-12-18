@@ -40,6 +40,83 @@ public class DocumentExportPlugin extends Plugin {
     private static final int MAX_BYTES = 12 * 1024 * 1024;
     private static final Pattern UNSAFE_NAME = Pattern.compile("[<>:\"/\\\\|?*\\x00-\\x1f\\x7f-\\x9f]");
     private final AtomicBoolean exporting = new AtomicBoolean(false);
+    private static final int MAX_DIAGNOSTIC_BYTES = 160 * 1024 * 1024;
+    private String diagnosticToken;
+    private int diagnosticSize;
+    private String diagnosticName;
+
+    @PluginMethod
+    public synchronized void beginDiagnosticExport(PluginCall call) {
+        if (!exporting.compareAndSet(false, true)) { call.reject("Экспорт уже выполняется."); return; }
+        try {
+            validateMetadata(call);
+            Integer size = call.getInt("size");
+            if (!"application/zip".equals(call.getString("mimeType")) || size == null || size < 1 || size > MAX_DIAGNOSTIC_BYTES) throw new IOException("Некорректный размер ZIP.");
+            diagnosticToken = UUID.randomUUID().toString();
+            diagnosticSize = size;
+            diagnosticName = call.getString("name");
+            if (!stagedFile(diagnosticToken).createNewFile()) throw new IOException("Не удалось создать временный ZIP.");
+            call.resolve(new JSObject().put("token", diagnosticToken));
+        } catch (Exception error) { clearDiagnostic(); call.reject("Не удалось начать экспорт.", "EXPORT_FAILED", error); }
+    }
+
+    @PluginMethod
+    public synchronized void appendDiagnosticExport(PluginCall call) {
+        try {
+            if (diagnosticToken == null || !diagnosticToken.equals(call.getString("token"))) throw new IOException("Экспорт недоступен.");
+            File file = stagedFile(diagnosticToken);
+            Integer offset = call.getInt("offset");
+            String encoded = call.getString("dataBase64");
+            if (offset == null || offset != file.length() || encoded == null || encoded.length() > 349528 || encoded.length() % 4 != 0) throw new IOException("Некорректный блок ZIP.");
+            byte[] bytes = Base64.decode(encoded, Base64.NO_WRAP);
+            if (bytes.length == 0 || bytes.length > 256 * 1024 || file.length() + bytes.length > diagnosticSize) throw new IOException("Некорректный размер блока.");
+            try (FileOutputStream out = new FileOutputStream(file, true)) { out.write(bytes); }
+            call.resolve();
+        } catch (Exception error) { call.reject("Не удалось записать блок ZIP.", "EXPORT_FAILED", error); }
+    }
+
+    @PluginMethod
+    public synchronized void abortDiagnosticExport(PluginCall call) {
+        if (diagnosticToken != null && diagnosticToken.equals(call.getString("token"))) clearDiagnostic();
+        call.resolve();
+    }
+
+    private void forgetDiagnostic() {
+        diagnosticToken = null;
+        diagnosticName = null;
+        diagnosticSize = 0;
+    }
+
+    private void clearDiagnostic() {
+        try {
+            if (diagnosticToken != null) removeStaged(stagedFile(diagnosticToken));
+        } catch (IOException | RuntimeException error) {
+            Log.w(TAG, "Could not clear the staged diagnostic export.", error);
+        } finally {
+            forgetDiagnostic();
+            exporting.set(false);
+        }
+    }
+
+    @PluginMethod
+    public synchronized void finishDiagnosticExport(PluginCall call) {
+        boolean ownsStage = diagnosticToken != null && diagnosticToken.equals(call.getString("token"));
+        try {
+            validateMetadata(call);
+            if (!ownsStage || !diagnosticName.equals(call.getString("name")) || !"application/zip".equals(call.getString("mimeType"))) throw new IOException("Экспорт недоступен.");
+            File file = stagedFile(diagnosticToken);
+            if (file.length() != diagnosticSize) throw new IOException("ZIP записан не полностью.");
+            // Persist only the expected byte count; the callback verifies the same staged ZIP.
+            call.getData().put("diagnosticBytes", diagnosticSize);
+            // Keep the staging token until the picker has accepted the hand-off.
+            // If dispatch itself throws, clearDiagnostic can still locate this file.
+            openDestination(call, diagnosticToken, file);
+            forgetDiagnostic();
+        } catch (Exception error) {
+            if (ownsStage) clearDiagnostic();
+            call.reject("Не удалось завершить ZIP.", "EXPORT_FAILED", error);
+        }
+    }
 
     @PluginMethod
     public void shareDocuments(PluginCall call) {
@@ -246,10 +323,16 @@ public class DocumentExportPlugin extends Plugin {
             try (FileOutputStream output = new FileOutputStream(file)) {
                 output.write(bytes);
             }
-        } catch (IOException error) {
+            // The marker is native-owned; ordinary export requests cannot opt into or out of diagnostic checks.
+            call.getData().remove("diagnosticBytes");
+            openDestination(call, token, file);
+        } catch (IOException | RuntimeException error) {
             removeStaged(file);
             throw error;
         }
+    }
+
+    void openDestination(PluginCall call, String token, File file) {
         // Capacitor persists call options in Activity state. Keep 12 MB payloads out of its Bundle.
         call.getData().remove("dataBase64");
         call.getData().put("exportToken", token);
@@ -279,7 +362,7 @@ public class DocumentExportPlugin extends Plugin {
         getBridge().execute(() -> writeSelectedDestination(call, result));
     }
 
-    private void writeSelectedDestination(PluginCall call, ActivityResult result) {
+    void writeSelectedDestination(PluginCall call, ActivityResult result) {
         File staged = null;
         Uri uri = null;
         try {
@@ -295,7 +378,7 @@ public class DocumentExportPlugin extends Plugin {
             }
             uri = result.getData().getData();
             validateMetadata(call);
-            if (!staged.isFile() || staged.length() == 0 || staged.length() > MAX_BYTES) {
+            if (!staged.isFile() || !validExportLength(call.getString("mimeType"), staged.length(), call.getInt("diagnosticBytes"))) {
                 throw new IOException("Временный файл недоступен. Повтори экспорт.");
             }
             try (FileInputStream input = new FileInputStream(staged);
@@ -314,6 +397,15 @@ public class DocumentExportPlugin extends Plugin {
         } finally {
             if (staged != null) removeStaged(staged);
         }
+    }
+
+    static boolean validExportLength(String mime, long bytes, Integer diagnosticBytes) {
+        boolean zip = "application/zip".equals(mime);
+        // The diagnostic stream is bounded at begin/append and again after the picker.
+        // Older general backup ZIPs are still allowed to exceed the diagnostic limit.
+        return bytes > 0 && (zip || bytes <= MAX_BYTES) &&
+            (diagnosticBytes == null || (zip && diagnosticBytes >= 1 &&
+                diagnosticBytes <= MAX_DIAGNOSTIC_BYTES && bytes == diagnosticBytes));
     }
 
     private File stagedFile(String token) throws IOException {

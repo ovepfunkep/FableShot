@@ -26,7 +26,8 @@ test('diagnostics retain bounded recent cases and partition archives within nati
   assert.ok(retained.reduce((n, item) => n + item.bytes, 0) <= DIAGNOSTIC_LIMITS.bytes);
   const parts = diagnosticParts(retained);
   assert.equal(parts.flat().length, retained.length);
-  assert.ok(parts.every(part => part.reduce((n, item) => n + item.bytes + 8192, 0) <= DIAGNOSTIC_LIMITS.zipBytes));
+  assert.equal(parts.length, 1);
+  assert.deepEqual(parts[0], retained);
 });
 test('accepted machine points, corrected points and manually added points are distinguished', () => {
   const capture = nativeAxisCapture();

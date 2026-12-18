@@ -8,10 +8,15 @@ export interface DocumentExport {
   bytes: Uint8Array;
   share?: boolean;
   saveOnly?: boolean;
+  diagnosticArchive?: boolean;
 }
 export interface DocumentExportResult { saved: boolean; opened: boolean }
 
 interface NativeDocumentExport {
+  beginDiagnosticExport(options: { name: string; mimeType: string; size: number }): Promise<{ token: string }>;
+  appendDiagnosticExport(options: { token: string; offset: number; dataBase64: string }): Promise<void>;
+  finishDiagnosticExport(options: { token: string; name: string; mimeType: string; saveOnly: boolean }): Promise<DocumentExportResult>;
+  abortDiagnosticExport(options: { token: string }): Promise<void>;
   exportDocument(options: { name: string; mimeType: DocumentMimeType; dataBase64: string; share?: boolean; saveOnly?: boolean }): Promise<DocumentExportResult>;
 }
 const nativeDocumentExport = registerPlugin<NativeDocumentExport>('DocumentExport');
@@ -51,6 +56,16 @@ export async function exportDocument(document: DocumentExport): Promise<Document
   if (Capacitor.isNativePlatform()) {
     if (!Capacitor.isPluginAvailable('DocumentExport')) {
       throw new Error('Сохранение файлов недоступно. Обнови тестовое приложение.');
+    }
+    if (document.diagnosticArchive) {
+      const { token } = await nativeDocumentExport.beginDiagnosticExport({ name: document.name, mimeType: document.mimeType, size: document.bytes.length });
+      try {
+        for (let offset = 0; offset < document.bytes.length; offset += 256 * 1024) {
+          const { dataBase64 } = documentExportPayload({ ...document, bytes: document.bytes.subarray(offset, offset + 256 * 1024) });
+          await nativeDocumentExport.appendDiagnosticExport({ token, offset, dataBase64 });
+        }
+        return await nativeDocumentExport.finishDiagnosticExport({ token, name: document.name, mimeType: document.mimeType, saveOnly: true });
+      } finally { await nativeDocumentExport.abortDiagnosticExport({ token }).catch(() => {}); }
     }
     return nativeDocumentExport.exportDocument({ ...documentExportPayload(document), share: document.share, saveOnly: document.saveOnly });
   }

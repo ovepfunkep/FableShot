@@ -9,7 +9,7 @@ import { markTargetPoint } from '../target.ts';
 import { reviewShot } from './review.ts';
 
 export const DIAGNOSTIC_LIMITS = { bytes: 150 * 1024 * 1024, caseBytes: 6 * 1024 * 1024,
-  frameBytes: 1400 * 1024, pngFrameBytes: 5 * 1024 * 1024, frames: 4, cases: 500, days: 14, zipBytes: 10 * 1024 * 1024 } as const;
+  frameBytes: 1400 * 1024, pngFrameBytes: 5 * 1024 * 1024, frames: 4, cases: 500, days: 14 } as const;
 const KEY = 'app.fableshot.vision-diagnostics.consent.v1';
 const DB = 'fableshot-vision-diagnostics-v1';
 const STORE = 'cases';
@@ -345,7 +345,7 @@ export async function diagnosticSummary() {
   const cases = await readDiagnosticCases();
   const missing = cases.flatMap(item => item.attempts).reverse().find(attempt => attempt.missingFrames > 0);
   return { cases: cases.length, frames: cases.reduce((n, item) => n + item.attempts.reduce((m, a) => m + a.frames.length, 0), 0),
-    bytes: cases.reduce((n, item) => n + item.bytes, 0), parts: diagnosticParts(cases).length,
+    bytes: cases.reduce((n, item) => n + item.bytes, 0), parts: cases.length ? 1 : 0,
     error: failure || (missing ? frameErrors[missing.frameError ?? 'read_failed'] : '') };
 }
 export async function clearVisionDiagnostics() {
@@ -355,16 +355,7 @@ export async function clearVisionDiagnostics() {
   failure = '';
 }
 export function diagnosticParts(cases: readonly DiagnosticCase[]): DiagnosticCase[][] {
-  const parts: DiagnosticCase[][] = [];
-  let group: DiagnosticCase[] = [], size = 0;
-  for (const item of cases) {
-    // Reserve room for manifest, paths and ZIP headers.
-    const estimated = item.bytes + 8192;
-    if (group.length && size + estimated > DIAGNOSTIC_LIMITS.zipBytes) { parts.push(group); group = []; size = 0; }
-    group.push(item); size += estimated;
-  }
-  if (group.length) parts.push(group);
-  return parts;
+  return cases.length ? [[...cases]] : [];
 }
 export async function diagnosticZip(cases: readonly DiagnosticCase[], part: number, parts: number): Promise<Uint8Array> {
   const files: Record<string, Uint8Array> = {};
