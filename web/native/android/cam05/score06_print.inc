@@ -14,9 +14,10 @@ struct Hit {
     Point mm;
     double tolerance = 5;
     bool uncertain = false, nearby = false;
-    int score() const { return grade(cv::norm(mm)); }
+    double ringOffset = 0;
+    int score() const { return grade(cv::norm(mm) - ringOffset); }
     Range range() const {
-        double r = cv::norm(mm);
+        double r = cv::norm(mm) - ringOffset;
         return {grade(r + tolerance), grade(std::max(0., r - tolerance))};
     }
 };

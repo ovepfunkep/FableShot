@@ -1,10 +1,51 @@
-"""Check local registration of a printed line between two same-colour rings."""
+"""Check local registration of printed lines and changes of ink."""
 import math
 
 import cv2 as cv
 import numpy as np
 
+from geometry import matches_ink
 from paper import HALF, SCALE
+
+
+def colour_offset(image, matrix, xy):
+    """Signed displacement in mm of a reliable nearby colour boundary."""
+    distance = math.hypot(*xy)
+    radius = 40 * round(distance / 40)
+    if radius not in (40, 80) or abs(distance - radius - 3) > 5:
+        return 0.
+    # Inspect untouched arcs on both sides, skipping the mark and its rim.
+    arc = np.arange(8, 16.01, .5)
+    angles = math.atan2(xy[1], xy[0]) + np.r_[-arc, arc] / radius
+    unit = np.stack((np.cos(angles), np.sin(angles)), axis=1)
+    offsets = np.arange(-8, 8.01, .25)
+    rays = unit[:, None] * (radius + offsets[None, :, None]) / 200
+    grid = cv.perspectiveTransform(rays, np.linalg.inv(matrix))
+    samples = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR)
+    colours = samples.reshape(-1, 3)
+    lit = colours.max(axis=1) > 100
+
+    def support(band):
+        ink = matches_ink(colours, np.full(len(colours), band)) & lit
+        cumulative = np.cumsum(ink.reshape(samples.shape[:2]), axis=1)
+        return cumulative[:, 12:] - cumulative[:, :-12]
+
+    # Three millimetres of the expected ink on each side of the change.
+    band = radius // 40
+    votes = support(band-1)[:, :-12] + support(band)[:, 12:]
+    peak = votes.max(axis=1)
+    best = votes == peak[:, None]
+    estimates = (best @ (offsets[12:-12] + .125)) / best.sum(axis=1)
+    sides = []
+    for values, counts in zip(np.split(estimates, 2), np.split(peak, 2)):
+        reliable = values[counts >= 21]
+        if len(reliable) <= len(arc) // 2 or np.std(reliable) > .5:
+            return 0.
+        sides.append(float(np.median(reliable)))
+    shift = sum(sides) / 2
+    if abs(sides[0] - sides[1]) > .75 or not 1 <= abs(shift) <= 4:
+        return 0.
+    return shift
 
 
 def visible_divider(light, point):

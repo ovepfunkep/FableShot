@@ -19,10 +19,19 @@ def grade(radius_mm, mark_radius_mm=3):
     return next((11 - i for i in range(1, 11) if radius_mm <= 20 * i + mark_radius_mm + 1e-7), 0)
 
 
-def proposal(H, pt, note, uncertainty=5):
+def grading_radius(point):
+    # A warped sheet can shift the local divider. Keep the actual position
+    # in the global projection for overlays and distance comparisons.
+    return math.hypot(*point['xy']) - point.get('ringOffsetMm', 0)
+
+
+def proposal(H, pt, note, uncertainty=5, *, ring_offset=0):
     xy = paper_mm(H, pt)
-    r = math.hypot(*xy)
-    return dict(pt=pt, xy=xy, note=note, score=grade(r),
+    point = dict(pt=pt, xy=xy, note=note)
+    if ring_offset:
+        point['ringOffsetMm'] = ring_offset
+    r = grading_radius(point)
+    return dict(point, score=grade(r),
                 range=[grade(r + uncertainty), grade(max(0, r - uncertainty))])
 
 

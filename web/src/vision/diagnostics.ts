@@ -165,8 +165,9 @@ export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapsh
       coordinateSource: mark.reviewOrigin ?? (unchanged ? 'prediction' : 'unspecified') };
   });
 }
-function paperDetailCopy({ score, range, nearby, positionUncertain, uncertaintyMm }: Score06Detail) {
-  return { score, range: [range[0], range[1]] as const, nearby, positionUncertain, uncertaintyMm };
+function paperDetailCopy({ score, range, nearby, positionUncertain, uncertaintyMm, ringOffsetMm }: Score06Detail) {
+  return { score, range: [range[0], range[1]] as const, nearby, positionUncertain, uncertaintyMm,
+    ...(ringOffsetMm !== undefined && { ringOffsetMm }) };
 }
 
 function resolutionCopy({ boundAnalysis, boundPreview, fallback, cropTier, lumaSharpness }: Cam05Resolution) {

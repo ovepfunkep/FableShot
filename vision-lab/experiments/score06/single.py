@@ -37,27 +37,46 @@ def register(image):
     return None, None, attempts
 
 
-def recognize(image, arc, *, tone=True, rings=False):
+def recognize(image, arc, *, tone=True, rings=False, shafts_only=False):
     start = perf_counter()
-    if rings:
+    if rings or shafts_only:
         from paper import arc_measure
         from print_peaks import enough_detail, print_peaks
         from ring_registration import matches_rings, register_outer_rings, register_rings
+        from shaft_marks import shaft_marks, torn_print
 
         balanced = balance_paper(image)
         matrix = register_rings(balanced)
-        registration = 'rings'
-        compact = _compact_arc() if arc is not None else partial(arc_measure, radii=(5, 7, 10, 14))
+        registration = 'rings' if matrix is not None else 'outer_rings'
+        outer = None
         if matrix is None:
+            outer = matrix = register_outer_rings(balanced)
+            # A torn sheet may lose an outer contour with a small exposure
+            # change. Only use the retry for shafts, after checking the fit
+            # against the original colours. Keep the usual fallback intact.
+            if matrix is None:
+                retry = register_outer_rings(power(balanced, .75))
+                if retry is not None and matches_rings(balanced, retry):
+                    matrix = retry
+        marks = None
+        if matrix is not None and (shafts_only or torn_print(balanced, matrix)):
+            registered = perf_counter()
+            marks = shaft_marks(balanced, matrix)
+        # A direct shaft experiment must never silently score holes.
+        if shafts_only and matrix is None:
+            return dict(status='registration_failed', proposals=[], pending=[], manualReview=True,
+                        H=None, attempts=[], ms=(perf_counter()-start)*1000)
+        if shafts_only:
+            marks = marks or []
+        if marks is None:
+            compact = _compact_arc() if arc is not None else partial(arc_measure, radii=(5, 7, 10, 14))
+        if marks is None and registration == 'outer_rings':
             adjusted, h, trials = register(image)
-            outer = register_outer_rings(balanced)
             if h is None:
                 # With only one usable calibration retain the wider context.
                 matrix, compact = outer, None
-                registration = 'outer_rings'
             elif outer is not None and enough_detail(outer):
                 matrix = outer
-                registration = 'outer_rings'
             else:
                 # The classic fallback can include several sheets or the frame
                 # around them. Recheck an overflowing list on one verified face.
@@ -73,10 +92,14 @@ def recognize(image, arc, *, tone=True, rings=False):
                     return dict(classic, status='check_manually', proposals=[],
                                 pending=classic['proposals'] + classic['pending'])
         if matrix is not None:
-            registered = perf_counter()
-            diagnostics = {}
-            accepted, pending = print_peaks(balanced, matrix, arc, compact=compact,
-                                            outer=registration != 'rings', diagnostics=diagnostics)
+            if marks is not None:
+                accepted, pending = marks, []
+                diagnostics = {} if shafts_only else dict(damageAdjusted=True)
+            else:
+                registered = perf_counter()
+                diagnostics = {}
+                accepted, pending = print_peaks(balanced, matrix, arc, compact=compact,
+                                                outer=registration != 'rings', diagnostics=diagnostics)
             end = perf_counter()
             return dict(status='ok' if accepted else 'check_manually', manualReview=True,
                         H=matrix.reshape(-1).tolist(), proposals=accepted, pending=pending, additional=[],
@@ -112,10 +135,12 @@ if __name__ == '__main__':
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--no-tone', action='store_true', help='Disable profile-specific tone and centre checks')
     modes.add_argument('--rings', action='store_true', help='Try the experimental colour ring and print fit first')
+    modes.add_argument('--shafts', action='store_true', help='Use visible shafts only, including on intact paper')
     opt = parser.parse_args()
     cv.setNumThreads(1)
     photo = cv.imdecode(np.frombuffer(opt.photo.read_bytes(), np.uint8), cv.IMREAD_COLOR)
     if photo is None:
         parser.error('Cannot decode image')
-    print(json.dumps(recognize(photo, load(BIN / 'visibility.dll'), tone=not opt.no_tone, rings=opt.rings),
+    arc = None if opt.shafts else load(BIN / 'visibility.dll')
+    print(json.dumps(recognize(photo, arc, tone=not opt.no_tone, rings=opt.rings, shafts_only=opt.shafts),
                      allow_nan=False, indent=2))

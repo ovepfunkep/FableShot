@@ -26,6 +26,7 @@ export function supportsScore06Profile(spec: TargetSpec) {
 // local tolerance and the diameter actually selected for the series.
 export type Score06Detail = {
   uncertaintyMm: number;
+  ringOffsetMm?: number;
   positionUncertain: boolean;
   nearby: boolean;
   score: number;
@@ -208,6 +209,7 @@ function isCam05Observation(value: Record<string, unknown>, candidates: Candidat
 function paperDetails(items: unknown, length: number) {
   return Array.isArray(items) && items.length === length && Array.from(items).every(item =>
     record(item) && finite(item.uncertaintyMm) && item.uncertaintyMm >= 0 && item.uncertaintyMm <= 5 &&
+    (item.ringOffsetMm === undefined || (finite(item.ringOffsetMm) && Math.abs(item.ringOffsetMm) <= 4)) &&
     typeof item.positionUncertain === 'boolean' && typeof item.nearby === 'boolean' &&
     integer(item.score) && Array.isArray(item.range) && scoreRange(item.range) &&
     item.range[1] - item.range[0] <= 1 && item.range[0] <= item.score && item.score <= item.range[1]);

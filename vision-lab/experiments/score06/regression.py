@@ -4,7 +4,6 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
-import math
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
@@ -17,7 +16,7 @@ from diary_positions import compare_positions
 from metrics import evaluate, stats
 from regression_inputs import LAB, OUTPUT, collect, reviewed_photos
 from review_store import _lock, load_review
-from score import grade, paper_mm
+from score import grade, grading_radius, paper_mm
 from score_expectations import compare_expectations, summarize_reviews
 from single import BIN, load, recognize
 
@@ -40,7 +39,7 @@ def with_profile(point, diameter):
     """Apply the export's line-touch rule to the same position in both runs."""
     if diameter == 6:
         return point
-    r = math.hypot(*point['xy'])
+    r = grading_radius(point)
     tolerance = point.get('uncertaintyMm', 5)
     bounds = [grade(r + tolerance, diameter/2), grade(max(0, r - tolerance), diameter/2)]
     return dict(point, score=grade(r, diameter/2), range=bounds, scoreAmbiguous=bounds[0] != bounds[1])
@@ -56,8 +55,8 @@ def _report_marks(raw_points, diameter):
         require(len(bounds) == 2 and 0 <= bounds[0] <= score <= bounds[1] <= 10,
                 'Некорректный диапазон оценки')
         mark = dict(pt=proposal['pt'], score=score, range=list(bounds))
-        if proposal.get('reason') == 'nearby':
-            mark['reason'] = 'nearby'
+        if proposal.get('reason') in ('nearby', 'shaft'):
+            mark['reason'] = proposal['reason']
         if proposal.get('positionUncertain'):
             mark['positionUncertain'] = True
         props.append(mark)

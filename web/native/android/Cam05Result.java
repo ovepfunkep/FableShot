@@ -48,6 +48,9 @@ final class Cam05Result {
             JSONObject item = details.getJSONObject(i);
             JSONArray range = item.getJSONArray("range");
             double mm = finite(item.getDouble("uncertaintyMm"));
+            if (item.has("ringOffsetMm") && (!(item.get("ringOffsetMm") instanceof Number) ||
+                    Math.abs(finite(item.getDouble("ringOffsetMm"))) > 4))
+                throw new JSONException("Invalid Score06 ring offset");
             if (!(item.get("uncertaintyMm") instanceof Number) || mm < 0 || mm > 5 ||
                 !(item.get("positionUncertain") instanceof Boolean) || !(item.get("nearby") instanceof Boolean) ||
                 range.length() != 2 || range.getDouble(0) < 0 || range.getDouble(1) > 10 ||

@@ -16,6 +16,7 @@ export type DraftMark = {
   prediction?: { sessionId: string; track: Track };
   requiresConfirmation?: boolean;
   scoreRange?: Cam05ScoreRange;
+  ringOffsetMm?: number;
   additional?: true;
   positionUncertain?: true;
   confirmedScore?: number;
@@ -57,7 +58,8 @@ export function reviewShot(mark: DraftMark, spec: TargetSpec): Shot | null {
   if (mark.requiresConfirmation && mark.state !== 'confirmed') return null;
   const geometric = mark.miss ? { point: null, points: 0, code: 'M' } : mark.point && markTargetPoint(mark.point, spec);
   if (!geometric) return null;
-  const chosen = mark.confirmedScore;
+  const chosen = mark.confirmedScore ?? (mark.ringOffsetMm && mark.point
+    ? scorePoint({ x: paperRadius(mark.point, mark.ringOffsetMm), y: 0 }, spec).points : undefined);
   if (chosen !== undefined && (!mark.scoreRange || !Number.isInteger(chosen) || chosen < mark.scoreRange[0] || chosen > mark.scoreRange[1])) return null;
   const shot = chosen === undefined || chosen === geometric.points ? geometric : chosen === 0
     ? { point: null, points: 0, code: 'M' }
@@ -65,9 +67,14 @@ export function reviewShot(mark: DraftMark, spec: TargetSpec): Shot | null {
   return shot && (mark.number === undefined ? shot : { ...shot, physicalArrowNumber: mark.number });
 }
 
-// Older observations have one 5 mm tolerance. The rings path refines it per mark.
-export function paperScoreRange(point: Point, spec: TargetSpec, uncertaintyMm = 5): readonly [number, number] {
-  const radius = Math.hypot(point.x, point.y);
+// A local colour boundary can move on torn paper. The marker stays on the
+// measured shaft contact, only its scoring radius changes.
+function paperRadius(point: Point, ringOffsetMm: number) {
+  return Math.max(0, Math.hypot(point.x, point.y) - ringOffsetMm / 200);
+}
+
+export function paperScoreRange(point: Point, spec: TargetSpec, uncertaintyMm = 5, ringOffsetMm = 0): readonly [number, number] {
+  const radius = paperRadius(point, ringOffsetMm);
   const delta = uncertaintyMm / 200;
   return [scorePoint({ x: radius + delta, y: 0 }, spec).points,
     scorePoint({ x: Math.max(0, radius - delta), y: 0 }, spec).points];
@@ -125,7 +132,8 @@ export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSess
       const id = machineId(`${sessionId}/${frameId}/paper-${index}`);
       const valid = isOnTargetInput(point, spec);
       const detail = observation.score06!.details?.[index];
-      const scoreRange = observation.score06!.scoreRanges?.[index] ?? paperScoreRange(point, spec, detail?.uncertaintyMm);
+      const scoreRange = observation.score06!.scoreRanges?.[index] ??
+        paperScoreRange(point, spec, detail?.uncertaintyMm, detail?.ringOffsetMm);
       // Even definite scores only enter the local draft; final save is still explicit.
       const extra = scoreRange[0] === 0 && scoreRange[1] > 1;
       const certain = !detail?.positionUncertain && valid && !!markTargetPoint(point, spec)?.point && scoreRange[0] === scoreRange[1] && scoreRange[0] > 0;
@@ -133,6 +141,7 @@ export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSess
         frame: { sessionId, frameId }, region: null,
         uncertaintyRadius: detail ? detail.uncertaintyMm / 200 : observation.calibration.uncertaintyRadius,
         ...(detail?.positionUncertain && { positionUncertain: true as const }),
+        ...(detail?.ringOffsetMm && { ringOffsetMm: detail.ringOffsetMm }),
         state: certain ? 'confirmed' : 'provisional', requiresConfirmation: true, miss: false, scoreRange: extra ? [scoreRange[1], scoreRange[1]] : scoreRange,
         ...(extra && { additional: true as const }), ...(certain && { confirmedScore: scoreRange[0] }) });
     });
@@ -206,9 +215,9 @@ export function editDraft(draft: ReviewDraft, action: ReviewAction, spec: Target
     mark = original;
     if (action.type === 'move') {
       if (!markTargetPoint(action.point, spec)) return draft;
-      mark = { ...mark, point: action.point, miss: false, state: 'confirmed', frame: action.frame ?? mark.frame, reviewOrigin: action.origin ?? (action.frame ? 'photo' : 'target'), scoreRange: undefined, confirmedScore: undefined, additional: undefined, positionUncertain: undefined };
+      mark = { ...mark, point: action.point, miss: false, state: 'confirmed', frame: action.frame ?? mark.frame, reviewOrigin: action.origin ?? (action.frame ? 'photo' : 'target'), scoreRange: undefined, confirmedScore: undefined, additional: undefined, positionUncertain: undefined, ringOffsetMm: undefined };
     }
-    if (action.type === 'miss') mark = { ...mark, point: null, miss: true, state: 'confirmed', reviewOrigin: 'miss', scoreRange: undefined, confirmedScore: undefined, additional: undefined, positionUncertain: undefined };
+    if (action.type === 'miss') mark = { ...mark, point: null, miss: true, state: 'confirmed', reviewOrigin: 'miss', scoreRange: undefined, confirmedScore: undefined, additional: undefined, positionUncertain: undefined, ringOffsetMm: undefined };
     if (action.type === 'confirm') {
       if (!mark.miss && !(mark.point && isOnTargetInput(mark.point, spec))) return draft;
       if (mark.scoreRange && mark.scoreRange[0] !== mark.scoreRange[1] && mark.state !== 'confirmed') return draft;

@@ -332,6 +332,7 @@ std::optional<Matrix> registration(const cv::Mat& src, Cancel cancelled) {
 }
 #include "score06_registration.inc"
 #include "score06_print.inc"
+#include "score06_shafts.inc"
 } // namespace
 
 std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
@@ -349,6 +350,26 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
     bool compact = true;
     std::string path = "rings";
     if (!h) {
+        path = "outer_rings";
+        h = registerRings(balanced, true, cancelled);
+    }
+    // A brighter retry is only evidence for shaft detection. Never replace
+    // the normal print calibration unless we also found a usable contact.
+    auto shaftFrame = h;
+    if (!shaftFrame) {
+        auto retry = registerRings(power(balanced, .75), true, cancelled);
+        if (retry && matchesRings(balanced, *retry)) shaftFrame = retry;
+    }
+    if (shaftFrame) {
+        result.proposals = shafts::detect(balanced, *shaftFrame, cancelled);
+        if (!result.proposals.empty()) {
+            h = shaftFrame;
+            result.damage = true;
+        }
+    }
+    if (!result.damage && path == "outer_rings") {
+        const auto outer = h;
+        h.reset();
         cv::Mat adjusted;
         for (double gamma : {1., 4./3, .75}) {
             check(cancelled);
@@ -357,7 +378,6 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
             h = registration(adjusted, cancelled);
             if (h) break;
         }
-        auto outer = registerRings(balanced, true, cancelled);
         if (!h || (outer && enoughDetail(*outer))) {
             compact = h.has_value();
             h = outer;
@@ -380,7 +400,7 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
             }
         }
     }
-    if (h && path != "classic")
+    if (h && path != "classic" && !result.damage)
         result = Print(cancelled).evaluate(balanced, *h, path != "rings", compact, enoughDetail(*h));
     check(cancelled);
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -410,6 +430,7 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
             const auto& hit = hits[i];
             auto range = hit.range();
             out << (i ? "," : "") << R"({"uncertaintyMm":)" << hit.tolerance
+                << R"(,"ringOffsetMm":)" << hit.ringOffset
                 << R"(,"positionUncertain":)" << (hit.uncertain ? "true" : "false")
                 << R"(,"nearby":)" << (hit.nearby ? "true" : "false")
                 << R"(,"score":)" << hit.score() << R"(,"range":[)" << range[0] << ',' << range[1] << "]}";

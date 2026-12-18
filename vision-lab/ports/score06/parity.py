@@ -99,6 +99,7 @@ def compare(expected, actual, label):
             require(p['score'] == info['score'] and p['range'] == info['range'], f'{key} grade/range')
             require(p['scoreAmbiguous'] == (info['range'][0] != info['range'][1]), f'{key} question')
             require(p.get('uncertaintyMm', 5) == info['uncertaintyMm'], f'{key} tolerance')
+            require(p.get('ringOffsetMm', 0) == info.get('ringOffsetMm', 0), f'{key} ring offset')
             require(p.get('positionUncertain', False) == info['positionUncertain'], f'{key} location')
             require((p.get('reason') == 'nearby') == info['nearby'], f'{key} neighbour')
     return h_error, mm_error, pixel_error
@@ -142,7 +143,7 @@ def report(jni=False):
     stats = {}
     for key in ('H', 'mm', 'px', 'pythonMs', 'nativeMs', 'peakMiB'):
         values = [row[key] for row in records]
-        stats[key] = dict(mean=statistics.mean(values), median=statistics.median(values),
+        stats[key] = dict(mean=statistics.mean(values), minimum=min(values), median=statistics.median(values),
                           p95=float(np.percentile(values, 95)), maximum=max(values))
     save(ROOT / 'parity.json', dict(frames=records, totals=totals, stats=stats))
     table = ['| № | Привязка | Основные | Резерв | Вопросы | Место | ΔH | Δ мм | Δ px | Python мс | C++ мс | Пик МиБ |',
@@ -156,9 +157,16 @@ def report(jni=False):
 
 def synthetic(probe):
     import runpy
+    from test_shaft_marks import MIXED, SHAFTS, inside_frame, picture
     arc = load(BIN / 'visibility.dll')
-    for name, image in runpy.run_path(str(REF / 'compare-mobile.py'))['cases']():
+    cases = list(runpy.run_path(str(REF / 'compare-mobile.py'))['cases']())
+    cases.extend([('torn-no-shafts', picture()), ('torn-mixed', picture(SHAFTS, colours=MIXED)),
+                  ('torn-internal', picture(inside_frame(8), colours=MIXED, dark_rim=True))])
+    for name, image in cases:
         expected = recognize(image, arc, rings=True)
+        if name in ('torn-mixed', 'torn-internal'):
+            assert len(expected['proposals']) == (6 if name == 'torn-mixed' else 8)
+            assert all(p.get('reason') == 'shaft' for p in expected['proposals'])
         result = subprocess.run([probe, str(image.shape[1]), str(image.shape[0])], input=image.tobytes(),
                                 stdout=subprocess.PIPE, timeout=90, check=True)
         actual = json.loads(result.stdout)

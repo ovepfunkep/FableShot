@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_TARGET } from '../src/target.ts';
 import { isVisionResult } from '../src/vision/contracts.ts';
+import { observationCopy } from '../src/vision/diagnostics.ts';
 import { createDraft, draftMarks, editDraft, needsReview, reviewShot } from '../src/vision/review.ts';
 import { cam05Capture } from './vision-native-sample.ts';
 
@@ -42,12 +43,37 @@ test('rings keeps location and grade uncertainty separate, including adjacent ma
   assert.deepEqual(draftMarks(createDraft(result, wider))[0].scoreRange, [10, 10]);
 });
 
+test('a displaced ring affects the suggested grade and range, never the shaft position or a manual edit', () => {
+  const result = ringsCapture(), spec = DEFAULT_TARGET;
+  const observation = result.observations[0], paper = observation.score06;
+  const point = { x: 42 / 200, y: 0 };
+  paper.proposals[2] = point;
+  Object.assign(paper.details[2], { ringOffsetMm: -2, uncertaintyMm: 3.5, score: 8 });
+  assert.ok(isVisionResult(result, result.sessionId));
+  assert.equal(observationCopy(observation).score06!.details![2].ringOffsetMm, -2);
+  const draft = createDraft(result, spec), mark = draftMarks(draft)[2];
+  assert.equal(reviewShot(mark, spec), null);
+  assert.deepEqual(mark.scoreRange, [8, 9]);
+  assert.equal(reviewShot({ ...mark, state: 'confirmed' }, spec)?.points, 8);
+  const wide = { ...spec, shaftDiameterMm: 9 };
+  const wider = draftMarks(createDraft(result, wide))[2];
+  assert.equal(reviewShot({ ...wider, state: 'confirmed' }, wide)?.points, 9);
+  const selected = editDraft(draft, { type: 'score', id: mark.id, score: 9 }, spec);
+  assert.equal(reviewShot(draftMarks(selected)[2], spec)?.points, 9);
+  const moved = editDraft(draft, { type: 'move', id: mark.id, point }, spec);
+  assert.equal(reviewShot(draftMarks(moved)[2], spec)?.points, 9);
+  assert.deepEqual(mark.point, point);
+  Object.assign(paper.details[2], { ringOffsetMm: 3, uncertaintyMm: 3.5, score: 9, range: [9, 9] });
+  assert.deepEqual(draftMarks(createDraft(result, spec))[2].scoreRange, [9, 9]);
+});
+
 test('rejects mismatched per-point evidence before creating a draft', () => {
   const result = ringsCapture();
   const paper = result.observations[0].score06;
   for (const patch of [{ details: [] }, { pendingDetails: [] }, { registration: 'unknown' },
     { scoreRanges: paper.details.map(d => d.range) }, { damageAdjusted: 1 },
-    ...[{ uncertaintyMm: NaN }, { uncertaintyMm: -1 }, { positionUncertain: 0 }, { range: [7, 9] }, { score: 11 }]
+    ...[{ uncertaintyMm: NaN }, { uncertaintyMm: -1 }, { ringOffsetMm: NaN }, { ringOffsetMm: -4.1 },
+      { ringOffsetMm: 5 }, { positionUncertain: 0 }, { range: [7, 9] }, { score: 11 }]
       .map(change => ({ details: paper.details.map(d => ({ ...d, ...change })) }))]) {
     assert.equal(isVisionResult({ ...result, observations: [{ ...result.observations[0], score06: { ...paper, ...patch } }] }, result.sessionId), false);
   }
