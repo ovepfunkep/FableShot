@@ -1,0 +1,70 @@
+import unittest
+
+import cv2 as cv
+import numpy as np
+
+from ring_registration import register_outer_rings, register_rings
+from test_geometry import printed_face
+
+
+class RegisterRings(unittest.TestCase):
+    def assert_radial_accuracy(self, image, truth):
+        fitted = register_rings(image)
+        self.assertIsNotNone(fitted)
+        # Check every scoring radius against the known warp. The printed
+        # circles alone cannot supply an absolute angle around the centre.
+        angles = np.deg2rad(np.arange(360))
+        directions = np.column_stack((np.cos(angles), np.sin(angles)))
+        radii = np.linspace(0.1, 1, 10)
+        pixels = cv.perspectiveTransform(directions[:, None] * radii[:, None], np.linalg.inv(truth))
+        visible = ((pixels >= 0) & (pixels < image.shape[1::-1])).all(axis=-1)
+        recovered = cv.perspectiveTransform(pixels, fitted)
+        error_mm = 200 * np.abs(np.linalg.norm(recovered, axis=-1) - radii)
+        self.assertLess(np.percentile(error_mm[visible], 95), 2)
+
+    def test_frontal(self):
+        image, truth = printed_face()
+        self.assert_radial_accuracy(image, truth)
+
+    def test_skewed_crop_with_gaps(self):
+        image, truth = printed_face()
+        warp = np.array([[0.90, 0.06, 30], [-0.08, 0.97, 60], [0.00015, -0.00008, 1]])
+        projected = cv.warpPerspective(image, warp, (650, 900))
+        dim = cv.convertScaleAbs(projected, alpha=0.68, beta=8)
+        cv.rectangle(dim, (360, 0), (380, 860), (8, 8, 8), -1)
+        cv.rectangle(dim, (530, 200), (600, 700), (12, 15, 12), -1)
+        self.assert_radial_accuracy(dim, truth @ np.linalg.inv(warp))
+
+    def test_incomplete_colour_pattern(self):
+        blank = np.full((600, 600, 3), 225, dtype=np.uint8)
+        self.assertIsNone(register_rings(blank))
+        self.assertIsNone(register_outer_rings(blank))
+        cv.circle(blank, (300, 300), 150, (38, 44, 215), -1)
+        cv.circle(blank, (300, 300), 75, (25, 197, 237), -1)
+        self.assertIsNone(register_rings(blank))
+        self.assertIsNone(register_outer_rings(blank))
+
+    def test_occluded_yellow_disk_preserves_outer_transitions(self):
+        image, truth = printed_face()
+        cv.circle(image, (450, 450), 95, (130, 130, 130), -1)
+        self.assertIsNone(register_rings(image))
+        fitted = register_outer_rings(image)
+        self.assertIsNotNone(fitted)
+        sample = np.array([[[450., 450.], [610., 450.], [450., 690.], [130., 450.]]])
+        estimated = np.linalg.norm(cv.perspectiveTransform(sample, fitted), axis=2)
+        expected = np.linalg.norm(cv.perspectiveTransform(sample, truth), axis=2)
+        np.testing.assert_allclose(estimated, expected, atol=2 / 200)
+
+    def test_two_visible_faces_are_ambiguous(self):
+        image, _ = printed_face()
+        self.assertIsNone(register_outer_rings(np.hstack((image, image))))
+
+    def test_invalid_images(self):
+        for image in (np.zeros((20, 20), np.uint8), np.zeros((0, 0, 3), np.uint8),
+                      np.zeros((20, 20, 3), np.float32)):
+            with self.assertRaises(ValueError):
+                register_rings(image)
+
+
+if __name__ == '__main__':
+    unittest.main()

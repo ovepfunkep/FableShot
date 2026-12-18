@@ -32,7 +32,8 @@ def _profiles(bgr, H):
     return scans.astype(np.float32), visible
 
 
-def _expected(colours, indices):
+def matches_ink(colours, indices):
+    """Check each BGR sample against its expected printed colour band."""
     # Broad hue classes only check that both plateaus are plausible. The
     # transition estimate uses their local colours, not a fixed palette.
     h, s, v = cv.cvtColor(colours.astype(np.uint8)[:, None], cv.COLOR_BGR2HSV)[:, 0].T
@@ -62,7 +63,7 @@ def check_rings(bgr, H):
     inner = np.median(scans[:, _OFFSETS <= -11], axis=1)
     outer = np.median(scans[:, _OFFSETS >= 11], axis=1)
     contrast = np.linalg.norm(inner - outer, axis=-1)
-    valid &= _expected(inner, ring) & _expected(outer, ring + 1) & (contrast >= 50)
+    valid &= matches_ink(inner, ring) & matches_ink(outer, ring + 1) & (contrast >= 50)
 
     def cost(side):
         diff = np.linalg.norm(scans - side[:, None, :], axis=2)

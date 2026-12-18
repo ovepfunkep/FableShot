@@ -55,12 +55,12 @@ def surface(bgr, H, chroma=False):
     return value / ref, valid, np.linalg.inv(warp)
 
 
-def arc_measure(mask, xs, ys):
+def arc_measure(mask, xs, ys, *, radii=(7, 10, 14, 19)):
     # How much paper is continuously legible around each candidate? No direction
     # or foreground instance is estimated. A closed gap has no context outside.
     angles = np.arange(64) * (2 * np.pi / 64)
     rings = []
-    for r in (7, 10, 14, 19):
+    for r in radii:
         x = xs[:, None] + np.rint(SCALE * r * np.cos(angles)).astype(np.int32)
         y = ys[:, None] + np.rint(SCALE * r * np.sin(angles)).astype(np.int32)
         gaps = mask[y, x]

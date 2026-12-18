@@ -14,9 +14,9 @@ def paper_mm(H, pt):
     return [v * 200 for v in project(H, pt)]
 
 
-def grade(radius_mm):
-    # Existing 400 mm profile. A circular 6 mm mark touching a line counts inwards.
-    return next((11 - i for i in range(1, 11) if radius_mm <= 20 * i + 3 + 1e-7), 0)
+def grade(radius_mm, mark_radius_mm=3):
+    # A circular mark touching a line counts inwards.
+    return next((11 - i for i in range(1, 11) if radius_mm <= 20 * i + mark_radius_mm + 1e-7), 0)
 
 
 def proposal(H, pt, note, uncertainty=5):

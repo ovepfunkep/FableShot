@@ -9,6 +9,21 @@ def power(image, exponent):
     return cv.LUT(image, np.rint(255 * (np.arange(256) / 255) ** exponent).astype(np.uint8))
 
 
+def balance_paper(image):
+    """Estimate a strong colour cast from bright pixels with all three channels lit."""
+    sample = image[::4, ::4]
+    minimum = sample.min(axis=2)
+    white = sample[(minimum >= np.percentile(minimum, 90)) & (minimum > 100)]
+    if len(white) < 100:
+        return image
+    levels = np.median(white, axis=0)
+    if levels.max() / levels.min() < 1.12:
+        return image
+    gains = np.clip(np.median(levels) / levels, .8, 1.25)
+    table = np.rint(np.clip(np.arange(256)[:, None] * gains, 0, 255)).astype(np.uint8)
+    return cv.LUT(image, table[:, None, :])
+
+
 def normalize(im, H):
     # The dark ink in this print profile is approximately half as bright as
     # white stock. This optional prior is unsafe on an unknown paper profile.

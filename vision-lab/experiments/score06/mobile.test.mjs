@@ -71,7 +71,7 @@ test('pending, empty and failed registration never create a zero shot or write',
   }
 });
 
-test('only proposals are editable, each requires an explicit decision', async () => {
+test('a disputed proposal needs an explicit score before saving', async () => {
   const draft = createDraft(result(), spec);
   const marks = draftMarks(draft);
   assert.equal(marks.length, 1);
@@ -80,7 +80,9 @@ test('only proposals are editable, each requires an explicit decision', async ()
   assert.ok(needsReview(m, spec));
   assert.equal(reviewShot(m, spec), null);
   assert.equal(await commitVisionReview({ spec, capacity: 3 }, marks, assert.fail, assert.fail, assert.fail), 'invalid');
-  const confirmed = editDraft(draft, { type: 'confirm', id: m.id }, spec);
+  const unresolved = editDraft(draft, { type: 'confirm', id: m.id }, spec);
+  assert.equal(reviewShot(draftMarks(unresolved)[0], spec), null);
+  const confirmed = editDraft(draft, { type: 'score', id: m.id, score: 10 }, spec);
   assert.equal(reviewShot(draftMarks(confirmed)[0], spec).points, 10);
   assert.ok(needsReview(draftMarks(editDraft(confirmed, { type: 'undo' }, spec))[0], spec));
   const moved = editDraft(draft, { type: 'move', id: m.id, point: { x: .15, y: 0 } }, spec);
@@ -89,6 +91,20 @@ test('only proposals are editable, each requires an explicit decision', async ()
   const retry = result('registration_failed');
   retry.sessionId = retry.observations[0].sessionId = 'retry';
   assert.deepEqual(draftMarks(mergeScan(moved, retry, 'retry', spec)), draftMarks(moved));
+});
+
+test('an additional mark is optional and cannot become a recorded zero by declining', () => {
+  const value = result();
+  value.observations[0].score06.additional = [{ point: { x: .25, y: 0 }, score: 8 }];
+  assert.ok(isVisionResult(value, sessionId));
+  const draft = createDraft(value, spec);
+  const extra = draftMarks(draft).find(m => m.additional);
+  assert.ok(extra && needsReview(extra, spec));
+  assert.equal(reviewShot(extra, spec), null);
+  const accepted = editDraft(draft, { type: 'confirm', id: extra.id }, spec);
+  assert.equal(reviewShot(draftMarks(accepted).find(m => m.additional), spec).points, 8);
+  const declined = editDraft(draft, { type: 'delete', id: extra.id }, spec);
+  assert.deepEqual(draftMarks(declined), draftMarks(draft).filter(m => !m.additional));
 });
 
 test('score.py line touch, ±5 mm ambiguity and configured diameter', () => {
