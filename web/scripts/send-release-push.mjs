@@ -16,7 +16,7 @@ const releaseTitleByCode = new Map([
 const defaultReleaseBody = 'Доступно обновление!';
 const releaseBodyByCode = new Map([
   ['90', 'Родители гордятся. Vision обновлён.'],
-  ['91', 'Мишень отказалась от дачи показаний. Обновлён'],
+  ['91', 'Обнови FableShot. Нам нужно убедиться.'],
 ]);
 
 export function releasePushMessage(release, { tag, code, commit, releaseId }) {

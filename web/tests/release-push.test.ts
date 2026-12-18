@@ -43,7 +43,7 @@ test('the release selects its fixed title and only the first supports background
 test('release 0.30.46 and 0.30.47 use the chosen notification and later codes retain the default', () => {
   for (const [code, tag, title, body] of [
     ['90', 'v0.30.46', 'Мы научились видеть дырки', 'Родители гордятся. Vision обновлён.'],
-    ['91', 'v0.30.47', 'Стрела сейчас с нами в одной комнате?', 'Мишень отказалась от дачи показаний. Обновлён'],
+    ['91', 'v0.30.47', 'Стрела сейчас с нами в одной комнате?', 'Обнови FableShot. Нам нужно убедиться.'],
     ['92', 'v0.30.48', 'В этот раз без креатива', 'Доступно обновление!'],
   ]) {
     const name = `FableShot-android-${code}.apk`;
