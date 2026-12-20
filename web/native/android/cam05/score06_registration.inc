@@ -192,12 +192,13 @@ std::optional<Matrix> validatedFit(const cv::Mat &src, const Matrix &initial, Ca
     return h;
 }
 
-std::optional<Matrix> registerRings(const cv::Mat &src, bool outer, Cancel cancelled) {
+std::optional<Matrix> registerRings(const cv::Mat &src, bool outer, Cancel cancelled, bool preferComplete = false) {
     cv::Mat3b hsv;
     cv::cvtColor(src, hsv, cv::COLOR_BGR2HSV);
     int size = std::max(3, cvRound(std::min(src.rows, src.cols) / (outer ? 35. : 45.)) | 1);
     auto kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, {size, size});
     std::optional<Matrix> best;
+    std::vector<Matrix> fits;
     for (int band = outer ? 1 : 0; band <= (outer ? 2 : 0); band++) {
         cv::Mat1b mask(src.size());
         if (!outer)
@@ -234,13 +235,27 @@ std::optional<Matrix> registerRings(const cv::Mat &src, bool outer, Cancel cance
                    w = s * s * k / a + c * c * k / b;
             auto found =
                 validatedFit(src, Matrix(u, v, -u * x - v * y, v, w, -v * x - w * y, 0, 0, 1), cancelled);
-            if (!found) continue;
-            if (!best)
-                best = found;
-            else {
-                auto p = (*best * found->inv()) * cv::Vec3d(0, 0, 1);
-                if (std::abs(p[2]) < 1e-8 || std::hypot(p[0], p[1]) > .05 * std::abs(p[2])) return {};
-            }
+            if (found) fits.push_back(*found);
+        }
+    }
+    auto visible = [&](const Matrix &h, double radius) {
+        const auto inv = h.inv();
+        for (int i = 0; i < 32; ++i) {
+            double theta = i * CV_PI / 16;
+            auto p = project(inv, Point(std::cos(theta), std::sin(theta)) * radius);
+            if (p.x < 0 || p.y < 0 || p.x >= src.cols || p.y >= src.rows) return false;
+        }
+        return true;
+    };
+    bool complete = preferComplete && fits.size() > 1 &&
+        std::any_of(fits.begin(), fits.end(), [&](const auto &h) { return visible(h, .6); });
+    for (const auto &found : fits) {
+        if (complete && !visible(found, .1)) continue;
+        if (!best)
+            best = found;
+        else {
+            auto p = (*best * found.inv()) * cv::Vec3d(0, 0, 1);
+            if (std::abs(p[2]) < 1e-8 || std::hypot(p[0], p[1]) > .05 * std::abs(p[2])) return {};
         }
     }
     return best;

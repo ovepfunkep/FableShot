@@ -3,7 +3,7 @@
 import cv2 as cv
 import numpy as np
 
-from geometry import check_rings
+from geometry import check_rings, observed_rings
 
 
 def _initial_frame(image):
@@ -26,7 +26,7 @@ def _initial_frame(image):
     return np.array([[1, 0, -x], [0, 1, -y], [0, 0, radius]]) / radius
 
 
-def _transitions(image, initial):
+def _transitions(image, initial, *, compact=False):
     angles = np.deg2rad(np.arange(0, 360, 2))
     rays = np.column_stack((np.cos(angles), np.sin(angles)))
     radii = np.arange(0, 1.3, 0.0025)
@@ -48,7 +48,9 @@ def _transitions(image, initial):
         windows.append(cumulative[:, span:] - cumulative[:, :-span])
     samples = radii[span:-span]
     points, targets = [], []
-    for i, radius in enumerate((0.2, 0.4, 0.6, 0.8)):
+    if compact:
+        windows = [*windows[:3], windows[4]]
+    for i, radius in enumerate((.2, .4, .5) if compact else (.2, .4, .6, .8)):
         inner, outer = windows[i][:, :-span], windows[i+1][:, span:]
         support = inner + outer
         distance = np.abs(samples - radius)
@@ -114,22 +116,22 @@ def register_rings(image):
     return _validated_fit(image, initial) if initial is not None else None
 
 
-def _outer_frames(image):
+def _outer_frames(image, *, rescue=False):
     # A neutral patch can cover the entire yellow disk. The outer contours
     # of the red and blue inks still give independent scale estimates.
     h, s, v = cv.cvtColor(image, cv.COLOR_BGR2HSV).transpose(2, 0, 1)
     vivid = (v >= 40) & (s >= 45)
-    size = max(3, round(min(h.shape) / 35) | 1)
+    size = max(3, round(min(h.shape) / (100 if rescue else 35)) | 1)
     kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (size, size))
     for band, radius in (((h <= 13) | (h >= 164), 0.4), ((h >= 74) & (h <= 138), 0.6)):
         mask = cv.morphologyEx((vivid & band).astype(np.uint8), cv.MORPH_CLOSE, kernel)
         regions, _ = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
-        for region in sorted(regions, key=cv.contourArea, reverse=True)[:2]:
+        for region in sorted(regions, key=cv.contourArea, reverse=True)[:4 if rescue else 2]:
             hull = cv.convexHull(region)
-            if len(hull) < 5 or cv.contourArea(hull) < 0.01 * h.size:
+            if len(hull) < 5 or cv.contourArea(hull) < (.002 if rescue else .01) * h.size:
                 continue
             (x, y), (a, b), angle = cv.fitEllipse(hull)
-            if not np.isfinite([x, y, a, b, angle]).all() or min(a, b) < 0.5 * max(a, b) or min(a, b) < 1:
+            if not np.isfinite([x, y, a, b, angle]).all() or min(a, b) < (.25 if rescue else .5) * max(a, b) or min(a, b) < 1:
                 continue
             if not (0 <= x < h.shape[1] and 0 <= y < h.shape[0]):
                 continue
@@ -144,18 +146,86 @@ def _outer_frames(image):
             yield initial
 
 
-def register_outer_rings(image):
+def register_outer_rings(image, *, prefer_complete=False):
     """Last resort when both conventional fits fail. Reject competing centres."""
-    best = None
+    fits = []
     for initial in _outer_frames(image):
         matrix = _validated_fit(image, initial)
-        if matrix is None:
-            continue
-        if best is None:
-            best = matrix
-            continue
+        if matrix is not None:
+            fits.append(matrix)
+    if not fits:
+        return None
+    if prefer_complete and len(fits) > 1:
+        # A neighbouring sheet can be clipped through its very centre. Only
+        # disregard it if another face has its entire blue disk in view.
+        directions = np.arange(32) * np.pi / 16
+        circle = np.stack((np.cos(directions), np.sin(directions)), axis=1)
+
+        def visible(h, radius):
+            pts = cv.perspectiveTransform((circle * radius)[None], np.linalg.inv(h))[0]
+            return (pts >= 0).all() and (pts < image.shape[1::-1]).all()
+
+        if any(visible(h, .6) for h in fits):
+            fits = [h for h in fits if visible(h, .1)]
+    best = fits[0]
+    for matrix in fits[1:]:
         # Two different faces can appear in the same photograph.
         mapped = best @ np.linalg.inv(matrix)[:, 2]
         if abs(mapped[2]) < 1e-8 or np.linalg.norm(mapped[:2] / mapped[2]) > 0.05:
             return None
     return best
+
+
+def register_alternate(image):
+    """Retry distant faces and distinguish a 6–10 spot from a crop of a full face."""
+    # Use small closing kernels so the ink on a distant target does not merge
+    # with its surroundings. Audit the proposed fit on the actual photograph.
+    scale = min(1., 900 / max(image.shape[:2]))
+    small = image if scale == 1 else cv.resize(image, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA)
+    shift = (scale - 1) / 2
+    resize = np.array([[scale, 0, shift], [0, scale, shift], [0, 0, 1.]])
+    fits = []
+    for initial in _outer_frames(small, rescue=True):
+        # The red ellipse is common to both profiles. For a blue ellipse the
+        # six ring ends at 100 mm instead of the usual 120 mm.
+        for compact in (False, True):
+            points, targets = _transitions(small, initial, compact=compact)
+            if len(points) < 155 or np.unique(targets).size < 3:
+                continue
+            transform = _fit(points, targets)
+            if transform is None:
+                continue
+            matrix = transform @ initial @ resize
+            # The first pass finds broad HSV transitions. Recover the actual
+            # edges between each pair of colour plateaus on the source pixels.
+            for _ in range(3):
+                if compact:
+                    audit = check_rings(image, matrix, compact=True)
+                    if (audit['coverage'] >= .50 and min(r['coverage'] for r in audit['details']) >= .20
+                            and audit['medianMM'] <= 2 and audit['p95MM'] <= 5):
+                        break
+                elif matches_rings(image, matrix):
+                    break
+                points, targets = observed_rings(image, matrix, compact=compact)
+                if len(points) < 150 or np.unique(targets).size < 3:
+                    break
+                adjustment = _fit(points, targets)
+                if adjustment is None:
+                    break
+                matrix = adjustment @ matrix
+            if compact:
+                audit = check_rings(image, matrix, compact=True)
+                if (audit['coverage'] < .50 or min(r['coverage'] for r in audit['details']) < .20
+                        or audit['medianMM'] > 2 or audit['p95MM'] > 5):
+                    continue
+            elif not matches_rings(image, matrix):
+                continue
+            if fits:
+                previous, spot = fits[0]
+                origin = previous @ np.linalg.inv(matrix)[:, 2]
+                if (spot != compact or abs(origin[2]) < 1e-8 or
+                        np.linalg.norm(origin[:2] / origin[2]) > .05):
+                    return None, False
+            fits.append((matrix, compact))
+            break
+    return fits[0] if fits else (None, False)

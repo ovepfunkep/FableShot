@@ -1,4 +1,4 @@
-// Vision Lab single.py --rings, with the original single-sheet fallback.
+// Vision Lab single.py --shafts. Keep --rings available for reference replay.
 #include "score06.hpp"
 #include "input.hpp"
 #include "preprocess.hpp"
@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <locale>
 #include <optional>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -336,7 +337,8 @@ std::optional<Matrix> registration(const cv::Mat& src, Cancel cancelled) {
 } // namespace
 
 std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
-                    std::int64_t request, Cancel cancelled) {
+                    std::int64_t request, Cancel cancelled, Mode mode) {
+    const bool standalone = mode == Mode::Shafts;
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
     cv::ocl::setUseOpenCL(false);
@@ -351,23 +353,27 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
     std::string path = "rings";
     if (!h) {
         path = "outer_rings";
-        h = registerRings(balanced, true, cancelled);
+        h = registerRings(balanced, true, cancelled, standalone);
     }
     // A brighter retry is only evidence for shaft detection. Never replace
     // the normal print calibration unless we also found a usable contact.
     auto shaftFrame = h;
     if (!shaftFrame) {
-        auto retry = registerRings(power(balanced, .75), true, cancelled);
+        auto retry = registerRings(power(balanced, .75), true, cancelled, standalone);
         if (retry && matchesRings(balanced, *retry)) shaftFrame = retry;
     }
-    if (shaftFrame) {
-        result.proposals = shafts::detect(balanced, *shaftFrame, cancelled);
+    if (standalone) {
+        h = shaftFrame;
+        if (h) result.proposals = shafts::detect(balanced, *h, cancelled, true);
+        else path = "classic"; // existing bridge value for no registration
+    } else if (shaftFrame) {
+        result.proposals = shafts::detect(balanced, *shaftFrame, cancelled, false);
         if (!result.proposals.empty()) {
             h = shaftFrame;
             result.damage = true;
         }
     }
-    if (!result.damage && path == "outer_rings") {
+    if (!standalone && !result.damage && path == "outer_rings") {
         const auto outer = h;
         h.reset();
         cv::Mat adjusted;
@@ -400,7 +406,7 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
             }
         }
     }
-    if (h && path != "classic" && !result.damage)
+    if (!standalone && h && path != "classic" && !result.damage)
         result = Print(cancelled).evaluate(balanced, *h, path != "rings", compact, enoughDetail(*h));
     check(cancelled);
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();

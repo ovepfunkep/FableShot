@@ -60,12 +60,12 @@ public final class Cam05MobileTest {
         } catch (JSONException expected) { /* invalid envelope */ }
     }
 
-    @Test public void score06BlankUsesThreeAttemptsAndRequiresManualEntry() throws Exception {
+    @Test public void score06BlankSkipsClassicFallbackAndRequiresManualEntry() throws Exception {
         assumeTrue(Cam05Build.SCORE06);
         int w = 640, h = 480, stride = w * 3 + 16;
         var answer = new Cam05Native.Job(8).analyze(ByteBuffer.allocateDirect(h * stride), w, h, stride);
         var reply = new JSONObject(new String(answer, StandardCharsets.UTF_8));
-        assertEquals(3, reply.getInt("attempts"));
+        assertEquals(0, reply.getInt("attempts"));
         assertEquals("registration_failed", reply.getString("status"));
         assertTrue(reply.isNull("H"));
         assertTrue(reply.getBoolean("manualReview"));

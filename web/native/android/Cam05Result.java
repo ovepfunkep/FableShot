@@ -51,7 +51,8 @@ final class Cam05Result {
             if (item.has("ringOffsetMm") && (!(item.get("ringOffsetMm") instanceof Number) ||
                     Math.abs(finite(item.getDouble("ringOffsetMm"))) > 4))
                 throw new JSONException("Invalid Score06 ring offset");
-            if (!(item.get("uncertaintyMm") instanceof Number) || mm < 0 || mm > 5 ||
+            // Up to 5 mm of contact uncertainty plus 4 mm of observed divider displacement.
+            if (!(item.get("uncertaintyMm") instanceof Number) || mm < 0 || mm > 9 ||
                 !(item.get("positionUncertain") instanceof Boolean) || !(item.get("nearby") instanceof Boolean) ||
                 range.length() != 2 || range.getDouble(0) < 0 || range.getDouble(1) > 10 ||
                 range.getDouble(0) > item.getDouble("score") || range.getDouble(1) < item.getDouble("score"))

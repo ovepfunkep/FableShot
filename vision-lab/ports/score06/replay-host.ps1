@@ -4,11 +4,15 @@ param(
     [Parameter(Mandatory)][string]$Jdk,
     [Parameter(Mandatory)][string]$AndroidJar,
     [Parameter(Mandatory)][string]$AndroidJson,
-    [Parameter(Mandatory)][string]$CameraClasspath
+    [Parameter(Mandatory)][string]$CameraClasspath,
+    [switch]$Shafts
 )
 $ErrorActionPreference='Stop'
 $work=(Resolve-Path $Work).Path
 if (!(Test-Path "$work/fableshot_cam05.dll")) { throw "Missing host DLL" }
+$corpus=if($Shafts){'score06-shafts'}else{'score06-android46'}
+$bridgeOptions=@()
+if ($Shafts) { $bridgeOptions += '--shafts' }
 $cp="$AndroidJar;$CameraClasspath"
 $files=@('web/native/android/Cam05Raster.java','web/native/android/Cam05Native.java','web/native/android/VisionFrameCapture.java','web/native/android/Cam05Result.java','web/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/JSObject.java')
 
@@ -26,9 +30,9 @@ $stubs=$shellStubs.Keys | ForEach-Object {"$work/$_.java"}
 $rcp="$work/javac;$AndroidJson;$cp"
 & "$jdk/bin/javac.exe" -encoding UTF-8 -proc:none -d "$work/javac" -cp $rcp @stubs vision-lab/ports/score06/Replay.java
 if($LASTEXITCODE){exit $LASTEXITCODE}
-& "$jdk/bin/java.exe" -Xcheck:jni "-Djava.library.path=$work" -cp $rcp app.fableshot.android.webpilot.Replay vision-lab/.cam05-local/score06-android46 *> "$work/replay.log"
+& "$jdk/bin/java.exe" -Xcheck:jni "-Djava.library.path=$work" -cp $rcp app.fableshot.android.webpilot.Replay "vision-lab/.cam05-local/$corpus" *> "$work/replay.log"
 $code=$LASTEXITCODE
 Get-Content "$work/replay.log" -Tail 10
 if($code){exit $code}
-& node vision-lab/ports/score06/check-bridge.mjs
+& node vision-lab/ports/score06/check-bridge.mjs @bridgeOptions
 exit $LASTEXITCODE

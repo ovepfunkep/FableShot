@@ -1,13 +1,13 @@
 """Locate visible shafts on one registered five-colour target."""
 import math
-from dataclasses import dataclass
 
 import cv2 as cv
 import numpy as np
 
 from paper import GRID, RADIUS, SCALE, SIDE
-from print_divider import colour_offset
+from print_divider import colour_offset, shaft_divider
 from score import paper_mm, proposal
+from shaft_edges import Trace as _Trace, refine_traces, shared_axis as _shared_axis
 
 
 def torn_print(image, matrix):
@@ -33,17 +33,6 @@ def torn_print(image, matrix):
     # and white stock outside the face should not change the usual detector.
     area = cv.boxFilter(connected, cv.CV_32S, (40 * SCALE,) * 2, normalize=False)
     return bool(area.max() >= 2 * math.pi * (3 * SCALE)**2)
-
-
-@dataclass
-class _Trace:
-    origin: np.ndarray
-    axis: np.ndarray
-    tip: np.ndarray
-    width: float  # fitted half-width in pixels at the sheet
-    base: float   # half-width at the near end of the visible segment
-    support: int
-    uncertain: bool
 
 
 def _pixels_per_mm(matrix):
@@ -169,19 +158,6 @@ def _edge_contact(image, trace, unit):
     if margin(tip) < 0:
         return None
     return _Trace(start, axis, tip, width, base, trace.support, False)
-
-
-def _shared_axis(a, b):
-    # A colour segment may begin halfway down a shaft already traced from
-    # the border. Compare distances to the line over the common segment.
-    if abs(a.axis @ b.axis) < .993:
-        return False
-    normal = np.array([-b.axis[1], b.axis[0]])
-    along = np.array([a.origin - b.origin, a.tip - b.origin]) @ b.axis
-    if along.max() < 0 or along.min() > math.dist(b.origin, b.tip):
-        return False
-    return (abs((a.origin - b.origin) @ normal) < 1.6 * b.base and
-            abs((a.tip - b.origin) @ normal) < 1.8 * b.width)
 
 
 def _colour_traces(image, unit):
@@ -359,7 +335,7 @@ def _overlap(light, trace):
     return None
 
 
-def shaft_marks(image, matrix):
+def shaft_marks(image, matrix, *, patterned=False):
     """Score each independent shaft. None means no usable contact was found."""
     unit = _pixels_per_mm(matrix)
     if not math.isfinite(unit) or unit < .5:
@@ -388,6 +364,7 @@ def shaft_marks(image, matrix):
             chosen.append(trace)
     # Retain the more precise reflection-based contact on a shared dark axis.
     # Sample colour edges directly from the sensor to avoid a second resize.
+    dark_count = len(chosen)
     for trace in _colour_traces(original, unit):
         if math.hypot(*paper_mm(matrix, trace.tip)) > 203:
             continue
@@ -397,6 +374,11 @@ def shaft_marks(image, matrix):
         trace.width *= scale
         if not any(_shared_axis(trace, existing) for existing in chosen):
             chosen.append(trace)
+
+    if patterned:
+        shift = .5 / scale - .5
+        scaled = matrix @ np.array([[1/scale, 0, shift], [0, 1/scale, shift], [0, 0, 1]])
+        chosen = refine_traces(image, scaled, unit*scale, chosen, dark_count)
 
     marks = []
     for trace in chosen:
@@ -410,10 +392,20 @@ def shaft_marks(image, matrix):
             tolerance = 5 if uncertain else 3.5
             note = 'Перекрывающиеся древки' if other is not None else 'Конец видимого древка'
             pt = sensor(point)
-            offset = colour_offset(original, matrix, paper_mm(matrix, pt))
+            xy = paper_mm(matrix, pt)
+            if patterned:
+                offset, tolerance = shaft_divider(original, matrix, xy, tolerance)
+            else:
+                offset = colour_offset(original, matrix, xy)
             mark = proposal(matrix, pt, note, uncertainty=tolerance, ring_offset=offset)
-            if not mark['score']:
+            if not mark['score'] and not patterned:
                 continue
+            if not mark['score']:
+                # Only a measured contact just outside the rim can be a miss.
+                # Never infer one from a missing shaft or the requested count.
+                if math.hypot(*mark['xy']) > 207:
+                    continue
+                uncertain = True
             mark.update(reason='shaft', uncertaintyMm=tolerance,
                         scoreAmbiguous=mark['range'][0] != mark['range'][1])
             if uncertain:

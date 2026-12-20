@@ -7,7 +7,9 @@ import { createDraft, draftMarks, needsReview, reviewShot } from '../../../web/s
 import { DEFAULT_TARGET } from '../../../web/src/target.ts';
 import { observationCopy } from '../../../web/src/vision/diagnostics.ts';
 
-const read = name => JSON.parse(readFileSync(new URL(`../../.cam05-local/score06-android46/${name}.json`, import.meta.url), 'utf8'));
+const mode = process.argv.includes('--shafts') ? 'shafts' : 'rings';
+const corpus = mode === 'shafts' ? 'score06-shafts' : 'score06-android46';
+const read = name => JSON.parse(readFileSync(new URL(`../../.cam05-local/${corpus}/${name}.json`, import.meta.url), 'utf8'));
 const rows = read('baseline').rows;
 let count = 0, pending = 0, maxError = 0;
 for (const [index, row] of rows.entries()) {
@@ -24,8 +26,8 @@ for (const [index, row] of rows.entries()) {
   for (const key of ['details', 'pendingDetails', 'registration', 'balanced', 'damageAdjusted', 'status'])
     assert.deepEqual(paper[key], native[key]);
   const marks = draftMarks(createDraft(result, spec));
-  assert.equal(marks.length, row.rings.proposals.length);
-  assert.equal(paper.pending.length, row.rings.pending);
+  assert.equal(marks.length, row[mode].proposals.length);
+  assert.equal(paper.pending.length, row[mode].pending);
   pending += paper.pending.length;
   count += marks.length;
   for (const key of ['proposals', 'pending']) {
@@ -40,7 +42,7 @@ for (const [index, row] of rows.entries()) {
     }
   }
   for (const [i, mark] of marks.entries()) {
-    const lab = row.rings.proposals[i];
+    const lab = row[mode].proposals[i];
     assert.deepEqual(mark.scoreRange, lab.range, `${n} proposal ${i}`);
     assert.equal(mark.additional, undefined);
     assert.equal(!!mark.positionUncertain, !!lab.positionUncertain);

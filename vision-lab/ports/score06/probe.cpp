@@ -14,14 +14,15 @@ int main(int argc, char** argv) try {
 #ifdef _WIN32
     if (_setmode(_fileno(stdin), _O_BINARY) == -1) return 1;
 #endif
-    if (argc != 3) return 2;
+    if (argc != 3 && !(argc == 4 && std::string(argv[3]) == "--rings")) return 2;
     const int w = std::stoi(argv[1]), h = std::stoi(argv[2]);
     if (w < 1 || h < 1 || w > 16384 || h > 16384) return 2;
     std::vector<std::uint8_t> pixels(w * h * 3);
     if (!std::cin.read(reinterpret_cast<char*>(pixels.data()), pixels.size()) ||
         std::cin.peek() != std::char_traits<char>::eof()) return 2;
     const std::atomic_bool cancelled{false};
-    auto reply = score06::analyze(pixels.data(), w, h, 3 * w, 7, cancelled);
+    auto reply = score06::analyze(pixels.data(), w, h, 3 * w, 7, cancelled,
+        argc == 4 ? score06::Mode::Rings : score06::Mode::Shafts);
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS counters{};
     if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) return 3;

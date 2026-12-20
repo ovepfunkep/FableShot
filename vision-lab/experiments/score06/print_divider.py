@@ -8,24 +8,24 @@ from geometry import matches_ink
 from paper import HALF, SCALE
 
 
-def colour_offset(image, matrix, xy):
-    """Signed displacement in mm of a reliable nearby colour boundary."""
-    distance = math.hypot(*xy)
-    radius = 40 * round(distance / 40)
-    if radius not in (40, 80) or abs(distance - radius - 3) > 5:
-        return 0.
-    # Inspect untouched arcs on both sides, skipping the mark and its rim.
-    arc = np.arange(8, 16.01, .5)
-    angles = math.atan2(xy[1], xy[0]) + np.r_[-arc, arc] / radius
+def _radial_samples(image, matrix, xy, radius, arc, offsets):
+    angles = math.atan2(xy[1], xy[0]) + arc / radius
     unit = np.stack((np.cos(angles), np.sin(angles)), axis=1)
-    offsets = np.arange(-8, 8.01, .25)
     rays = unit[:, None] * (radius + offsets[None, :, None]) / 200
     grid = cv.perspectiveTransform(rays, np.linalg.inv(matrix))
-    samples = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR)
+    return cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR)
+
+
+def _colour_boundary(image, matrix, xy, radius):
+    # Inspect untouched arcs on both sides, skipping the mark and its rim.
+    arc = np.arange(8, 16.01, .5)
+    offsets = np.arange(-8, 8.01, .25)
+    samples = _radial_samples(image, matrix, xy, radius, np.r_[-arc, arc], offsets)
     colours = samples.reshape(-1, 3)
-    lit = colours.max(axis=1) > 100
+    light = colours.max(axis=1)
 
     def support(band):
+        lit = light > (35 if band == 3 else 100)
         ink = matches_ink(colours, np.full(len(colours), band)) & lit
         cumulative = np.cumsum(ink.reshape(samples.shape[:2]), axis=1)
         return cumulative[:, 12:] - cumulative[:, :-12]
@@ -40,12 +40,98 @@ def colour_offset(image, matrix, xy):
     for values, counts in zip(np.split(estimates, 2), np.split(peak, 2)):
         reliable = values[counts >= 21]
         if len(reliable) <= len(arc) // 2 or np.std(reliable) > .5:
-            return 0.
+            return None
         sides.append(float(np.median(reliable)))
     shift = sum(sides) / 2
-    if abs(sides[0] - sides[1]) > .75 or not 1 <= abs(shift) <= 4:
-        return 0.
+    if abs(sides[0] - sides[1]) > .75 or abs(shift) > 4:
+        return None
     return shift
+
+
+def colour_offset(image, matrix, xy):
+    """Signed displacement in mm of a reliable nearby colour boundary."""
+    distance = math.hypot(*xy)
+    radius = 40 * round(distance / 40)
+    if radius not in (40, 80) or abs(distance - radius - 3) > 5:
+        return 0.
+    shift = _colour_boundary(image, matrix, xy, radius)
+    return shift if shift is not None and abs(shift) >= 1 else 0.
+
+
+def _clear_ink(image, matrix, xy, radius, shift):
+    # Even well registered rings can be torn immediately next to the shaft.
+    # For an apparent touch, check the two short arcs beside the contact.
+    # For an apparent miss, require an intact strip directly in the gap.
+    near = math.hypot(*xy) <= radius + shift + 1
+    arc = np.arange(4.5, 8.01, .5)
+    along = np.r_[-arc, arc] if near else np.arange(-1, 1.01, .5)
+    colours = _radial_samples(image, matrix, xy, radius, along, shift + np.array([-1.5, -1., 1., 1.5]))
+    bands = np.tile(radius//40 + np.array([-1, -1, 0, 0]), len(along))
+    samples = colours.reshape(-1, 3)
+    ok = matches_ink(samples, bands) & (samples.max(axis=1) > np.where(bands == 3, 35, 100))
+    if near:
+        return np.min(ok.reshape(2, -1).mean(axis=1)) >= .75
+    return ok.all()
+
+
+def shaft_divider(image, matrix, xy, tolerance):
+    """Local shift and uncertainty in mm, for the shaft-only experiment."""
+    distance = math.hypot(*xy)
+    radius = 20 * round(distance / 20)
+    # Clear print reduces registration uncertainty, not the uncertainty
+    # of a hidden shaft. Preserve the wider range for occluded contacts.
+    clear = 2. if tolerance <= 3.5 else tolerance
+    if radius in (40, 80, 120, 160) and abs(distance - radius - 3) <= 5:
+        shift = _colour_boundary(image, matrix, xy, radius)
+        if shift is None:
+            return 0., tolerance
+        # Only the two chromatic transitions are used to move the divider.
+        if radius >= 120 and abs(shift) >= 1:
+            return 0., tolerance
+        offset = shift if abs(shift) >= 1 else 0.
+        if clear < tolerance and _clear_ink(image, matrix, xy, radius, shift):
+            return offset, clear
+        return offset, tolerance
+    if radius not in (20, 60, 100, 140, 180) or abs(distance - radius - 3) > 6:
+        return 0., tolerance
+
+    # Follow the same circle on either side of the contact. At each angle
+    # the line must contrast with *both* neighbouring strips 1 mm away.
+    arc = np.arange(6, 22.01, .5)
+    offsets = np.arange(-6, 6.01, .25)
+    samples = _radial_samples(image, matrix, xy, radius, np.r_[-arc, arc], offsets)
+    light = samples.max(axis=2).astype(float)
+    if radius == 140:  # white line on the black band
+        light = 255 - light
+    flanks = np.minimum(light[:, 8:], light[:, :-8])
+    contrast = flanks - light[:, 4:-4]
+    best = np.argmax(contrast, axis=1)
+    index = np.arange(len(best)), best
+    valid = (contrast[index] > 28) & (flanks[index] > 100)
+    estimates = offsets[4:-4][best]
+    sides = []
+    for values, mask in zip(np.split(estimates, 2), np.split(valid, 2)):
+        observed = values[mask]
+        if len(observed) < 3:
+            return 0., tolerance
+        inliers = observed[abs(observed - np.median(observed)) <= .75]
+        if len(inliers) < max(3, .6 * len(observed)):
+            return 0., tolerance
+        sides.append((float(np.median(inliers)), len(inliers)))
+    (left, a), (right, b) = sides
+    shift = (left + right) / 2
+    if abs(left - right) > 1.5 or abs(shift) > 4:
+        return 0., tolerance
+    if abs(left - right) > .75 and (min(a, b) < 12 or left * right <= 0):
+        return 0., tolerance
+    if min(a, b) >= 12:
+        # Six millimetres of support per side.
+        return (shift if abs(shift) >= 1 else 0.), clear
+    if max(a, b) >= 16 and abs(shift) >= 1 and (radius + 3 - distance)*shift < 0:
+        # A short second arc can corroborate a possible question, but
+        # does not justify changing the primary grade.
+        return 0., tolerance + abs(shift)
+    return 0., tolerance
 
 
 def visible_divider(light, point):

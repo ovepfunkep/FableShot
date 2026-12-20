@@ -1,10 +1,10 @@
-// Single frame only. Mirrors shaft_marks.py in the registered --rings path.
+// Single frame only. Registered shafts for --rings and the standalone --shafts mode.
 namespace shafts {
 struct Trace {
     Point origin, axis, tip;
     double width, base; // half-width at paper and camera end, in raster pixels
     int support;
-    bool uncertain = false;
+    bool uncertain = false, shadow = false;
 };
 using Traces = std::vector<Trace>;
 using Strip = cv::Mat_<cv::Vec2f>;
@@ -46,10 +46,7 @@ bool tornPrint(const cv::Mat3b &src, const Matrix &h) {
 
 // Sample intact arcs either side of a mark. Only adjust the grade when both
 // arcs independently show the same displacement of a printed colour boundary.
-double colourOffset(const cv::Mat3b &src, const Matrix &inverse, Point mm) {
-    double d = cv::norm(mm);
-    int radius = 40 * cvRound(d / 40);
-    if ((radius != 40 && radius != 80) || std::abs(d - radius - 3) > 5) return 0;
+std::optional<double> colourBoundary(const cv::Mat3b &src, const Matrix &inverse, Point mm, int radius) {
     Strip rays(34, 65);
     for (int i = 0; i < rays.rows; ++i) {
         double a = std::atan2(mm.y, mm.x) + (i < 17 ? -1 : 1) * (8 + .5 * (i % 17)) / radius;
@@ -69,20 +66,29 @@ double colourOffset(const cv::Mat3b &src, const Matrix &inverse, Point mm) {
             for (int j = 12; j <= 52; ++j) {
                 int votes = 0;
                 for (int k = j - 11; k <= j + 12; ++k)
-                    votes += hsv(i,k)[2] > 100 && ink(hsv(i,k), radius / 40 - (k <= j));
+                    votes += hsv(i,k)[2] > (radius/40-(k<=j)==3 ? 35 : 100) && ink(hsv(i,k), radius / 40 - (k <= j));
                 if (votes > best) { best = votes; count = 0; sum = 0; }
                 if (votes == best) { sum += .25 * j - 7.875; ++count; }
             }
             if (best >= 21) offsets.push_back(sum / count);
         }
-        if (offsets.size() < 9) return 0;
+        if (offsets.size() < 9) return {};
         cv::Scalar mean, sigma;
         cv::meanStdDev(offsets, mean, sigma);
-        if (sigma[0] > .5) return 0;
+        if (sigma[0] > .5) return {};
         medians[s] = percentile(offsets, .5);
     }
     double shift = (medians[0] + medians[1]) / 2;
-    return std::abs(medians[0] - medians[1]) <= .75 && std::abs(shift) >= 1 && std::abs(shift) <= 4 ? shift : 0;
+    if (std::abs(medians[0] - medians[1]) > .75 || std::abs(shift) > 4) return {};
+    return shift;
+}
+
+double colourOffset(const cv::Mat3b &src, const Matrix &inverse, Point mm) {
+    double d = cv::norm(mm);
+    int radius = 40 * cvRound(d / 40);
+    if ((radius != 40 && radius != 80) || std::abs(d - radius - 3) > 5) return 0;
+    auto shift = colourBoundary(src, inverse, mm, radius);
+    return shift && std::abs(*shift) >= 1 ? *shift : 0;
 }
 
 Point normal(Point u) { return {-u.y, u.x}; }
@@ -174,7 +180,7 @@ std::optional<Trace> darkTrace(const Mask &light, Point origin, Point axis, int 
         for (int j = i - 3; j <= std::min(end, i + 3); ++j)
             for (auto edge : edges[j]) votes += edge.rise > 13 && std::abs(edge.radius - line.at(j)) < 3;
         if (votes < 6) continue;
-        bool uncertain = false;
+        bool uncertain = false, shadow = false;
         double d = contact(centre, k, r, uncertain);
         return Trace{origin, axis, origin + axis * d, r, line.intercept, int(pairs.size()), uncertain};
     }
@@ -261,15 +267,16 @@ Traces darkTraces(const Mask &light, const Matrix &h, Cancel cancelled) {
     return chosen;
 }
 
+bool sharedAxis(const Trace &a, const Trace &b) {
+    if (std::abs(a.axis.dot(b.axis)) < .993) return false;
+    Point d = a.origin - b.origin, e = a.tip - b.origin, n = normal(b.axis);
+    double x = d.dot(b.axis), y = e.dot(b.axis);
+    if (std::max(x,y) < 0 || std::min(x,y) > distance(b.origin,b.tip)) return false;
+    return std::abs(d.dot(n)) < 1.6 * b.base && std::abs(e.dot(n)) < 1.8 * b.width;
+}
+
 bool shared(const Trace &a, const Traces &traces) {
-    for (const auto &b : traces) {
-        if (std::abs(a.axis.dot(b.axis)) < .993) continue;
-        Point d = a.origin - b.origin, e = a.tip - b.origin, n = normal(b.axis);
-        double x = d.dot(b.axis), y = e.dot(b.axis);
-        if (std::max(x,y) < 0 || std::min(x,y) > distance(b.origin,b.tip)) continue;
-        if (std::abs(d.dot(n)) < 1.6 * b.base && std::abs(e.dot(n)) < 1.8 * b.width) return true;
-    }
-    return false;
+    return std::any_of(traces.begin(), traces.end(), [&](const Trace &b) { return sharedAxis(a, b); });
 }
 
 double maxChannel(cv::Vec3d v) { return std::max({v[0],v[1],v[2]}); }
@@ -447,8 +454,10 @@ std::optional<Point> overlap(const Mask &light, const Trace &t) {
     return {};
 }
 
-Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled) {
-    if (!tornPrint(src,h)) return {};
+#include "score06_edges.inc"
+
+Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled, bool standalone) {
+    if (!standalone && !tornPrint(src,h)) return {};
     check(cancelled);
     auto inv = h.inv();
     Point dx = project(inv,{.025,0}) - project(inv,{-.025,0});
@@ -463,8 +472,11 @@ Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled) {
     cv::addWeighted(light,.5,brightness(raster),.5,0,light);
     cv::GaussianBlur(light,light,{5,5},1);
     const double shift = .5 / zoom - .5;
-    auto traces = darkTraces(light, h * Matrix(1/zoom,0,shift,0,1/zoom,shift,0,0,1),cancelled);
+    const auto scaled = h * Matrix(1/zoom,0,shift,0,1/zoom,shift,0,0,1);
+    auto traces = darkTraces(light,scaled,cancelled);
+    const auto darkCount = traces.size();
     colourTraces(src,h,unit,zoom,traces,cancelled);
+    if (standalone) traces = refine(raster,scaled,unit*zoom,traces,darkCount,cancelled);
     Hits hits;
     for (const auto &t : traces) {
         check(cancelled);
@@ -475,8 +487,13 @@ Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled) {
         auto add = [&](Point tip) {
             Point mm = project(h,resizePoint(tip,1 / zoom)) * 200;
             bool unsure = t.uncertain || other.has_value();
-            Hit hit{mm, unsure ? 5. : 3.5, unsure, false, colourOffset(src,inv,mm)};
-            if (!hit.score()) return;
+            Hit hit{mm, unsure ? 5. : 3.5, unsure};
+            if (standalone) divider(src,inv,hit);
+            else hit.ringOffset = colourOffset(src,inv,mm);
+            if (!hit.score()) {
+                if (!standalone || cv::norm(mm) > 207) return;
+                hit.uncertain = true;
+            }
             for (auto &previous : hits)
                 if (distance(previous.mm,mm) < 6) previous.uncertain = hit.uncertain = true;
             hits.push_back(hit);

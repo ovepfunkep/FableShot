@@ -50,18 +50,18 @@ def recognize(image, arc, *, tone=True, rings=False, shafts_only=False):
         registration = 'rings' if matrix is not None else 'outer_rings'
         outer = None
         if matrix is None:
-            outer = matrix = register_outer_rings(balanced)
+            outer = matrix = register_outer_rings(balanced, prefer_complete=shafts_only)
             # A torn sheet may lose an outer contour with a small exposure
             # change. Only use the retry for shafts, after checking the fit
             # against the original colours. Keep the usual fallback intact.
             if matrix is None:
-                retry = register_outer_rings(power(balanced, .75))
+                retry = register_outer_rings(power(balanced, .75), prefer_complete=shafts_only)
                 if retry is not None and matches_rings(balanced, retry):
                     matrix = retry
         marks = None
         if matrix is not None and (shafts_only or torn_print(balanced, matrix)):
             registered = perf_counter()
-            marks = shaft_marks(balanced, matrix)
+            marks = shaft_marks(balanced, matrix, patterned=shafts_only)
         # A direct shaft experiment must never silently score holes.
         if shafts_only and matrix is None:
             return dict(status='registration_failed', proposals=[], pending=[], manualReview=True,

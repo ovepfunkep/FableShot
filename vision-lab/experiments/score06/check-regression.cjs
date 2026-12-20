@@ -22,6 +22,7 @@ async function checkEntry(page, index, edits) {
   await page.locator('#frames button[value="' + index + '"]').click()
   const before = await page.evaluate(() => active)
   const { sha, original } = before
+  const algorithms = await page.evaluate(() => kinds)
   const originalStats = await page.innerText('#stats')
   const originalScores = await page.innerText('#scores')
   const submit = page.locator('#entry button[type=submit]')
@@ -61,7 +62,7 @@ async function checkEntry(page, index, edits) {
   assert.deepEqual(edited.original, original)
   const values = await page.locator('#scores .scoreline').first().locator('.seq span').allTextContents()
   assert.deepEqual(values, ['10', '7', '7', '0'])
-  for (const key of ['rings', 'classic']) {
+  for (const key of algorithms) {
     const result = edited[key]
     assert.deepEqual(result.proposals, original[key].proposals)
     const missing = [...edited.expected]
@@ -90,7 +91,7 @@ async function checkEntry(page, index, edits) {
   assert.equal(empty.kind, 'manual')
   assert.deepEqual(empty.expected, [])
   assert.deepEqual(empty.points, before.points)
-  for (const key of ['rings', 'classic']) {
+  for (const key of algorithms) {
     assert.equal(empty[key].matches, 0)
     assert.deepEqual(empty[key].extra, original[key].scores)
     assert.equal(empty[key].exact, !original[key].scores.length)
@@ -103,15 +104,15 @@ async function checkEntry(page, index, edits) {
   const restored = await page.evaluate(() => active)
   assert.equal(restored.sha, sha)
   assert.deepEqual(restored.original, original)
-  for (const key of ['kind', 'expected', 'rings', 'classic']) {
+  for (const key of ['kind', 'expected', ...algorithms]) {
     assert.deepEqual(restored[key], original[key])
   }
   assert.deepEqual(restored.points, before.points)
   assert.equal(await page.locator('#photo svg').count(), 0)
   assert.equal(await page.getAttribute('[data-mode=original]', 'aria-pressed'), 'true')
   assert.ok(!await page.isVisible('#clear'))
-  await page.click('[data-mode=rings]')
-  const marks = original.rings.proposals.length + (before.points?.length || 0)
+  await page.click('[data-mode=original]')
+  const marks = original[algorithms[0]].proposals.length + (before.points?.length || 0)
   assert.equal(await page.locator('#photo circle').count(), 2 * marks)
   if (before.kind !== 'manual') {
     assert.equal(await page.innerText('#scores'), originalScores)
@@ -242,6 +243,7 @@ async function checkClarifications(page) {
       rings: prediction([6,6]), classic: prediction([6,7]),
       ...(kinds.includes('shafts') ? {shafts: prediction([5,6])} : {})
     }
+    active.owner = 'Тест выбора алгоритма'
     return active.index
   })
   const selected = page.locator('#frames button[value="' + index + '"]')
@@ -250,15 +252,24 @@ async function checkClarifications(page) {
   await page.fill('#points', '5–6')
   await submit.click()
   assert.match(await page.innerText('#verdict'), /Не спросил/)
+  await page.selectOption('#group','by:Тест выбора алгоритма')
   await page.click('[data-filter=diff]')
   assert.equal(await selected.getAttribute('aria-current'), 'true')
   await page.click('[data-mode=classic]')
   assert.match(await page.innerText('#verdict'), /Другой диапазон/)
   if (await page.locator('[data-mode=shafts]').isVisible()) {
     await page.click('[data-mode=shafts]')
+    assert.ok(await page.isVisible('#empty'))
+    assert.equal(await selected.count(), 0)
+    assert.equal(await page.innerText('[data-filter=diff] span'), '0')
+    assert.equal(await page.innerText('[data-filter=exact] span'), '1')
+    await page.click('[data-filter=exact]')
     assert.equal(await page.innerText('#verdict'), 'Полное совпадение')
+    await page.click('[data-filter=diff]')
   }
   await page.click('[data-mode=rings]')
+  assert.equal(await selected.getAttribute('aria-current'), 'true')
+  assert.equal(await selected.locator('em').innerText(),'0/1 ?')
   await page.evaluate(() => {
     const result = active.original.rings
     result.ranges = [[5, 6]]
@@ -301,7 +312,7 @@ async function checkIntegratedMarks(page) {
   const contours = 'circle[stroke="#ff94a0"]'
   assert.deepEqual(await page.locator('#photo '+contours).evaluateAll(list =>
     list.map(c => [+c.getAttribute('cx'),+c.getAttribute('cy')])), proposals.slice(0,2).map(p => p.pt))
-  const line = page.locator('#scores .scoreline').filter({ hasText:'Новый' })
+  const line = page.locator('#scores .scoreline').filter({ hasText:'Кольца' })
   assert.equal(await line.locator('.presence').count(),0)
   assert.equal(await line.locator('.seq span').count(),4)
   assert.equal(await line.locator('.seq span').first().innerText(),'9')
@@ -362,7 +373,31 @@ async function check(browser, width, height) {
   }
   const timing = await page.innerText('#timing')
   assert.equal(await page.innerText('#runCount'), 'Всего '+count+' фото')
-  for (const [i,key] of ['rings','classic'].entries()) {
+  const algorithms = ['rings','classic']
+  if (await page.evaluate(() => data.rows.every(r => r.shafts && r.original.shafts))) algorithms.unshift('shafts')
+  const labels = {shafts:'Древки', rings:'Кольца', classic:'Классический'}
+  assert.deepEqual(await page.locator('#algorithms button').allTextContents(),algorithms.map(k => labels[k]))
+  assert.equal(await page.innerText('#algorithms [aria-pressed=true]'),labels[algorithms[0]])
+  await page.click('[data-filter=diff]')
+  for (const [i,key] of algorithms.entries()) {
+    if (i) await page.click('[data-mode='+key+']')
+    assert.equal(await page.innerText('#timing [aria-current=true] th'), labels[key])
+    assert.equal(await page.locator('#timing tbody th').nth(i).innerText(), labels[key])
+    const expected = await page.evaluate(key => {
+      const graded = data.rows.filter(r => r.kind !== 'unknown')
+      const diff = graded.filter(r => !r[key].exact).map(r => r.index)
+      const hits = ['manual','diary','points','owner'].map(kind => {
+        const set = graded.filter(r => r.kind === kind && (kind !== 'diary' || r.final))
+        if (kind === 'owner' && !set.length) return
+        const total = set.reduce((n,r) => n + (kind === 'points' ? r.points : r.expected).length,0)
+        return total ? set.reduce((n,r) => n+r[key].matches,0)+' / '+total : '—'
+      }).filter(Boolean)
+      return {diff,exact:graded.length-diff.length,hits}
+    },key)
+    assert.deepEqual(await buttons.evaluateAll(list => list.map(b => +b.value)),expected.diff)
+    assert.equal(await page.innerText('[data-filter=diff] span'),String(expected.diff.length))
+    assert.equal(await page.innerText('[data-filter=exact] span'),String(expected.exact))
+    assert.deepEqual(await page.locator('#stats strong').allTextContents(),expected.hits)
     const times = await page.evaluate(key => data.rows.map(row => row[key].ms),key)
     const cells = await page.locator('#timing tbody tr').nth(i).locator('td').allTextContents()
     assert.equal(cells.length, 3)
@@ -372,14 +407,20 @@ async function check(browser, width, height) {
     assert.equal(min, Math.min(...times))
     assert.equal(max, Math.max(...times))
   }
+  await page.click('[data-filter=all]')
   const checked = await page.evaluate(async () => {
     const byId = id => document.getElementById(id)
     let variants = 0
-    for (const [i, button] of [...byId('frames').children].entries()) {
-      button.click()
-      const row = rows.find(row => row.index === Number(button.value))
-      for (const mode of ['classic', 'original', 'rings']) {
-        document.querySelector('[data-mode="' + mode + '"]').click()
+    for (const mode of [...kinds.slice(1),kinds[0],'original']) {
+      const key = mode === 'original' ? kinds[0] : mode
+      document.querySelector('[data-mode="' + mode + '"]').click()
+      for (const [i, button] of [...byId('frames').children].entries()) {
+        button.click()
+        const row = rows.find(row => row.index === Number(button.value))
+        const color = row.kind === 'unknown' ? 'small' : row[key].exact ? 'mint' : 'amber'
+        if (button.querySelector('em').className !== color ||
+            (row.kind !== 'unknown' && !byId('explain').textContent.startsWith(modeLabels[key]+' · ')))
+          throw Error('Wrong algorithm in frame list or verdict at '+[i,mode].join('/'))
         const image = document.querySelector('#photo img')
         await image.decode()
         if (image.src !== data.images[row.sha] || image.naturalWidth !== row.width
@@ -396,14 +437,14 @@ async function check(browser, width, height) {
         if (document.querySelectorAll('#photo circle[stroke="#ff94a0"]').length !== disputed ||
             byId('legend').textContent.includes('проверьте положение') !== !!disputed)
           throw Error('Position warning mismatch')
-        const positionCheck = row[mode === 'classic' ? mode : 'rings'].positions
+        const positionCheck = row[key].positions
         if (byId('provenance').textContent.includes('от точек дневника') !== !!positionCheck)
           throw Error('Diary position summary mismatch')
         if (document.querySelector('#photo circle[stroke="#ffcf74"], #scores .presence') ||
             byId('legend').textContent.includes('ещё одно попадание') || row.rings.nearby)
           throw Error('Obsolete presence question')
         if (row.kind === 'manual') {
-          const result = row.rings
+          const result = row[key]
           const after = compareExpected(result.scores,row.expected,row.optional || [],result.ranges,true)
           const expected = after.matches > result.matches ? after : undefined
           if (JSON.stringify(expected) !== JSON.stringify(result.withQuestions))
@@ -414,8 +455,20 @@ async function check(browser, width, height) {
     }
     return variants
   })
-  assert.equal(checked, count*3)
+  assert.equal(checked, count*(algorithms.length+1))
+  await page.click('[data-mode=original]')
   await buttons.first().click()
+  await page.locator('#preview').scrollIntoViewIfNeeded()
+  const switcher = await page.locator('#algorithms').boundingBox()
+  assert.ok(switcher.y >= 0 && switcher.y + switcher.height <= height)
+  await page.click('[data-mode=classic]')
+  const beforeHide = await page.evaluate(() => [$('stats').textContent,$('explain').textContent,$('tools').textContent])
+  await page.click('[data-mode=original]')
+  assert.equal(await page.locator('#photo svg').count(),0)
+  assert.equal(await page.innerText('#algorithms [aria-pressed=true]'),labels.classic)
+  assert.deepEqual(await page.evaluate(() => [$('stats').textContent,$('explain').textContent,$('tools').textContent]),beforeHide)
+  await page.click('[data-mode=original]')
+  await page.click('[data-mode='+algorithms[0]+']')
   await page.click('#enlarge')
   assert.ok(await page.isVisible('#zoom img'))
   await page.keyboard.press('Escape')

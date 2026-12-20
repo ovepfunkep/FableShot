@@ -3,11 +3,24 @@ import unittest
 import cv2 as cv
 import numpy as np
 
-from ring_registration import register_outer_rings, register_rings
+from ring_registration import register_alternate, register_outer_rings, register_rings
 from test_geometry import printed_face
 
 
 class RegisterRings(unittest.TestCase):
+    def test_alternate_distinguishes_spot_from_full_and_cropped_face(self):
+        image, _ = printed_face()
+        matrix, spot = register_alternate(cv.resize(image, (190, 340)))
+        self.assertIsNotNone(matrix)
+        self.assertFalse(spot)
+        self.assertFalse(register_alternate(image[240:660, 240:660])[1])
+        y, x = np.ogrid[-450:450, -450:450]
+        image[x*x + y*y > 200**2] = 236
+        matrix, spot = register_alternate(image)
+        self.assertTrue(spot)
+        self.assertAlmostEqual(np.linalg.norm(matrix[:2, :2] @ [200, 0]), .5, delta=.01)
+        self.assertIsNone(register_alternate(np.hstack((image, image)))[0])
+
     def assert_radial_accuracy(self, image, truth):
         fitted = register_rings(image)
         self.assertIsNotNone(fitted)
@@ -58,6 +71,18 @@ class RegisterRings(unittest.TestCase):
     def test_two_visible_faces_are_ambiguous(self):
         image, _ = printed_face()
         self.assertIsNone(register_outer_rings(np.hstack((image, image))))
+        self.assertIsNone(register_outer_rings(np.hstack((image, image)), prefer_complete=True))
+
+    def test_only_ignore_a_neighbour_cropped_through_its_innermost_ring(self):
+        image, _ = printed_face()
+        frame = np.vstack((image[-460:], image))
+        self.assertIsNone(register_outer_rings(frame))
+        matrix = register_outer_rings(frame, prefer_complete=True)
+        self.assertIsNotNone(matrix)
+        centre = cv.perspectiveTransform(np.array([[[450., 910.]]]), matrix)
+        self.assertLess(np.linalg.norm(centre) * 200, 2)
+        still_competing = np.vstack((image[-530:], image))
+        self.assertIsNone(register_outer_rings(still_competing, prefer_complete=True))
 
     def test_invalid_images(self):
         for image in (np.zeros((20, 20), np.uint8), np.zeros((0, 0, 3), np.uint8),

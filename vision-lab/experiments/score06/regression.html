@@ -30,11 +30,13 @@ small,.small{font-size:13px;color:var(--sub)}
 .brand span:last-child{color:var(--sub);font-weight:500;letter-spacing:0;border-left:1px solid var(--line);padding-left:12px}
 .heading{margin:22px 0 16px}
 #coverage{margin-top:5px}
+#algorithms{gap:5px}
+#algorithms button{padding:7px 12px;font-size:14px}
 #timing{border-collapse:collapse;font-size:14px;white-space:nowrap}
 #timing th,#timing td{text-align:right;font-weight:400;padding:1px 0 1px 24px}
 #timing th:first-child{text-align:left;padding-left:0}
 #timing thead{color:var(--sub);font-size:13px}
-#timing tbody tr:first-child{color:var(--mint)}
+#timing tbody tr[aria-current=true]{color:var(--mint)}
 #timing tbody td:first-of-type{font-weight:650}
 .panel,.totals{background:var(--card);border:1px solid var(--line);border-radius:18px}
 .totals{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:18px 0}
@@ -46,8 +48,6 @@ small,.small{font-size:13px;color:var(--sub)}
 .stat p{font-size:13px;color:var(--sub)}
 .bar{height:6px;border-radius:4px;background:#34404c;margin:8px 0 4px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--mint);border-radius:4px}
-.bar.base{height:3px;margin:0 0 10px}
-.bar.base i{background:var(--blue)}
 #tools{margin:20px 0 13px;gap:8px}
 #tools button{font-size:14px}
 #tools button span{opacity:.8;margin-left:5px}
@@ -96,8 +96,8 @@ small,.small{font-size:13px;color:var(--sub)}
 .seq .question{height:auto;min-height:44px;padding-block:3px}
 .seq .question small{font-size:12px;color:inherit;font-weight:450}
 .seq .issue{box-shadow:inset 0 0 0 1px var(--amber);background:#443b2d;color:var(--amber)}
-#layers{gap:6px}
-#layers button{font-size:14px;flex:1;padding:7px}
+#marks{position:absolute;top:10px;left:10px;font-size:14px}
+#marks[aria-pressed=false]{background:#15191fe8}
 #legend{margin-top:8px}
 #entry{margin:14px 0}
 #entry input,#comment{width:100%;min-width:0;background:var(--bg);font:inherit}
@@ -130,7 +130,8 @@ body.dragging main,#addFiles.dragging #pickFiles{outline:2px dashed var(--mint);
 .actions .primary{margin-left:auto}
 #sourceScores{margin:4px 0 12px;font-size:13px;color:var(--sub);overflow-wrap:anywhere}
 #entry p,#note{margin-top:8px}
-#savebar{position:sticky;z-index:3;top:0;background:var(--card);margin:14px 0;border-left:3px solid var(--amber);padding:8px 12px}
+#toolbar{position:sticky;z-index:3;top:0;background:var(--bg);gap:6px 16px;padding:6px 0;margin-bottom:8px}
+#savebar{flex:1 1 340px;min-width:0;background:var(--card);border-left:3px solid var(--amber);padding:8px 12px}
 #saveText{flex:1;min-width:110px;overflow-wrap:anywhere}
 #savebar[data-state=ready],#savebar[data-state=saved]{border-color:var(--mint)}
 #savebar[data-state=error]{border-color:var(--rose)}
@@ -173,7 +174,9 @@ dialog .canvas img{max-height:none;max-width:none}
   .stat+.stat{border:0;border-top:1px solid var(--line)}
   .stat .row{gap:4px}.stat p{grid-column:1/-1;font-size:12px}
   .stat strong{font-size:20px}.stat b{font-size:13px}
-  .bar.base{margin-bottom:4px}.bar{margin-top:4px}
+  #algorithms{width:100%}
+  #algorithms button{flex:auto;padding-inline:6px;font-size:13px}
+  .bar{margin-top:4px}
   #tools{display:grid;grid-template-columns:auto auto;gap:5px;margin:12px 0 8px}
   #tools button{font-size:13px;padding:6px}
   #group{width:100%;grid-column:1/-1}
@@ -208,13 +211,16 @@ dialog .canvas img{max-height:none;max-width:none}
     <tbody></tbody>
   </table>
 </div>
-<section class="totals" aria-label="Итоги выбранного набора" id="stats"></section>
-<div id="savebar" class="row between">
-  <span id="saveText" class="small" role="status"></span>
-  <button id="undo" hidden>Вернуть</button>
-  <button id="retry" hidden>Повторить</button>
-  <button class="primary" id="download" hidden>Скачать изменения</button>
+<div id="toolbar" class="row">
+  <div id="algorithms" class="row" role="group" aria-label="Алгоритм распознавания" hidden></div>
+  <div id="savebar" class="row between">
+    <span id="saveText" class="small" role="status"></span>
+    <button id="undo" hidden>Вернуть</button>
+    <button id="retry" hidden>Повторить</button>
+    <button class="primary" id="download" hidden>Скачать изменения</button>
+  </div>
 </div>
+<section class="totals" aria-label="Итоги выбранного набора" id="stats"></section>
 <nav id="tools" class="row" aria-label="Отбор фотографий" hidden>
   <button data-filter="all">Все</button>
   <button data-filter="diff">Расхождения</button>
@@ -227,6 +233,7 @@ dialog .canvas img{max-height:none;max-width:none}
   <article class="panel" id="detail">
     <div id="preview">
       <button id="enlarge" aria-label="Открыть фотографию в полном размере"><span class="canvas" id="photo"></span></button>
+      <button id="marks" data-mode="original" aria-pressed="false">Без меток</button>
       <button id="remove" class="round" aria-label="Удалить фото из набора" title="Удалить фото из набора">
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 6h18M9 6V3h6v3m4 0-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6m5 4v7m4-7v7"/>
@@ -245,9 +252,6 @@ dialog .canvas img{max-height:none;max-width:none}
       <p class="small" id="explain"></p>
       <div id="scores"></div>
       <p id="sourceScores" hidden></p>
-      <div id="layers" class="row" role="group" aria-label="Разметка на фото">
-        <button data-mode="rings">Новый</button><button data-mode="classic">Базовый</button><button data-mode="shafts" hidden>Древки</button><button data-mode="original">Без меток</button>
-      </div>
       <p id="legend" class="small"></p>
       <form id="entry">
         <div class="fields">
@@ -281,7 +285,8 @@ dialog .canvas img{max-height:none;max-width:none}
 <p id="empty" class="panel" hidden>По этому фильтру кадров нет.</p>
 <details id="method">
   <summary>Как считали совпадения</summary>
-  <p>Вверху показан весь выбранный набор. Мятная полоса — новый вариант Score06 с параметром --rings, голубая — базовый Score06. Оба заново обработали каждый оригинал по отдельности. Фильтры и подписи в списке относятся к новому варианту. Плюс рядом с дробью в списке означает лишние отметки.</p>
+  <p>Выбранный алгоритм определяет итоги, фильтры, подписи и метки на фото. Мятная полоса показывает долю совпадений по всему выбранному набору. Ниже приведены результаты других алгоритмов на тех же фото. Плюс рядом с дробью в списке означает лишние отметки.</p>
+  <p>«Древки» ищут место входа стрелы по краям древка. «Кольца» уточняют положение мишени по цветным кольцам и на повреждённой бумаге могут использовать древки. «Классический» ищет отметки на бумаге с исходной привязкой мишени.</p>
   <p>Для дневника сравниваем наборы очков с учётом повторов, без привязки к порядку или месту на фото. В итог идёт последняя полная попытка каждой серии. Список включает все доступные уникальные кадры. Подтверждённое предложение приложения может влиять на запись в дневнике.</p>
   <p id="gate"></p>
   <p>Если очки не совпали, ожидаемый балл записан в пропущенные, полученный — в лишние. В разметке фото отдельно учитываются ошибки балла у найденной точки. Фильтры улучшений и ухудшений сравнивают число несовпавших оценок с обеих сторон.</p>
@@ -322,14 +327,15 @@ const $ = id => document.getElementById(id)
 const data = JSON.parse($('data').textContent)
 const rows = data.rows.slice()
 const names = { diary:'Дневник', points:'Разметка', owner:'Владелец', manual:'По фото', unknown:'Без оценок' }
-const kinds = ['rings','classic',...(rows.length && rows.every(r => r.shafts && r.original.shafts) ? ['shafts'] : [])]
-const modeLabels = {rings:'Новый',classic:'Базовый',shafts:'Древки'}
-if (kinds.includes('shafts')) document.querySelector('[data-mode=shafts]').hidden = false
+const modeLabels = {shafts:'Древки',rings:'Кольца',classic:'Классический'}
+const hasShafts = rows.length && rows.every(r => r.shafts && r.original.shafts)
+const kinds = Object.keys(modeLabels).filter(key => key !== 'shafts' || hasShafts)
+let mode = kinds[0], hideMarks = false
 const sum = list => list.reduce((a,b) => a+b, 0)
 const number = r => String(r.index+1).padStart(2,'0')
 const shortDate = r => r.date ? r.date.split('-').reverse().slice(0,2).join('.') : 'Фото'
 const count = r => r.kind === 'points' ? r.points.length : r.expected?.length
-const category = r => r.kind === 'unknown' ? 'unknown' : r.rings.exact ? 'exact' : 'diff'
+const category = r => r.kind === 'unknown' ? 'unknown' : r[mode].exact ? 'exact' : 'diff'
 const color = r => ({ exact:'mint', diff:'amber', unknown:'small' })[category(r)]
 const groups = new Map()
 const live = location.protocol === 'http:' && location.hostname === '127.0.0.1'
@@ -337,7 +343,7 @@ let corrections = {...data.edits}, comments = {...data.comments}, removed = {...
 let statuses = {...data.statuses}
 const statusNames = {review:'На проверке', fixed:'Исправлено', unfixed:'Не исправлено'}
 const trash = new Map((data.trash || []).map(r => [r.sha, {...r, index:r.ordinal-1}]))
-let active = rows[0], subset = rows, filter = 'all', mode = 'rings', dirty = false
+let active = rows[0], subset = rows, filter = 'all', dirty = false
 rows.forEach((r,index) => {
   r.index = (r.ordinal ?? index+1)-1
   if (r.kind === 'manual' && Array.isArray(corrections[r.sha])) corrections[r.sha] = r.expected
@@ -359,20 +365,17 @@ function updateGroups() {
   addGroup('newComments','Новые замечания', r => !!comments[r.sha] && !statuses[r.sha])
   for (const [status,name] of Object.entries(statusNames))
     addGroup(status,name, r => statuses[r.sha] === status)
-  addGroup('nearby','Соседние отметки', r => r.rings.proposals.some(p => p.reason === 'nearby'))
+  addGroup('nearby','Соседние отметки', r => r[mode].proposals.some(p => p.reason === 'nearby'))
   addGroup('diary','Дневник', r => r.original.kind === 'diary')
   addGroup('points','Разметка фото', r => r.original.kind === 'points')
   addGroup('owner','Оценки владельца', r => r.original.kind === 'owner')
-  addGroup('clarify','Ошибки уточнения', r => r.rings.rangeIssues?.length)
+  addGroup('clarify','Ошибки уточнения', r => r[mode].rangeIssues?.length)
   const errors = (r,key) => r.kind === 'points' ? count(r)+r[key].scores.length-2*r[key].matches :
     r[key].missing.length+r[key].extra.length+(r[key].rangeIssues?.length || 0)
-  addGroup('better','Стало лучше', r => r.kind !== 'unknown' && errors(r,'rings') < errors(r,'classic'))
-  addGroup('worse','Стало хуже', r => r.kind !== 'unknown' && errors(r,'rings') > errors(r,'classic'))
-  addGroup('failed','Мишень не найдена', r => r.rings.status === 'registration_failed')
-  if (kinds.includes('shafts')) {
-    addGroup('shaftsDiff','Древки: расхождения', r => r.kind !== 'unknown' && !r.shafts.exact)
-    addGroup('shaftsExact','Древки: совпадения', r => r.kind !== 'unknown' && r.shafts.exact)
-  }
+  const base = mode === 'classic' ? kinds[0] : 'classic'
+  addGroup('better','Меньше ошибок, чем в «'+modeLabels[base]+'»', r => r.kind !== 'unknown' && errors(r,mode) < errors(r,base))
+  addGroup('worse','Больше ошибок, чем в «'+modeLabels[base]+'»', r => r.kind !== 'unknown' && errors(r,mode) > errors(r,base))
+  addGroup('failed','Мишень не найдена', r => r[mode].status === 'registration_failed')
   if (groups.has(prior)) $('group').value = prior
 }
 function make(tag, label, cls) {
@@ -388,46 +391,48 @@ function showTiming() {
   const format = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1})
   for (const key of kinds) {
     const row = $('timing').tBodies[0].insertRow()
+    row.dataset.algorithm = key
     row.append(make('th',modeLabels[key]))
     for (const field of ['mean','min','max'])
       row.append(make('td',format.format(timing[key][field])+' мс'))
   }
   $('timing').hidden = false
 }
-function metric(title, value, total, base, info, set) {
+function metric(title, set, coverage = false) {
+  const total = coverage ? set.length : sum(set.map(count))
+  const matched = key => coverage ? set.filter(r => r[key].scores.length).length : sum(set.map(r => r[key].matches))
+  const complete = key => set.filter(r => r[key].exact).length+' из '+set.length
+  const value = matched(mode)
   const slot = make('div',null,'stat')
   const top = make('div',null,'row between')
   const score = make('strong',total ? value : '—','mint')
   if (total) score.append(make('span',' / '+total))
   top.append(make('b',title),score)
-  const bars = make('div')
-  for (const [n,style] of [[value,'bar'],[base,'bar base']]) {
-    const bar = make('div',null,style), fill = make('i')
-    fill.style.width = (total ? 100*n/total : 0)+'%'
-    bar.append(fill)
-    bars.append(bar)
-  }
-  slot.append(top,bars,make('p',total ? info+'  ·  Базовый '+base+'/'+total : set?.length ? info : 'Нет данных'))
-  if (set?.length) {
+  const bar = make('div',null,'bar'), fill = make('i')
+  fill.style.width = (total ? 100*value/total : 0)+'%'
+  bar.append(fill)
+  slot.append(top,bar)
+  if (!set.length) slot.append(make('p','Нет данных'))
+  else if (coverage) slot.append(make('p','Кадры с оценкой алгоритма'))
+  else {
     const points = set[0].kind === 'points'
-    if (kinds.includes('shafts')) {
-      const hits = sum(set.map(r => r.shafts.matches))
-      const exact = set.filter(r => r.shafts.exact).length
-      slot.append(make('p','Древки: '+hits+'/'+total+' · целиком '+exact+' из '+set.length,'amber'))
-    }
-    const misses = sum(set.map(r => points ? r.rings.fn.length : r.rings.missing.length))
-    const extra = sum(set.map(r => points ? r.rings.fp.length : r.rings.extra.length))
+    const results = set.map(r => r[mode])
+    const misses = sum(results.map(r => points ? r.fn.length : r.missing.length))
+    const extra = sum(results.map(r => points ? r.fp.length : r.extra.length))
     const wrong = points ? total-value-misses : 0
+    slot.append(make('p','Целиком '+complete(mode)+(points ? ' · допуск '+data.gate+' мм' : '')))
     slot.append(make('p','Пропущено '+misses+' · лишних '+extra+(wrong ? ' · вне диапазона '+wrong : ''),'errors'))
-    const problems = sum(set.map(r => r.rings.rangeIssues?.length || 0))
-    const baseProblems = sum(set.map(r => r.classic.rangeIssues?.length || 0))
-    if (problems || baseProblems) slot.append(make('p','Ошибок уточнения '+problems+' · базовый '+baseProblems,'amber'))
-    const possible = set.map(r => r.rings.withQuestions || r.rings)
-    const potential = sum(possible.map(result => result.matches))
+    const problems = sum(results.map(r => r.rangeIssues?.length || 0))
+    if (problems) slot.append(make('p','Ошибок уточнения '+problems,'amber'))
+    const potential = sum(results.map(r => (r.withQuestions || r).matches))
     if (potential > value) slot.append(make('p','После уточнения баллов до '+potential+' из '+total,'amber'))
     const optional = sum(set.map(r => r.optional?.length || 0))
-    if (optional) slot.append(make('p','Необязательные '+sum(set.map(r => r.rings.optionalMatches || 0))+
-      ' из '+optional+' · базовый '+sum(set.map(r => r.classic.optionalMatches || 0))))
+    if (optional) slot.append(make('p','Необязательные '+sum(results.map(r => r.optionalMatches || 0))+' из '+optional))
+  }
+  for (const key of kinds) {
+    if (key === mode || !set.length) continue
+    const hits = total ? ' '+matched(key)+'/'+total : ''
+    slot.append(make('p',modeLabels[key]+hits+(coverage ? '' : ' · целиком '+complete(key))))
   }
   $('stats').append(slot)
 }
@@ -437,21 +442,13 @@ function summary(group) {
   const manual = group.filter(r => r.kind === 'manual')
   const owners = group.filter(r => r.kind === 'owner')
   const graded = group.filter(r => r.kind !== 'unknown').length
-  const matched = (set,key) => sum(set.map(r => r[key].matches))
-  const withScores = key => group.filter(r => r[key].scores.length).length
   const unfiltered = $('group').value === 'all'
   $('stats').replaceChildren()
-  if (!unfiltered && graded < group.length) {
-    metric('С результатом',withScores('rings'),group.length,withScores('classic'),'Кадры с оценкой алгоритма')
-  }
-  if (unfiltered || manual.length) metric('По фото',matched(manual,'rings'),sum(manual.map(count)),matched(manual,'classic'),
-    'Целиком '+manual.filter(r => r.rings.exact).length+' из '+manual.length+' фото',manual)
-  if (unfiltered || diary.length) metric('Дневник',matched(diary,'rings'),sum(diary.map(count)),matched(diary,'classic'),
-    'Целиком '+diary.filter(r => r.rings.exact).length+' из '+diary.length+' серий',diary)
-  if (unfiltered || points.length) metric('Разметка фото',matched(points,'rings'),sum(points.map(count)),matched(points,'classic'),
-    'Допуск '+data.gate+' мм',points)
-  if (owners.length) metric('Владелец',matched(owners,'rings'),sum(owners.map(count)),matched(owners,'classic'),
-    'Фото с оценками '+owners.length,owners)
+  if (!unfiltered && graded < group.length) metric('С результатом',group,true)
+  if (unfiltered || manual.length) metric('По фото',manual)
+  if (unfiltered || diary.length) metric('Дневник',diary)
+  if (unfiltered || points.length) metric('Разметка фото',points)
+  if (owners.length) metric('Владелец',owners)
   $('stats').hidden = !group.length
   $('coverage').textContent = group.length+' фото · '+graded+' с оценками пользователя'+
     (unfiltered ? ' · исключено копий '+data.duplicates : '')
@@ -471,6 +468,11 @@ function selectFrame(row) {
   show()
 }
 function drawList() {
+  $('algorithms').hidden = !rows.length
+  for (const button of $('algorithms').children)
+    button.setAttribute('aria-pressed',String(mode === button.dataset.mode))
+  for (const row of $('timing').tBodies[0].rows)
+    row.setAttribute('aria-current',String(mode === row.dataset.algorithm))
   $('openTrash').hidden = !trash.size
   $('openTrash').textContent = 'Корзина · '+trash.size
   $('empty').textContent = rows.length ? 'По этому фильтру кадров нет.' : 'Все кадры в корзине.'
@@ -495,18 +497,19 @@ function drawList() {
     thumb.src = data.images[r.sha]
     const text = make('span')
     const label = r.owner || names[r.kind]
+    const check = r[mode]
     const caption = r.kind === 'diary' && !r.final ? 'Ранний кадр' :
-      r.rings.status === 'registration_failed' ? 'Нет привязки' : names[r.kind]
+      check.status === 'registration_failed' ? 'Нет привязки' : names[r.kind]
     text.append(make('span','#'+number(r)+' · '+shortDate(r),'frameTitle'),
       make('small',r.owner ? label+' · '+caption : caption))
     const flagged = make('span',statusNames[statuses[r.sha]] || 'Новое замечание','commented')
     flagged.dataset.state = statuses[r.sha] || ''
     flagged.hidden = !comments[r.sha]
     text.append(flagged)
-    const result = r.kind === 'unknown' ? '—' : r.rings.rangeIssues?.length ?
-      (count(r) ? r.rings.matches+'/'+count(r)+' ?' : 'Уточнить') : !count(r) ?
-      (r.rings.exact ? (r.optional?.length ? '✓' : 'Пусто') : '+'+r.rings.extra.length) :
-      r.rings.matches+'/'+count(r)+(r.rings.matches === count(r) && !r.rings.exact ? ' +' : '')
+    const result = r.kind === 'unknown' ? '—' : check.rangeIssues?.length ?
+      (count(r) ? check.matches+'/'+count(r)+' ?' : 'Уточнить') : !count(r) ?
+      (check.exact ? (r.optional?.length ? '✓' : 'Пусто') : '+'+check.extra.length) :
+      check.matches+'/'+count(r)+(check.matches === count(r) && !check.exact ? ' +' : '')
     b.append(thumb,text,make('em',result,color(r)))
     b.onclick = () => selectFrame(r)
     $('frames').append(b)
@@ -519,10 +522,9 @@ function photo() {
   img.src = data.images[r.sha]
   img.alt = 'Снимок '+number(r)
   $('photo').replaceChildren(img)
-  for (const b of document.querySelectorAll('[data-mode]'))
-    b.setAttribute('aria-pressed',String(mode === b.dataset.mode))
+  $('marks').setAttribute('aria-pressed',String(hideMarks))
   $('legend').textContent = ''
-  if (mode === 'original') return
+  if (hideMarks) return
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
   svg.setAttribute('viewBox','0 0 '+r.width+' '+r.height)
   svg.setAttribute('aria-hidden','true')
@@ -620,7 +622,7 @@ function displayScores(r,key) {
         issues.filter(p => p.optional).map(p => p.slot-count(r)))
     }
   }
-  for (const k of kinds) {
+  for (const k of [key,...kinds.filter(k => k !== key)]) {
     const result = r[k]
     let values = result.scores.slice().reverse()
     let flags = flagIndices(values,result.extra)
@@ -651,7 +653,7 @@ function displayScores(r,key) {
 }
 function show() {
   const r = active
-  const key = kinds.includes(mode) ? mode : 'rings'
+  const key = mode
   const result = r[key]
   $('frameTitle').textContent = 'Кадр '+number(r)+(r.owner ? ' · '+r.owner : '')
   $('meta').textContent = [r.date && r.date.split('-').reverse().join('.'),
@@ -666,7 +668,7 @@ function show() {
     title = 'Проверьте количество отметок'
     $('verdict').className = 'amber'
     explanation = 'В настройках серии — '+r.expectedCount+', предложено — '+result.scores.length+
-      '. '+(key === 'rings' && result.registration === 'classic' ? 'Использован базовый режим. ' : '')+explanation
+      '. '+(key === 'rings' && result.registration === 'classic' ? 'Использован режим «Классический». ' : '')+explanation
   }
   if (r.kind !== 'unknown') {
     title = result.exact ? 'Полное совпадение' :
@@ -729,7 +731,7 @@ function show() {
   $('provenance').replaceChildren(
     make('p',r.source),make('p',r.capture+' · '+r.width+' × '+r.height+' · SHA-256 '+r.sha.slice(0,12)),
     make('p',kinds.map(k => modeLabels[k]+' '+r[k].ms+' мс').join(' · ')),
-    make('p','Слабые предложения вне подсчёта — '+r.rings.pending+' и '+r.classic.pending),
+    make('p','Вне подсчёта · '+kinds.map(k => modeLabels[k]+' '+r[k].pending).join(' · ')),
     make('p','Попыток вне архива у серии — '+r.discarded+' · отсутствует кадров — '+r.missing))
   const pos = result.positions
   if (pos) {
@@ -793,7 +795,10 @@ async function openReview() {
   if (first) active = rows.find(r => r.ordinal === first) || active
   updateGroups()
   drawList()
-  if (first && active?.ordinal === first) $('grid').scrollIntoView()
+  if (first && active?.ordinal === first) {
+    $('grid').style.scrollMarginTop = $('toolbar').offsetHeight+'px'
+    $('grid').scrollIntoView()
+  }
 }
 async function checkConnection() {
   try {
@@ -1247,8 +1252,21 @@ $('next').onclick = () => move(1)
 $('group').onchange = () => { filter = 'all'; drawList() }
 for (const b of document.querySelectorAll('[data-filter]'))
   b.onclick = () => { filter = b.dataset.filter; drawList() }
-for (const b of document.querySelectorAll('[data-mode]'))
-  b.onclick = () => { mode = b.dataset.mode; show() }
+for (const key of kinds) {
+  const button = make('button',modeLabels[key])
+  button.dataset.mode = key
+  button.onclick = () => {
+    if (mode === key) return
+    mode = key
+    updateGroups()
+    drawList()
+  }
+  $('algorithms').append(button)
+}
+$('marks').onclick = () => {
+  hideMarks = !hideMarks
+  photo()
+}
 $('enlarge').onclick = () => {
   const big = $('large')
   big.replaceChildren(...Array.from($('photo').children,c => c.cloneNode(true)))

@@ -78,3 +78,18 @@ test('rejects mismatched per-point evidence before creating a draft', () => {
     assert.equal(isVisionResult({ ...result, observations: [{ ...result.observations[0], score06: { ...paper, ...patch } }] }, result.sessionId), false);
   }
 });
+
+test('a short printed arc can widen a shaft question, with an upper bound of nine mm', () => {
+  const result = ringsCapture();
+  const paper = result.observations[0].score06;
+  for (const uncertaintyMm of [6.375, 9]) {
+    Object.assign(paper.details[2], { uncertaintyMm, nearby: false });
+    assert.ok(isVisionResult(result, result.sessionId));
+    const mark = draftMarks(createDraft(result, DEFAULT_TARGET))[2];
+    assert.deepEqual(mark.scoreRange, [8, 9]);
+    assert.ok(needsReview(mark, DEFAULT_TARGET));
+    assert.equal(observationCopy(result.observations[0]).score06!.details![2].uncertaintyMm, uncertaintyMm);
+  }
+  Object.assign(paper.details[2], { uncertaintyMm: 9.01 });
+  assert.equal(isVisionResult(result, result.sessionId), false);
+});

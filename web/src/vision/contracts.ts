@@ -206,9 +206,10 @@ function isCam05Observation(value: Record<string, unknown>, candidates: Candidat
       (candidate.point === null || !!(cam05.scoringEligible && candidate.cam05?.state === 'visible' && candidate.cam05.contact)));
 }
 
+// Shaft contacts allow 5 mm plus at most 4 mm from a partially visible divider.
 function paperDetails(items: unknown, length: number) {
   return Array.isArray(items) && items.length === length && Array.from(items).every(item =>
-    record(item) && finite(item.uncertaintyMm) && item.uncertaintyMm >= 0 && item.uncertaintyMm <= 5 &&
+    record(item) && finite(item.uncertaintyMm) && item.uncertaintyMm >= 0 && item.uncertaintyMm <= 9 &&
     (item.ringOffsetMm === undefined || (finite(item.ringOffsetMm) && Math.abs(item.ringOffsetMm) <= 4)) &&
     typeof item.positionUncertain === 'boolean' && typeof item.nearby === 'boolean' &&
     integer(item.score) && Array.isArray(item.range) && scoreRange(item.range) &&

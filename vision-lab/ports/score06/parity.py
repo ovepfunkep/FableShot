@@ -18,6 +18,15 @@ from regression_inputs import OUTPUT, collect
 from single import recognize, BIN, load
 
 ROOT = LAB / '.cam05-local/score06-android46'
+SHAFTS = False
+
+
+def reference(image, arc):
+    return recognize(image, arc, shafts_only=SHAFTS, rings=not SHAFTS)
+
+
+def probe_command(probe, width, height):
+    return [probe, str(width), str(height)] + ([] if SHAFTS else ['--rings'])
 
 
 def sha(path):
@@ -39,11 +48,11 @@ def freeze():
     photos = {p['sha']: p for p in collect(Path.home() / 'Downloads')[0]}
     save(ROOT / 'hashes.json', hashes)
     save(ROOT / 'baseline.json', data)
-    arc = load(BIN / 'visibility.dll')
+    arc = None if SHAFTS else load(BIN / 'visibility.dll')
     for row in data['rows']:
         im = decode(photos[row['sha']]['raw'])
         n = row['ordinal']
-        output = recognize(im, arc, rings=True)
+        output = reference(im, arc)
         save(ROOT / f'{n}.json', output)
         im.tofile(ROOT / f'{n}.bgr')
         print(n, output.get('registration','classic'), len(output['proposals']), len(output['pending']), flush=True)
@@ -59,7 +68,7 @@ def replay(probe, numbers):
         if numbers and n not in numbers:
             continue
         with (ROOT / f'{n}.bgr').open('rb') as raw:
-            reply = subprocess.run([probe, str(row['width']), str(row['height'])],
+            reply = subprocess.run(probe_command(probe, row['width'], row['height']),
                                    stdin=raw, stdout=subprocess.PIPE, timeout=90, check=True)
         obj = json.loads(reply.stdout)
         save(ROOT / f'{n}-native.json', obj)
@@ -125,7 +134,7 @@ def report(jni=False):
                 raise ValueError(f'{n}: JNI request mismatch')
         # Verify that this fresh Python replay reproduces the saved regression
         # with each photo's real equipment, including manual-only imports.
-        saved = row['rings']
+        saved = row['shafts' if SHAFTS else 'rings']
         diameter = row.get('target', {}).get('shaftDiameterMm', 6)
         props = _report_marks(py['proposals'], diameter)
         if (props != saved['proposals'] or saved['pending'] != len(py['pending']) or
@@ -158,16 +167,16 @@ def report(jni=False):
 def synthetic(probe):
     import runpy
     from test_shaft_marks import MIXED, SHAFTS, inside_frame, picture
-    arc = load(BIN / 'visibility.dll')
+    arc = None if SHAFTS else load(BIN / 'visibility.dll')
     cases = list(runpy.run_path(str(REF / 'compare-mobile.py'))['cases']())
     cases.extend([('torn-no-shafts', picture()), ('torn-mixed', picture(SHAFTS, colours=MIXED)),
                   ('torn-internal', picture(inside_frame(8), colours=MIXED, dark_rim=True))])
     for name, image in cases:
-        expected = recognize(image, arc, rings=True)
+        expected = reference(image, arc)
         if name in ('torn-mixed', 'torn-internal'):
             assert len(expected['proposals']) == (6 if name == 'torn-mixed' else 8)
             assert all(p.get('reason') == 'shaft' for p in expected['proposals'])
-        result = subprocess.run([probe, str(image.shape[1]), str(image.shape[0])], input=image.tobytes(),
+        result = subprocess.run(probe_command(probe, image.shape[1], image.shape[0]), input=image.tobytes(),
                                 stdout=subprocess.PIPE, timeout=90, check=True)
         actual = json.loads(result.stdout)
         compare(expected, actual, name)
@@ -183,7 +192,11 @@ if __name__ == '__main__':
     parser.add_argument('--jni', action='store_true', help='also validate Replay.java output')
     parser.add_argument('--synthetic', type=Path)
     parser.add_argument('numbers', type=int, nargs='*')
+    parser.add_argument('--shafts', action='store_true', help='Replay the independent shaft detector')
     args = parser.parse_args()
+    if args.shafts:
+        SHAFTS = True
+        ROOT = LAB / '.cam05-local/score06-shafts'
     if args.freeze:
         freeze()
     if args.probe:
