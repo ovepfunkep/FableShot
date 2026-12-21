@@ -8,7 +8,8 @@ import java.util.concurrent.CancellationException;
 final class Cam05Native {
     private static native long nativeCreate(int abiVersion);
     private static native byte[] nativeAnalyze(long handle, long requestId, ByteBuffer uprightBgr,
-                                               int width, int height, int rowStride);
+                                               int width, int height, int rowStride,
+                                               int rim, boolean vertical, double margin, boolean inner);
     private static native void nativeCancel(long handle, long requestId);
     private static native void nativeDestroy(long handle);
 
@@ -25,6 +26,11 @@ final class Cam05Native {
         boolean cancelled() { return cancelled; }
 
         byte[] analyze(ByteBuffer pixels, int width, int height, int rowStride) {
+            return analyze(pixels, width, height, rowStride, 200, false, 3, false);
+        }
+
+        byte[] analyze(ByteBuffer pixels, int width, int height, int rowStride,
+                       int rim, boolean vertical, double margin, boolean inner) {
             if (!pixels.isDirect() || pixels.position() != 0)
                 throw new IllegalArgumentException("Expected a direct BGR buffer at position zero");
             synchronized (this) {
@@ -40,7 +46,7 @@ final class Cam05Native {
                     if (cancelled) throw new CancellationException();
                     handle = opened;
                 }
-                byte[] result = nativeAnalyze(opened, requestId, pixels, width, height, rowStride);
+                byte[] result = nativeAnalyze(opened, requestId, pixels, width, height, rowStride, rim, vertical, margin, inner);
                 if (cancelled) throw new CancellationException();
                 if (result == null) throw new IllegalStateException("CAM-05 JNI transport failure");
                 return result;

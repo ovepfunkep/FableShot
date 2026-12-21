@@ -18,6 +18,7 @@ class Trace:
     support: int
     uncertain: bool
     shadow: bool = False  # contact recovered from low-contrast samples
+    slender_core: bool = False
 
 
 def shared_axis(a, b):
@@ -118,7 +119,8 @@ def _tapers(segments, unit, *, faint=False):
         common, span, top, widest, taper = 40, 42, 4.6, 12, .45
     valid = ((overlap >= common*unit) & (hi-lo > span*unit) & (start*stop > 0) &
              (width >= 2.1*unit) & (width <= top*unit) & (base <= widest*unit) & (base-width > taper*unit))
-    k = np.flatnonzero(valid)[np.argsort(-overlap[valid], kind='stable')[:4000 if faint else 512]]
+    # Keep Hough order when identical spans differ by floating-point noise.
+    k = np.flatnonzero(valid)[np.argsort(-np.rint(overlap[valid]*1e8), kind='stable')[:4000 if faint else 512]]
     a = segments[i[k], 0] + axis[k]*lo[k, None] + normal[k]*start[k, None]
     b = segments[i[k], 0] + axis[k]*hi[k, None] + normal[k]*stop[k, None]
     flip = abs(start[k]) < abs(stop[k])
@@ -430,7 +432,7 @@ def _behind(image, unit, segments, trace):
     return None
 
 
-def _edge_traces(image, matrix, unit, segments):
+def _edge_traces(image, matrix, unit, segments, *, partial=None):
     found, seen = [], []
     for trace in _pairs(segments, unit):
         if math.hypot(*paper_mm(matrix, trace.tip)) > 245:
@@ -454,6 +456,8 @@ def _edge_traces(image, matrix, unit, segments):
         match = _contact(image, unit, trace, inferred=True)
         if match is not None:
             found.append(match)
+        elif partial is not None:
+            partial.append(trace)
     chosen = []
     for _, trace in sorted(found, key=lambda a: -a[0]):
         if math.hypot(*paper_mm(matrix, trace.tip)) > 207:
@@ -698,9 +702,36 @@ def _shared_tip(trace, other):
             3 * (other.base - other.width) * math.dist(trace.origin, trace.tip))
 
 
-def refine_traces(image, matrix, unit, traces, dark_count):
+def _from_black(image, matrix, unit, trace):
+    """A cropped shaft can emerge from black ink with only a short segment visible on blue."""
+    origin, tip = trace.origin, trace.tip
+    if min(*origin, *(image.shape[1::-1]-origin)) > 4*unit:
+        return False
+    if not (120 < math.hypot(*paper_mm(matrix, origin)) < 160 and
+            80 < math.hypot(*paper_mm(matrix, tip)) < 105):
+        return False
+    # One straight side has already been measured. Require the dark core
+    # back to the frame, both flanks on blue, and exposed paper beyond.
+    length = math.dist(origin, tip)
+    y = np.arange(-16, int(length/unit)-2)
+    width = trace.width + (trace.base-trace.width)*y*unit/length
+    path = tip - y[:, None]*trace.axis*unit
+    normal = trace.axis[::-1]*[1, -1]
+    cross = np.array([-1.85, -.5, 0, .5, 1.85])
+    grid = path[:, None] + width[:, None, None]*cross[:, None]*normal
+    if np.any(grid[:40] < 0) or np.any(grid[:40] >= image.shape[1::-1]):
+        return False
+    light = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR).max(axis=2)
+    core = np.median(light[:, 1:4], axis=1)
+    bright = light[20:40, ::4].astype(float) - core[20:40, None]
+    return (np.mean(core[17:] < 90) > .95 and np.std(core[17:]) < 18 and
+            np.mean(bright > 55, axis=0).min() >= .65 and np.median(core[:10]) > 155)
+
+
+def refine_traces(image, matrix, unit, traces, dark_count, *, inspect=False):
     segments = _sides(image, unit)
-    edges = _edge_traces(image, matrix, unit, segments)
+    partial = [] if inspect else None
+    edges = _edge_traces(image, matrix, unit, segments, partial=partial)
     # Keep a reflection-based contact when it agrees. A distant transition
     # along the very same taper is evidence of an intervening painted stripe.
     chosen = []
@@ -710,6 +741,12 @@ def refine_traces(image, matrix, unit, traces, dark_count):
         if same is None:
             if dark or (not _printed_band(matrix, trace) and (not edges or _visible_end(image, trace))):
                 chosen.append(trace)
+            continue
+        # Ignore a reversed fragment ending on an intervening painted band.
+        if (trace.slender_core and trace.axis @ same.axis < -.99 and
+                math.dist(trace.tip, same.origin) <= 2*trace.width and
+                (same.tip - trace.origin) @ trace.axis > 0):
+            chosen.append(trace)
             continue
         agrees = math.dist(trace.tip, same.tip) <= (12 if dark else 5)*unit
         # On black ink the dark centre can run on to the next white ring.
@@ -747,4 +784,8 @@ def refine_traces(image, matrix, unit, traces, dark_count):
             chosen.append(trace)
     for trace in chosen:
         _broken_core(image, trace)
+    for trace in partial or ():
+        if (_from_black(image, matrix, unit, trace) and
+                not any(_same_line(trace, q) or math.dist(trace.tip, q.tip) < 10*unit for q in chosen)):
+            chosen.append(trace)
     return chosen

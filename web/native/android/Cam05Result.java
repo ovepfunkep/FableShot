@@ -61,6 +61,15 @@ final class Cam05Result {
         return details;
     }
 
+    private static JSONArray paperMatrix(JSONArray h, Cam05Raster.Geometry geometry) throws JSONException {
+        if (h.length() != 9) throw new JSONException("Invalid Score06 homography");
+        double[] values = new double[9];
+        for (int i = 0; i < 9; i++) values[i] = finite(h.getDouble(i));
+        JSONArray coefficients = new JSONArray();
+        for (double value : geometry.originalToPaper(values)) coefficients.put(finite(value));
+        return coefficients;
+    }
+
     static JSObject adaptPaper(byte[] utf8, String sessionId, long requestId, long started,
                                VisionFrameCapture.Sample sample, File file) throws JSONException {
         JSONObject reply = new JSONObject(new String(utf8, StandardCharsets.UTF_8));
@@ -75,26 +84,28 @@ final class Cam05Result {
         String status = reply.getString("status");
         boolean failed = "registration_failed".equals(status);
         Object matrix = JSONObject.NULL;
+        JSONArray spots = null;
         if (failed) {
             if (reply.get("H") != JSONObject.NULL || proposals.length() != 0 || pending.length() != 0)
                 throw new JSONException("Unexpected Score06 data without registration");
         } else {
             if (!(proposals.length() == 0 ? "check_manually" : "ok").equals(status))
                 throw new JSONException("Invalid Score06 status");
-            JSONArray h = reply.getJSONArray("H");
-            if (h.length() != 9) throw new JSONException("Invalid Score06 homography");
-            double[] values = new double[9];
-            for (int i = 0; i < 9; i++) values[i] = finite(h.getDouble(i));
             Cam05Raster.Geometry geometry = new Cam05Raster.Geometry(sample.width(), sample.height(),
                 sample.rotation(), crop.left, crop.top);
-            JSONArray coefficients = new JSONArray();
-            for (double value : geometry.originalToPaper(values)) coefficients.put(finite(value));
-            matrix = coefficients;
+            matrix = paperMatrix(reply.getJSONArray("H"), geometry);
+            if ("triple".equals(reply.optString("registration"))) {
+                JSONArray input = reply.getJSONArray("spotMatrices");
+                if (input.length() != 3) throw new JSONException("Expected a complete strip");
+                spots = new JSONArray();
+                for (int i = 0; i < 3; ++i) spots.put(paperMatrix(input.getJSONArray(i), geometry));
+            }
         }
         JSObject image = new JSObject().put("width", sample.width()).put("height", sample.height())
             .put("orientation", sample.rotation()).put("originalToPaper", matrix)
             .put("crop", new JSObject().put("x", crop.left).put("y", crop.top)
                 .put("width", crop.width()).put("height", crop.height()));
+        if (spots != null) image.put("spotMatrices", spots);
         JSObject paper = new JSObject().put("requestId", Long.toString(requestId)).put("manualReview", true)
             .put("status", status).put("proposals", proposals).put("pending", pending);
         if (reply.has("details") || reply.has("pendingDetails") || reply.has("registration")) {

@@ -3,7 +3,7 @@
 import cv2 as cv
 import numpy as np
 
-from geometry import check_rings, observed_rings
+from geometry import print_radii, check_rings, observed_rings
 
 
 def _initial_frame(image):
@@ -50,7 +50,8 @@ def _transitions(image, initial, *, compact=False):
     points, targets = [], []
     if compact:
         windows = [*windows[:3], windows[4]]
-    for i, radius in enumerate((.2, .4, .5) if compact else (.2, .4, .6, .8)):
+    for i, nominal in enumerate(print_radii(compact)):
+        radius = nominal / 200
         inner, outer = windows[i][:, :-span], windows[i+1][:, span:]
         support = inner + outer
         distance = np.abs(samples - radius)
@@ -146,6 +147,13 @@ def _outer_frames(image, *, rescue=False):
             yield initial
 
 
+def _visible(image, matrix, radius):
+    directions = np.arange(32) * np.pi / 16
+    circle = np.stack((np.cos(directions), np.sin(directions)), axis=1)
+    pts = cv.perspectiveTransform((circle * radius)[None], np.linalg.inv(matrix))[0]
+    return (pts >= 0).all() and (pts < image.shape[1::-1]).all()
+
+
 def register_outer_rings(image, *, prefer_complete=False):
     """Last resort when both conventional fits fail. Reject competing centres."""
     fits = []
@@ -158,15 +166,8 @@ def register_outer_rings(image, *, prefer_complete=False):
     if prefer_complete and len(fits) > 1:
         # A neighbouring sheet can be clipped through its very centre. Only
         # disregard it if another face has its entire blue disk in view.
-        directions = np.arange(32) * np.pi / 16
-        circle = np.stack((np.cos(directions), np.sin(directions)), axis=1)
-
-        def visible(h, radius):
-            pts = cv.perspectiveTransform((circle * radius)[None], np.linalg.inv(h))[0]
-            return (pts >= 0).all() and (pts < image.shape[1::-1]).all()
-
-        if any(visible(h, .6) for h in fits):
-            fits = [h for h in fits if visible(h, .1)]
+        if any(_visible(image, h, .6) for h in fits):
+            fits = [h for h in fits if _visible(image, h, .1)]
     best = fits[0]
     for matrix in fits[1:]:
         # Two different faces can appear in the same photograph.
@@ -176,7 +177,15 @@ def register_outer_rings(image, *, prefer_complete=False):
     return best
 
 
-def register_alternate(image):
+def _alternate_fit(image, matrix, compact):
+    if not compact:
+        return matches_rings(image, matrix)
+    audit = check_rings(image, matrix, compact=compact)
+    return (audit['coverage'] >= .50 and min(r['coverage'] for r in audit['details']) >= .20
+            and audit['medianMM'] <= 2 and audit['p95MM'] <= 5)
+
+
+def _alternate_fits(image, layouts):
     """Retry distant faces and distinguish a 6–10 spot from a crop of a full face."""
     # Use small closing kernels so the ink on a distant target does not merge
     # with its surroundings. Audit the proposed fit on the actual photograph.
@@ -188,7 +197,7 @@ def register_alternate(image):
     for initial in _outer_frames(small, rescue=True):
         # The red ellipse is common to both profiles. For a blue ellipse the
         # six ring ends at 100 mm instead of the usual 120 mm.
-        for compact in (False, True):
+        for compact in layouts:
             points, targets = _transitions(small, initial, compact=compact)
             if len(points) < 155 or np.unique(targets).size < 3:
                 continue
@@ -198,13 +207,9 @@ def register_alternate(image):
             matrix = transform @ initial @ resize
             # The first pass finds broad HSV transitions. Recover the actual
             # edges between each pair of colour plateaus on the source pixels.
-            for _ in range(3):
-                if compact:
-                    audit = check_rings(image, matrix, compact=True)
-                    if (audit['coverage'] >= .50 and min(r['coverage'] for r in audit['details']) >= .20
-                            and audit['medianMM'] <= 2 and audit['p95MM'] <= 5):
-                        break
-                elif matches_rings(image, matrix):
+            for attempt in range(4):
+                matched = _alternate_fit(image, matrix, compact)
+                if matched or attempt == 3:
                     break
                 points, targets = observed_rings(image, matrix, compact=compact)
                 if len(points) < 150 or np.unique(targets).size < 3:
@@ -213,19 +218,78 @@ def register_alternate(image):
                 if adjustment is None:
                     break
                 matrix = adjustment @ matrix
-            if compact:
-                audit = check_rings(image, matrix, compact=True)
-                if (audit['coverage'] < .50 or min(r['coverage'] for r in audit['details']) < .20
-                        or audit['medianMM'] > 2 or audit['p95MM'] > 5):
-                    continue
-            elif not matches_rings(image, matrix):
+            if not matched:
                 continue
-            if fits:
-                previous, spot = fits[0]
-                origin = previous @ np.linalg.inv(matrix)[:, 2]
-                if (spot != compact or abs(origin[2]) < 1e-8 or
-                        np.linalg.norm(origin[:2] / origin[2]) > .05):
-                    return None, False
             fits.append((matrix, compact))
             break
-    return fits[0] if fits else (None, False)
+    return fits
+
+
+def _separation(a, b):
+    origin = a @ np.linalg.inv(b)[:, 2]
+    return np.inf if abs(origin[2]) < 1e-8 else np.linalg.norm(origin[:2] / origin[2])
+
+
+def vertical_strip(fits):
+    # Reject competing centres and incomplete strips. Calibrate each print
+    # independently: real sheet spacing need not match the app's drawing.
+    unique = []
+    for h, kind in fits:
+        if kind != 100:
+            return None
+        if all(_separation(u, h) > .05 for u in unique):
+            unique.append(h)
+    if len(unique) != 3:
+        return None
+    centres = [np.linalg.inv(h)[:, 2] for h in unique]
+    centres = np.array([p[:2] / p[2] for p in centres])
+    order = np.argsort(centres[:, 1])
+    top, mid, bottom = (unique[i] for i in order)
+    a, b = np.diff(centres[order], axis=0)
+    if (min(a[1], b[1]) <= max(abs(a[0]), abs(b[0])) or
+            a @ b < .97 * np.linalg.norm(a) * np.linalg.norm(b)):
+        return None
+    for u, v in ((top, mid), (mid, bottom)):
+        if not all(.85 <= d <= 1.65 for d in (_separation(u, v), _separation(v, u))):
+            return None
+    return [top, mid, bottom]
+
+
+def register_reduced(image, outer, vertical=False):
+    fits = _alternate_fits(image, (outer,))
+    if vertical:
+        return vertical_strip(fits)
+    h, _ = _single_fit(image, fits)
+    return [h] if h is not None else None
+
+
+def register_layout(image):
+    # Unlabelled photos have no training settings. Identify print geometry
+    # only. Do not guess X, the physical diameter or an inner-ten rule.
+    fits = _alternate_fits(image, (False, 100, 120))
+    strip = vertical_strip(fits)
+    if strip:
+        return strip, 100
+    h, outer = _single_fit(image, fits)
+    return ([h] if h is not None else None), outer
+
+
+def register_alternate(image):
+    return _single_fit(image, _alternate_fits(image, (False, True)))
+
+
+def _single_fit(image, fits):
+    if not fits:
+        return None, False
+    # Vertical strips can show the edge of a neighbouring spot. Ignore it
+    # only if its gold is clipped and another entire spot is visible.
+    if (len(fits) > 1 and all(spot for _, spot in fits)
+            and any(_visible(image, h, print_radii(spot)[-1]/200) for h, spot in fits)):
+        fits = [(h, spot) for h, spot in fits if _visible(image, h, .2)]
+    previous, spot = fits[0]
+    for matrix, compact in fits[1:]:
+        origin = previous @ np.linalg.inv(matrix)[:, 2]
+        if (spot != compact or abs(origin[2]) < 1e-8 or
+                np.linalg.norm(origin[:2] / origin[2]) > .05):
+            return None, False
+    return previous, spot

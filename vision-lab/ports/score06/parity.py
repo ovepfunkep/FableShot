@@ -22,7 +22,7 @@ SHAFTS = False
 
 
 def reference(image, arc):
-    return recognize(image, arc, shafts_only=SHAFTS, rings=not SHAFTS)
+    return recognize(image, arc, shafts_only=SHAFTS, inspect_shafts=SHAFTS, rings=not SHAFTS)
 
 
 def probe_command(probe, width, height):
@@ -171,8 +171,23 @@ def synthetic(probe):
     cases = list(runpy.run_path(str(REF / 'compare-mobile.py'))['cases']())
     cases.extend([('torn-no-shafts', picture()), ('torn-mixed', picture(SHAFTS, colours=MIXED)),
                   ('torn-internal', picture(inside_frame(8), colours=MIXED, dark_rim=True))])
+    if SHAFTS:
+        from test_shaft_guides import small_face
+        sheet, _ = small_face()
+        crossing = sheet.copy()
+        cv.line(crossing, (449, 225), (278, 225), (100, 94, 83), 5, cv.LINE_AA)
+        fan, highlights = sheet.copy(), sheet.copy()
+        for start in [(225, 110), (337, 225), (225, 340), (110, 225)]:
+            end = tuple((v+450)//3 for v in start)
+            cv.line(fan, start, end, (22, 20, 20), 5, cv.LINE_AA)
+            for image in (fan, highlights):
+                cv.circle(image, start, 5, (255, 255, 255), -1)
+        cases.extend([('across-black', crossing), ('nock-fan', fan), ('highlights-only', highlights)])
     for name, image in cases:
         expected = reference(image, arc)
+        counts = {'across-black': 1, 'nock-fan': 4, 'highlights-only': 0}
+        if name in counts:
+            assert len(expected['proposals']) == counts[name], name
         if name in ('torn-mixed', 'torn-internal'):
             assert len(expected['proposals']) == (6 if name == 'torn-mixed' else 8)
             assert all(p.get('reason') == 'shaft' for p in expected['proposals'])

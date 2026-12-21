@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from regression import frame_numbers, partition, publish, recognize_modes, render, score_row, totals, with_profile
+from regression import (MODES, _replay, frame_numbers, partition, process_photo, publish, recognize_modes,
+                        render, score_row, totals, with_profile)
+from regression_inputs import merge_import
 from score_expectations import compare_expectations
 
 
@@ -26,6 +28,62 @@ def failed():
 
 
 class RegressionTests(unittest.TestCase):
+    def replay_pair(self, manual, shaft_score, *, quick=True, cached=True):
+        photos = [dict(photo(name, [9]), ordinal=i, raw=name) for i, name in enumerate(('a', 'b'), 1)]
+        outputs = {key: output((1, 9)) for key in MODES}
+        saved = {p['sha']: dict(score_row(p, {}, {}, {}, outputs), width=12, height=10)
+                 for p in photos} if cached else {}
+        with patch('regression.decode') as decode, patch('regression.load'), \
+                patch('regression.recognize', return_value=output((1, shaft_score))) as shafts, \
+                patch('regression.recognize_modes', return_value=outputs) as full:
+            decode.return_value.shape = (10, 12, 3)
+            rows = _replay(photos, saved, {}, {}, manual, quick=quick)
+            self.assertEqual([r['sha'] for r in rows], ['a', 'b'])
+            for call in shafts.call_args_list:
+                self.assertEqual(call.kwargs, dict(shafts_only=True, inspect_shafts=True))
+            return rows, shafts.call_count, full.call_count
+
+    def test_quick_uses_current_answers_and_stops_on_a_mismatch(self):
+        rows, quick, full = self.replay_pair({'b': [8]}, 7)
+        self.assertEqual((quick, full), (1, 0))
+        self.assertEqual(rows[1]['shafts']['scores'], [7])
+        self.assertEqual(rows[1]['original']['shafts']['scores'], [7])
+        self.assertEqual(rows[1]['rings']['scores'], [9])
+
+    def test_last_fix_triggers_one_full_run_even_if_it_reveals_a_regression(self):
+        rows, quick, full = self.replay_pair({'b': [8]}, 8)
+        self.assertEqual((quick, full), (1, 2))
+        self.assertFalse(rows[1]['shafts']['exact'])
+        self.assertEqual(self.replay_pair({}, 7)[1:], (0, 2))
+
+    def test_import_never_triggers_full_and_uncached_run_processes_each_once(self):
+        self.assertEqual(self.replay_pair({}, 7, quick=False)[1:], (0, 0))
+        self.assertEqual(self.replay_pair({}, 7, quick=False, cached=False)[1:], (0, 2))
+
+    def test_import_only_runs_new_photos_and_refreshes_manual_comparison(self):
+        source = photo('old', [9])
+        outputs = {key: output((1, 9)) for key in MODES}
+        prior = dict(score_row(source, {}, {}, {'old': [8]}, outputs), width=12, height=10)
+        with patch('regression.decode') as decode, patch('regression.recognize_modes', return_value=outputs) as run:
+            decode.return_value.shape = (10, 12, 3)
+            for expected in ({'old': [9]}, {}):
+                row = process_photo(source, None, {}, {}, expected, prior)
+                self.assertTrue(row['shafts']['exact'])
+                self.assertEqual(row['kind'], 'manual' if expected else 'diary')
+            self.assertFalse(prior['shafts']['exact'])
+            decode.assert_not_called()
+            run.assert_not_called()
+            process_photo(photo('new'), None, {}, {}, {})
+            decode.assert_called_once()
+            run.assert_called_once()
+
+    def test_import_merges_a_duplicate_and_updates_the_final_attempt(self):
+        first = dict(photo('a'), owner='', attempt=1, attempts=1, discarded=0)
+        latest = dict(first, sha='b', attempt=2, attempts=2)
+        rows = merge_import([first], [dict(first), latest])
+        self.assertEqual([(r['sha'], r['final']) for r in rows], [('a', False), ('b', True)])
+        self.assertTrue(first['final'])
+
     def test_explicit_shafts_mode_is_independent_and_reported(self):
         image = object()
         results = [output((12, 9)), failed(), output((12, 10))]
@@ -33,8 +91,8 @@ class RegressionTests(unittest.TestCase):
             outputs = recognize_modes(image, None)
         self.assertEqual(list(outputs), ['rings', 'classic', 'shafts'])
         self.assertEqual([call.kwargs for call in infer.call_args_list], [
-            dict(rings=True, shafts_only=False), dict(rings=False, shafts_only=False),
-            dict(rings=False, shafts_only=True)])
+            dict(rings=True), dict(rings=False),
+            dict(shafts_only=True, inspect_shafts=True)])
         row = score_row(photo('new', [10]), {}, {}, {}, outputs)
         self.assertFalse(row['rings']['exact'])
         self.assertTrue(row['shafts']['exact'])
@@ -48,11 +106,14 @@ class RegressionTests(unittest.TestCase):
         edited = score_row(photo('edited', [8]), {}, {}, {'edited': [9]},
                            dict(rings=dict(output(), ms=10), classic=dict(output(), ms=7)))
         self.assertEqual(totals([unknown, early, edited])['timingMs'], {
-            'rings': dict(mean=33.7, min=0, max=91),
-            'classic': dict(mean=8, min=3, max=14),
+            'rings': dict(mean=33.7, min=0, max=91, successMean=None),
+            'classic': dict(mean=8, min=3, max=14, successMean=None),
         })
-        self.assertEqual(totals([unknown])['timingMs']['rings'], dict(mean=91, min=91, max=91))
+        self.assertEqual(totals([unknown])['timingMs']['rings'], dict(mean=91, min=91, max=91, successMean=None))
         self.assertEqual(totals([])['timingMs'], {})
+        for row in (early, edited):
+            row['rings']['scores'] = [0]
+        self.assertEqual(totals([unknown, early, edited])['timingMs']['rings']['successMean'], 5)
 
     def test_paper_correction_is_the_primary_result_for_all_references(self):
         frame = photo('tear', [9])
@@ -135,6 +196,17 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(adjusted['score'], 8)
         self.assertEqual(adjusted['range'], [8, 8])
         self.assertEqual(prediction['score'], 9)
+
+    def test_spot_uses_exported_shaft_width_without_adding_a_five(self):
+        source = dict(photo('spot', [6]), target=dict(shaftDiameterMm=5))
+        raw = dict(output(), registration='spot', proposals=[
+            dict(pt=[x, 0], xy=[x, 0], score=6, range=[6, 6]) for x in (100, 103)])
+        row = score_row(source, {}, {}, {}, {'shafts': raw})['shafts']
+        self.assertEqual(row['scores'], [6])
+        self.assertEqual(row['ranges'], [[6, 6]])
+        self.assertEqual(row['pending'], 1)
+        self.assertTrue(row['proposals'][0]['positionUncertain'])
+        self.assertEqual(len(raw['proposals']), 2)
 
     def test_failed_html_publication_keeps_previous_report_and_rolls_back_import(self):
         with tempfile.TemporaryDirectory() as root:

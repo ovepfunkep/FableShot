@@ -14,7 +14,7 @@ from capture import decode, read, require, save
 from diary_benchmark import compare, summarize
 from diary_positions import compare_positions
 from metrics import evaluate, stats
-from regression_inputs import LAB, MAX_REVIEW_MARKS, OUTPUT, collect, reviewed_photos
+from regression_inputs import LAB, MAX_REVIEW_MARKS, OUTPUT, collect, merge_import, reviewed_photos
 from review_store import _lock, load_review
 from score import grade, grading_radius, paper_mm
 from score_expectations import compare_expectations, summarize_reviews
@@ -45,16 +45,28 @@ def with_profile(point, diameter):
     return dict(point, score=grade(r, diameter/2), range=bounds, scoreAmbiguous=bounds[0] != bounds[1])
 
 
-def _report_marks(raw_points, diameter):
+def _report_marks(raw_points, diameter, *, spot=False, target=None):
+    from target_profile import grade_contact
     props = []
     for raw in raw_points:
-        proposal = with_profile(raw, diameter)
+        proposal = raw if 'code' in raw else (
+            grade_contact(raw, target) if target and 'profileId' in target and 'xy' in raw else with_profile(raw, diameter))
         score = proposal['score']
+        if spot and score < 6:
+            # A narrower shaft may no longer touch the edge of a spot.
+            # Keep it for review instead of reporting a nonexistent ring.
+            continue
         bounds = proposal.get('range') if proposal.get('scoreAmbiguous', True) else None
         bounds = bounds if bounds is not None else [score, score]
         require(len(bounds) == 2 and 0 <= bounds[0] <= score <= bounds[1] <= 10,
                 'Некорректный диапазон оценки')
         mark = dict(pt=proposal['pt'], score=score, range=list(bounds))
+        for field in ('checkX', 'checkOutside', 'spot', 'code'):
+            if field in proposal:
+                mark[field] = proposal[field]
+        if spot and bounds[0] < 6:
+            mark['range'][0] = 6
+            mark['positionUncertain'] = True
         if proposal.get('reason') in ('nearby', 'shaft'):
             mark['reason'] = proposal['reason']
         if proposal.get('positionUncertain'):
@@ -72,7 +84,7 @@ def _include_questions(result, required, optional):
         result['withQuestions'] = possible
 
 
-def score_row(photo, labels, owner, manual, outputs):
+def score_row(photo, labels, owner, manual, outputs, *, cached=False):
     """Apply references only after both passes have finished."""
     row = {k: v for k, v in photo.items() if k not in ('raw', 'case', 'diary', 'diaryPoints')}
     sha = photo['sha']
@@ -88,7 +100,7 @@ def score_row(photo, labels, owner, manual, outputs):
         matrix = annotated['H']
         if matrix is None:
             row['estimatedScale'] = True
-            matrix = outputs['classic']['H'] or outputs['rings']['H']
+            matrix = outputs.get('classic', {}).get('H') or outputs.get('rings', {}).get('H')
         require(matrix is not None, 'Не удалось определить масштаб для разметки ' + sha[:10])
         truth = [dict(hit, xy=paper_mm(matrix, hit['pt'])) for hit in row['points']]
     elif sha in owner:
@@ -106,19 +118,36 @@ def score_row(photo, labels, owner, manual, outputs):
         if key not in outputs:
             continue
         output = outputs[key]
-        props = _report_marks(output['proposals'], diameter)
-        # Keep the original marker order for spatial assignment. The score sheet
-        # sorts scores and their questions together, including repeated scores.
-        # Match fixed grades first so a disputed duplicate can be clarified.
-        ordered = sorted(props, key=lambda p: (p['score'], p['range'][1] - p['range'][0]))
-        scores = [p['score'] for p in ordered]
-        ranges = [p['range'] for p in ordered]
-        base = dict(status=output['status'], registration=output.get('registration', 'classic'),
-                    ms=round(output['ms']), proposals=props,
-                    positions=compare_positions(photo, output),
-                    scores=scores, ranges=ranges, pending=len(output['pending']))
-        if output.get('damageAdjusted'):
-            base['damageAdjusted'] = True
+        if cached:
+            # Published proposals already include the export's line-touch profile.
+            base = {field: output[field] for field in
+                    ('status', 'registration', 'ms', 'proposals', 'positions', 'scores', 'ranges', 'pending',
+                     'damageAdjusted', 'H', 'spotMatrices', 'profileMismatch') if field in output}
+            props, scores, ranges = base['proposals'], base['scores'], base['ranges']
+            if 'H' in base:
+                base['positions'] = compare_positions(photo, base)
+        else:
+            spot = output.get('registration') == 'spot'
+            props = _report_marks(output['proposals'], diameter, spot=spot, target=photo.get('target'))
+            skipped = len(output['proposals']) - len(props)
+            if skipped:
+                output = dict(output, proposals=props, status='ok' if props else 'check_manually')
+            # Keep the original marker order for spatial assignment. The score sheet
+            # sorts scores and their questions together, including repeated scores.
+            # Match fixed grades first so a disputed duplicate can be clarified.
+            ordered = sorted(props, key=lambda p: (p['score'], p['range'][1] - p['range'][0]))
+            scores = [p['score'] for p in ordered]
+            ranges = [p['range'] for p in ordered]
+            base = dict(status=output['status'], registration=output.get('registration', 'classic'),
+                        ms=round(output['ms']), proposals=props,
+                        positions=compare_positions(photo, output),
+                        scores=scores, ranges=ranges, pending=len(output['pending']) + skipped)
+            if output.get('damageAdjusted'):
+                base['damageAdjusted'] = True
+            base['H'] = output.get('H')
+            for field in ('spotMatrices', 'profileMismatch'):
+                if field in output:
+                    base[field] = output[field]
         result = base.copy()
         if expected is not None:
             result.update(compare(scores, expected))
@@ -145,7 +174,9 @@ def totals(rows):
     if rows:
         for key in modes:
             times = [r[key]['ms'] for r in rows]
-            timing[key] = dict(mean=round(sum(times) / len(times), 1), min=min(times), max=max(times))
+            successful = [r[key]['ms'] for r in rows if r[key]['status'] == 'ok' and r[key]['scores']]
+            timing[key] = dict(mean=round(sum(times) / len(times), 1), min=min(times), max=max(times),
+                               successMean=round(sum(successful) / len(successful), 1) if successful else None)
     final = [r for r in rows if r['kind'] == 'diary' and r['final']]
     all_diary = [r['original'] for r in rows if r['original']['kind'] == 'diary' and r['final']]
     points = [r for r in rows if r['kind'] == 'points']
@@ -168,7 +199,8 @@ def jpeg(image):
 def render(report, photos, destination):
     template = Path(__file__).with_suffix('.html').read_text(encoding='utf-8')
     require(template.count('__REPORT__') == 1, 'Неверный шаблон отчёта')
-    images = {p['sha']: jpeg(decode(p['raw'])) for p in photos}
+    images = {p['sha']: p.get('preview') or jpeg(decode(p['raw'])) for p in photos}
+    report = {k: v for k, v in report.items() if k != 'sources'}
     data = json.dumps(dict(report, images=images, reviewLimit=MAX_REVIEW_MARKS),
                       ensure_ascii=False, allow_nan=False, separators=(',', ':'))
     html = template.replace('__REPORT__', data.replace('<', r'\u003c'))
@@ -238,33 +270,150 @@ def publish(report, photos, batch):
             raise
 
 
-def run(*, batch=None, reviewed=()):
+def run(*, batch=None, reviewed=(), full=False):
     inbox = OUTPUT / 'input'
     inbox.mkdir(parents=True, exist_ok=True)
     with _lock(inbox / '.run'):
-        return _run(batch, reviewed)
+        return _run(batch, reviewed, full=full)
 
 
-def recognize_modes(image, arc):
-    return {key: recognize(image, arc, rings=key == 'rings', shafts_only=key == 'shafts') for key in MODES}
+def _lab_shafts(image, target=None):
+    return recognize(image, None, shafts_only=True, inspect_shafts=True, **({'target': target} if target else {}))
 
 
-def _run(batch, reviewed):
+def recognize_modes(image, arc, target=None):
+    return {key: _lab_shafts(image, target) if key == 'shafts' else recognize(image, arc, rings=key == 'rings')
+            for key in MODES}
+
+
+def _previews(path):
+    if not path.is_file():
+        return {}
+    # Reuse only the JSON image map. Never copy scripts from an earlier report.
+    raw = path.read_text(encoding='utf-8')
+    data = raw.partition('<script id="data" type="application/json">')[2].partition('</script>')[0]
+    if not data:
+        return {}
+    return json.loads(data).get('images', {})
+
+
+def process_photo(photo, arc, labels, owner, manual, previous=None):
+    if previous and all(key in previous for key in MODES):
+        sha = photo['sha']
+        require(previous['sha'] == sha, 'Результаты другого снимка')
+        require(previous.get('target') == photo.get('target'),
+                'Изменились условия мишени. Нужен пересчёт кадра.')
+        row = score_row(photo, labels, owner, manual, previous, cached=True)
+        return dict(row, width=previous['width'], height=previous['height'])
+    image = decode(photo['raw'])
+    outputs = recognize_modes(image, arc, **({'target': photo['target']} if photo.get('target') else {}))
+    row = score_row(photo, labels, owner, manual, outputs)
+    return dict(row, width=image.shape[1], height=image.shape[0])
+
+
+def _difference(row):
+    # Same criterion as category() in the gallery with "Древки" selected.
+    return row['kind'] != 'unknown' and not row['shafts']['exact']
+
+
+def _replay(photos, saved, labels, owner, manual, *, quick):
+    rows = {}
+    pending = []
+    differences = []
+    for photo in photos:
+        sha = photo['sha']
+        previous = saved.get(sha, {})
+        if not all(key in previous for key in MODES) or previous.get('target') != photo.get('target'):
+            pending.append(photo)
+            continue
+        # Re-evaluate the saved detections first: the current answer may have
+        # changed which photographs are in the discrepancy filter.
+        row = process_photo(photo, None, labels, owner, manual, previous)
+        rows[sha] = row
+        if quick and _difference(row):
+            differences.append(photo)
+
+    def shafts(photo):
+        row = rows[photo['sha']]
+        result = _lab_shafts(decode(photo['raw']), photo.get('target'))
+        reference = labels.get(photo['sha'])
+        if reference and reference['H'] is None:
+            scale = row['classic'].get('H') or row['rings'].get('H')
+            reference = dict(reference, H=scale)
+        updated = score_row(photo, {photo['sha']: reference}, owner, manual, {'shafts': result})
+        row['shafts'] = updated['shafts']
+        row['original']['shafts'] = updated['original']['shafts']
+        return row
+
+    def all_modes(photo):
+        return process_photo(photo, arc, labels, owner, manual)
+
+    def process(pool, fn, group):
+        for i, row in enumerate(pool.map(fn, group), 1):
+            rows[row['sha']] = row
+            print(f"[{i:02}/{len(group)}] №{row['ordinal']} {row['shafts']['status']}", flush=True)
+
+    print(f'Новые или без сохранённых результатов: {len(pending)} · '
+          f'по расхождениям: {len(differences)} · из отчёта: {len(rows)-len(differences)}', flush=True)
+    arc = load(BIN / 'visibility.dll') if pending else None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        process(pool, all_modes, pending)
+        process(pool, shafts, differences)
+        if quick:
+            left = sum(map(_difference, rows.values()))
+            print(f'Осталось расхождений: {left}', flush=True)
+            if not left and saved:
+                # The new photographs have already passed all three detectors.
+                fresh = {p['sha'] for p in pending}
+                remaining = [p for p in photos if p['sha'] in saved and p['sha'] not in fresh]
+                print(f'Общая проверка · ещё {len(remaining)} фото', flush=True)
+                if remaining and arc is None:
+                    arc = load(BIN / 'visibility.dll')
+                process(pool, all_modes, remaining)
+                print(f'После общей проверки: {sum(map(_difference, rows.values()))} расхождений', flush=True)
+    return [rows[p['sha']] for p in photos]
+
+
+def _run(batch, reviewed, *, full=False):
     downloads = Path.home() / 'Downloads'
+    incremental = batch is not None
+    prior_path = OUTPUT / 'regression.json'
+    prior = read(prior_path) if prior_path.exists() else {}
+    quick = not incremental and not full and bool(prior.get('rows'))
+    saved = {r['sha']: r for r in prior.get('rows', [])} if incremental or quick else {}
+    previews = _previews(OUTPUT / 'index.html') if saved else {}
     incoming, repeats = [], 0
     if batch:
         unused = batch / '.unused'
-        incoming, _, repeats = collect(unused, unused, unused, extra=(batch,))
+        incoming, added_archives, repeats = collect(unused, unused, unused, extra=(batch,))
         # A retry after a broken connection should not retain another copy.
         if (OUTPUT / 'input' / batch.name).exists():
             batch = None
-    photos, archives, duplicates = collect(downloads, extra=(batch,) if batch else ())
-    require({p['sha'] for p in incoming} <= {p['sha'] for p in photos},
-            'Часть добавленной подборки отсутствует. Проверьте папку импорта.')
     review, revision = load_review()
     manual, removed, comments = review['scores'], review['removed'], review['comments']
-    previous = OUTPUT / 'regression.json'
-    prior = read(previous) if previous.exists() else {}
+    if incremental:
+        allowed = set(saved) | {r['sha'] for r in prior.get('trash', [])} | {p['sha'] for p in incoming}
+        sources = prior.get('sources', [])
+        # Older reports lack source metadata. Restoring a discarded frame may
+        # also need its original bytes. Neither case invalidates saved results.
+        need_raw = {h for h in allowed if not removed.get(h) and
+                    (h not in previews or not all(k in saved.get(h, {}) for k in MODES))}
+        if ({p['sha'] for p in sources} | {p['sha'] for p in incoming} == allowed
+                and need_raw <= {p['sha'] for p in incoming}):
+            photos = merge_import(sources, incoming)
+            archives = prior.get('archives', 0) + (added_archives if batch else 0)
+            duplicates = prior.get('duplicates', 0)
+            if batch:
+                duplicates += repeats + len(incoming) + len(sources) - len(photos)
+        else:
+            photos, archives, duplicates = collect(downloads, extra=(batch,) if batch else (), allowed=allowed)
+        require(allowed <= {p['sha'] for p in photos},
+                'Не найдены исходники части прежних кадров. Предыдущий отчёт сохранён.')
+    else:
+        photos, archives, duplicates = collect(downloads)
+    sources = [{k: v for k, v in p.items() if k != 'raw'} for p in photos]
+    require({p['sha'] for p in incoming} <= {p['sha'] for p in photos},
+            'Часть добавленной подборки отсутствует. Проверьте папку импорта.')
     numbers = frame_numbers(photos, prior)
     photos, trash = partition(photos, removed, numbers)
     by_number = {p['ordinal']: p['sha'] for p in photos}
@@ -275,25 +424,17 @@ def _run(batch, reviewed):
     labels = reviewed_photos(downloads)
     owner = local_evidence(LAB / '.cam07-local/raw-evidence.json')
     cv.setNumThreads(1)
-    arc = load(BIN / 'visibility.dll')
-
-    def infer(photo):
-        image = decode(photo['raw'])
-        outputs = recognize_modes(image, arc)
-        row = score_row(photo, labels, owner, manual, outputs)
-        row.update(width=image.shape[1], height=image.shape[0])
-        return row
-
-    rows = []
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for i, row in enumerate(pool.map(infer, photos), 1):
-            rows.append(row)
-            print(f"[{i:02}/{len(photos)}] {row['kind']:8} {row['rings']['status']}", flush=True)
+    rows = _replay(photos, saved, labels, owner, manual, quick=quick)
 
     statuses = {**review.get('statuses', {}), **dict.fromkeys(review_ids, 'review')}
     report = dict(generated=datetime.now().astimezone().isoformat(timespec='seconds'), statuses=statuses,
                   trash=trash, removed=removed, edits=manual, comments=comments, frameNumbers=numbers,
                   archives=archives, duplicates=duplicates, gate=GATE_MM, rows=rows, totals=totals(rows))
+    report['sources'] = sources
+    if saved:
+        for photo in photos:
+            if photo['sha'] in saved:
+                photo['preview'] = previews.get(photo['sha'])
     publish(report, photos, batch)
     if review_ids:
         from review_store import mark_for_review
@@ -301,8 +442,9 @@ def _run(batch, reviewed):
     for key in MODES:
         timing = report['totals']['timingMs'].get(key)
         if timing:
-            print(key, f"Время на фото за весь прогон ({len(rows)} фото) · среднее {timing['mean']:.1f} мс · "
-                       f"мин. {timing['min']} мс · макс. {timing['max']} мс", flush=True)
+            success = '—' if timing['successMean'] is None else f"{timing['successMean']:.1f} мс"
+            print(key, f"Время на фото в отчёте ({len(rows)} фото) · среднее {timing['mean']:.1f} мс · "
+                       f"среднее успешных {success} · мин. {timing['min']} мс · макс. {timing['max']} мс", flush=True)
         exact = report['totals']['diary'][key]
         coord = report['totals']['points'][key]
         marked = report['totals']['manual'][key]
@@ -327,4 +469,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reviewed', type=int, nargs='+', default=[],
                         help='Номера кадров, замечания по которым отправлены на проверку')
-    run(reviewed=parser.parse_args().reviewed)
+    parser.add_argument('--full', action='store_true', help='Сразу пересчитать все активные фото')
+    args = parser.parse_args()
+    run(reviewed=args.reviewed, full=args.full)

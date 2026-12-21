@@ -3,7 +3,7 @@ import type { SeriesPhoto } from '../gallery.ts';
 import { targetSpecForConditions } from '../conditions.ts';
 import type { Diary, DiaryEntry } from '../persistence.ts';
 import { appendShotBatch, currentSeries, isRoundFull, roundShots } from '../practice.ts';
-import { DEFAULT_TARGET, scoringProfileId } from '../target.ts';
+import { supportsScore06Profile } from './contracts.ts';
 import type { Shot, TargetSpec } from '../target.ts';
 import { recordTrainingShot } from '../training-time.ts';
 import { needsReview, reviewShot } from './review.ts';
@@ -28,7 +28,7 @@ export function visionSnapshot(diary: Diary, entry: DiaryEntry): VisionSnapshot 
   if (!current || current.series.shots.length || isRoundFull(practice)) return null;
   const { round, series } = current;
   const spec = targetSpecForConditions(series.conditions);
-  if (scoringProfileId(spec.profileId) !== DEFAULT_TARGET.profileId || spec.diameterMm !== 400 || (series.plannedCount ?? 3) > 12) return null;
+  if (!supportsScore06Profile(spec) || (series.plannedCount ?? 3) > 12) return null;
   const capacity = practice.roundRule.unit === 'arrows'
     ? Math.min(12, practice.roundRule.limit! - roundShots(round).length) : 12;
   if (capacity < 1) return null;

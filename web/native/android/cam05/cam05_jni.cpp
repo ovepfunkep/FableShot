@@ -42,7 +42,8 @@ jlong JNICALL nativeCreate(JNIEnv *, jclass, jint abi) {
 #endif
 
 jbyteArray JNICALL nativeAnalyze(JNIEnv *env, jclass, jlong handle,
-        jlong request, jobject buffer, jint width, jint height, jint stride) {
+        jlong request, jobject buffer, jint width, jint height, jint stride,
+        jint rim, jboolean vertical, jdouble margin, jboolean inner) {
     if (!handle || request <= 0 || !buffer || width < 32 || height < 32 || width > 8192 || height > 8192 ||
         int64_t(width) * height > 16000000 || stride < 3 * width) return nullptr;
     const jlong capacity = env->GetDirectBufferCapacity(buffer);
@@ -51,7 +52,10 @@ jbyteArray JNICALL nativeAnalyze(JNIEnv *env, jclass, jlong handle,
         uint64_t(capacity) > std::numeric_limits<size_t>::max()) return nullptr;
 #ifdef SCORE06_BETA
     try {
-        const auto reply = score06::analyze(pixels, width, height, stride, request, *engine(handle));
+        if (!(rim == 100 || rim == 120 || rim == 200) || (vertical && rim != 100) ||
+            !(margin > 0 && margin <= 4000)) return nullptr;
+        const auto reply = score06::analyze(pixels, width, height, stride, request, *engine(handle),
+            score06::Mode::Shafts, {rim, vertical != 0, margin, inner != 0});
         if (reply.empty() || reply.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) return nullptr;
         const auto length = static_cast<jsize>(reply.size());
         jbyteArray result = env->NewByteArray(length);
@@ -62,6 +66,7 @@ jbyteArray JNICALL nativeAnalyze(JNIEnv *env, jclass, jlong handle,
         return nullptr;
     }
 #else
+    (void)rim; (void)vertical; (void)margin; (void)inner;
     const cam05_bgr_frame frame{pixels, static_cast<size_t>(capacity), static_cast<uint32_t>(width),
         static_cast<uint32_t>(height), static_cast<uint32_t>(stride)};
     Reply reply;
@@ -101,7 +106,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
         }
         const JNINativeMethod methods[] = {
             {const_cast<char *>("nativeCreate"), const_cast<char *>("(I)J"), reinterpret_cast<void *>(nativeCreate)},
-            {const_cast<char *>("nativeAnalyze"), const_cast<char *>("(JJLjava/nio/ByteBuffer;III)[B"),
+            {const_cast<char *>("nativeAnalyze"), const_cast<char *>("(JJLjava/nio/ByteBuffer;IIIIZDZ)[B"),
              reinterpret_cast<void *>(nativeAnalyze)},
             {const_cast<char *>("nativeCancel"), const_cast<char *>("(JJ)V"), reinterpret_cast<void *>(nativeCancel)},
             {const_cast<char *>("nativeDestroy"), const_cast<char *>("(J)V"), reinterpret_cast<void *>(nativeDestroy)},

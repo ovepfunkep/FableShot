@@ -56,7 +56,7 @@ export function spotPoint(point: Point, spot?: TargetSpot): Point {
   return spot === undefined ? point : { x: point.x, y: point.y + (spot - 1) * VERTICAL_SPACING };
 }
 
-export function targetInput(point: Point, profile: TargetProfile): { point: Point; spot?: TargetSpot } {
+export function targetInput(point: Point, profile: Pick<TargetProfile, 'vertical'>): { point: Point; spot?: TargetSpot } {
   if (!profile.vertical) return { point };
   const spot = (point.y < -VERTICAL_SPACING / 2 ? 0 : point.y > VERTICAL_SPACING / 2 ? 2 : 1) as TargetSpot;
   return { point: { x: point.x, y: point.y - (spot - 1) * VERTICAL_SPACING }, spot };

@@ -181,7 +181,32 @@ def _colour_traces(image, unit):
                      trace.width / scale, trace.base / scale, trace.support, trace.uncertain)
 
 
-def _axes(light):
+def _slender(light, origin, axis, length, radius):
+    # A thin shaft may merge with the printed black annulus for dozens
+    # of pixels. Follow the central core until it clears, but require
+    # independent support on both flanks of most of the measured span.
+    radius = max(1., radius)
+    normal = axis[::-1] * [1, -1]
+    path = origin + np.arange(length)[:, None] * axis
+    across = radius * np.array([-2.8, -1.8, -.4, 0, .4, 1.8, 2.8])
+    grid = path[:, None] + across[None, :, None]*normal
+    strip = cv.remap(light, grid.astype(np.float32), None, cv.INTER_LINEAR, borderMode=cv.BORDER_REPLICATE).astype(float)
+    core = strip[:, 2:5].min(axis=1)
+    sides = np.minimum(strip[:, :2].max(axis=1), strip[:, 5:].max(axis=1))
+    bright = core > 100
+    clear = np.flatnonzero(bright[:-3] & bright[1:-2] & bright[2:-1] & bright[3:])
+    if not clear.size:
+        return None
+    end = int(clear[0])
+    if end < max(55, 24*radius) or end + 6 >= length:
+        return None
+    flank = sides[:end] - core[:end] > 45
+    if flank.mean() < .60 or flank[-12:].sum() < 7 or core[end:end+6].mean() - core[end-6:end].mean() < 55:
+        return None
+    return _Trace(origin, axis, origin + axis*(end-radius), radius, radius, int(flank.sum()), True, slender_core=True)
+
+
+def _axes(light, min_width=8):
     """Vote for straight midlines of dark runs in rows and columns."""
     h, w = light.shape
     mask = np.zeros_like(light)
@@ -191,7 +216,7 @@ def _axes(light):
             y, x = np.nonzero(dark[:, 1:] != dark[:, :-1])
             width = np.diff(x)
             starts = np.flatnonzero((y[1:] == y[:-1]) & dark[y[:-1], x[:-1]+1] &
-                                    (width >= 8) & (width <= 72))
+                                    (width >= min_width) & (width <= 72))
             dst[y[starts], (x[starts] + x[starts+1] + 1) // 2] = 255
     lines = cv.HoughLines(mask, 1, np.pi / 720, 45)
     if lines is None:
@@ -227,10 +252,14 @@ def _axes(light):
             yield origin, direction, int(stop - start)
 
 
+_FIRST_EDGE_RADIUS = 5
+
+
 def _edge(samples):
     """Location and strength of the steepest outward rise on each cross section."""
     rise = samples[:, 6:] - samples[:, :-6]
-    index = np.argmax(rise[:, 2:26], axis=1) + 2
+    first = _FIRST_EDGE_RADIUS - 3
+    index = np.argmax(rise[:, first:26], axis=1) + first
     return index + 3, rise[np.arange(len(index)), index]
 
 
@@ -287,7 +316,10 @@ def _trace(light, origin, axis, length):
     support = int(pairs.sum())
     if support < max(22, .27 * end):
         return None
-    fit = np.polyval(np.polyfit(t[pairs], widths[pairs], 1), t)
+    # A constant width has exactly zero taper. A numerical slope from the
+    # least-squares fit can otherwise arbitrarily reverse the orientation.
+    fit = (np.full_like(t, widths[pairs][0], dtype=float) if np.ptp(widths[pairs]) == 0
+           else np.polyval(np.polyfit(t[pairs], widths[pairs], 1), t))
     if not 4 <= fit[end] <= 13 or fit[0] < fit[end]:
         return None
     sides = ((np.abs(left-fit) < 3) & (a > 13)).astype(int) + ((np.abs(right-fit) < 3) & (b > 13))
@@ -335,7 +367,26 @@ def _overlap(light, trace):
     return None
 
 
-def shaft_marks(image, matrix, *, patterned=False):
+def _visible_miss(image, trace, unit):
+    """A dark shaft ending on white stock just beyond the scoring face."""
+    if not (2 <= trace.width/unit <= 5 and trace.base >= trace.width and
+            math.dist(trace.origin, trace.tip) >= 55*unit):
+        return False
+    axis = trace.axis
+    normal = axis[::-1]*[1, -1]
+    distances = np.r_[7:16, -22:-7]
+    grid = trace.tip + unit*(distances[:, None, None]*axis + np.array([-10, 0, 10])[:, None]*normal)
+    if np.any(grid < 0) or np.any(grid >= image.shape[1::-1]):
+        return False
+    strip = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR)
+    # White paper ahead and alongside the tip rules out tape, a shadow
+    # crossing the rim and a shaft which actually continues off the sheet.
+    white = strip.min(axis=2) > 125
+    return (white[:9].mean() >= .85 and white[9:, ::2].mean(axis=0).min() >= .75
+            and np.mean(strip[9:, 1].max(axis=1) < 70) >= .85)
+
+
+def shaft_marks(image, matrix, *, patterned=False, inspect=False, spot=False, margin=3):
     """Score each independent shaft. None means no usable contact was found."""
     unit = _pixels_per_mm(matrix)
     if not math.isfinite(unit) or unit < .5:
@@ -351,12 +402,23 @@ def shaft_marks(image, matrix, *, patterned=False):
     def sensor(point):
         return ((point + .5) / scale - .5).tolist()
 
+    def usable(trace, pt, frame, density):
+        radius = math.hypot(*paper_mm(matrix, pt))
+        return radius <= 200+margin or (inspect and not spot and radius <= 220 and
+                                 _visible_miss(frame, trace, density))
+
     gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
-    light = cv.GaussianBlur(cv.addWeighted(gray, .5, image.max(axis=2), .5, 0), (5, 5), 1)
+    sharp = cv.addWeighted(gray, .5, image.max(axis=2), .5, 0)
+    light = cv.GaussianBlur(sharp, (5, 5), 1)
+    small_radius = margin * unit * scale
+    # Compare raster widths to the minimum dark run, including rounding.
+    narrow = margin < 2.5 and round(2 * small_radius) <= 8
     traces = []
-    for candidate in _axes(light):
-        trace = _trace(light, *candidate)
-        if trace is not None and math.hypot(*paper_mm(matrix, sensor(trace.tip))) <= 203:
+    for candidate in _axes(sharp if narrow else light, 2 if narrow else 8):
+        trace = _slender(sharp, *candidate, small_radius) if narrow else None
+        if trace is None:
+            trace = _trace(light, *candidate)
+        if trace is not None and usable(trace, sensor(trace.tip), image, unit*scale):
             traces.append(trace)
     chosen = []
     for trace in sorted(traces, key=lambda a: -a.support):
@@ -364,9 +426,18 @@ def shaft_marks(image, matrix, *, patterned=False):
             chosen.append(trace)
     # Retain the more precise reflection-based contact on a shared dark axis.
     # Sample colour edges directly from the sensor to avoid a second resize.
+    # The first possible edge bin gives an upper bound, not a resolved
+    # diameter. Keep it only if no independent colour pair covers this axis.
+    def unresolved(t):
+        return inspect and not t.slender_core and t.width == t.base == _FIRST_EDGE_RADIUS
+    reserve = [t for t in chosen if unresolved(t)]
+    chosen = [t for t in chosen if not unresolved(t)]
     dark_count = len(chosen)
-    for trace in _colour_traces(original, unit):
-        if math.hypot(*paper_mm(matrix, trace.tip)) > 203:
+    # Edge-pair width is measured in shaft diameters. Using the full face
+    # scale here can erase both sides of a narrow outdoor shaft on resize.
+    edge_unit = unit * margin / 3 if narrow else unit
+    for trace in _colour_traces(original, edge_unit):
+        if not usable(trace, trace.tip, original, unit):
             continue
         trace.origin = (trace.origin + .5) * scale - .5
         trace.tip = (trace.tip + .5) * scale - .5
@@ -375,12 +446,16 @@ def shaft_marks(image, matrix, *, patterned=False):
         if not any(_shared_axis(trace, existing) for existing in chosen):
             chosen.append(trace)
 
+    for trace in reserve:
+        if not any(_shared_axis(q, trace) for q in chosen[dark_count:]):
+            chosen.insert(dark_count, trace)
+            dark_count += 1
     if patterned:
         shift = .5 / scale - .5
         scaled = matrix @ np.array([[1/scale, 0, shift], [0, 1/scale, shift], [0, 0, 1]])
-        chosen = refine_traces(image, scaled, unit*scale, chosen, dark_count)
+        chosen = refine_traces(image, scaled, unit*scale, chosen, dark_count, inspect=inspect and not spot)
 
-    marks = []
+    marks, evidence = [], []
     for trace in chosen:
         other = _overlap(light, trace)
         if other is not None and any(math.dist(other, q.tip) < q.width for q in chosen if q is not trace):
@@ -403,7 +478,8 @@ def shaft_marks(image, matrix, *, patterned=False):
             if not mark['score']:
                 # Only a measured contact just outside the rim can be a miss.
                 # Never infer one from a missing shaft or the requested count.
-                if math.hypot(*mark['xy']) > 207:
+                if math.hypot(*mark['xy']) > 207 and (
+                        point is not trace.tip or not usable(trace, pt, image, unit*scale)):
                     continue
                 uncertain = True
             mark.update(reason='shaft', uncertaintyMm=tolerance,
@@ -414,4 +490,10 @@ def shaft_marks(image, matrix, *, patterned=False):
                 if math.dist(previous['xy'], mark['xy']) < 6:
                     previous['positionUncertain'] = mark['positionUncertain'] = True
             marks.append(mark)
+            if inspect:
+                evidence.append(_Trace(np.array(sensor(trace.origin)), trace.axis, np.array(pt),
+                                       trace.width/scale, trace.base/scale, trace.support, uncertain))
+    if inspect:
+        from shaft_print import inspect_contacts
+        marks = inspect_contacts(original, matrix, unit, marks, evidence, spot=spot, margin=margin)
     return marks or None

@@ -168,7 +168,10 @@ dialog .canvas img{max-height:none;max-width:none}
   main{padding:14px 10px 36px;width:100%}
   header{gap:5px!important}.heading{margin:15px 0 12px;gap:4px}
   #timing{margin-top:6px;width:100%;font-size:13px}
-  #timing th,#timing td{padding-left:6px}
+  #timing th,#timing td{padding-left:3px}
+  #timing .unit{display:none}
+  #runCount::after{content:' · мс'}
+  #runCount{white-space:normal}
   .totals{display:block;padding:4px 12px}
   .stat{padding:7px 0;display:grid;grid-template-columns:minmax(186px,1.3fr) 1fr;align-items:center;gap:0 12px}
   .stat+.stat{border:0;border-top:1px solid var(--line)}
@@ -206,8 +209,8 @@ dialog .canvas img{max-height:none;max-width:none}
     <h1>Сверка результатов</h1>
     <p class="small" id="coverage"></p>
   </div>
-  <table id="timing" aria-label="Время распознавания одного фото за весь прогон" hidden>
-    <thead><tr><th id="runCount"></th><th>Среднее</th><th>Мин.</th><th>Макс.</th></tr></thead>
+  <table id="timing" aria-label="Время распознавания одного фото в отчёте" hidden>
+    <thead><tr><th id="runCount"></th><th>Среднее<br>все</th><th title="Найдено хотя бы одно попадание">Среднее<br>успешные</th><th>Мин.</th><th>Макс.</th></tr></thead>
     <tbody></tbody>
   </table>
 </div>
@@ -393,8 +396,12 @@ function showTiming() {
     const row = $('timing').tBodies[0].insertRow()
     row.dataset.algorithm = key
     row.append(make('th',modeLabels[key]))
-    for (const field of ['mean','min','max'])
-      row.append(make('td',format.format(timing[key][field])+' мс'))
+    for (const field of ['mean','successMean','min','max']) {
+      const ms = timing[key][field]
+      const cell = make('td',ms == null ? '—' : format.format(ms))
+      if (ms != null) cell.append(make('span',' мс','unit'))
+      row.append(cell)
+    }
   }
   $('timing').hidden = false
 }
@@ -635,6 +642,11 @@ function displayScores(r,key) {
       for (const j of result.fp) values.push(result.proposals[j].score)
       flags = values.map((_,i) => i).filter(i => !result.pairs.some(p => p.truth === i && p.ok))
     }
+    if (r.kind !== 'points' && result.proposals.some(p => p.code === 'X')) {
+      const byGrade = result.proposals.slice().sort((a,b) => a.score-b.score ||
+        (a.range[1]-a.range[0])-(b.range[1]-b.range[0])).reverse()
+      values = values.map((value,i) => byGrade[i].code === 'X' ? 'X' : value)
+    }
     const label = modeLabels[k]
     const match = count(r) ? ' · '+result.matches+'/'+count(r) : ''
     const possible = result.withQuestions
@@ -708,12 +720,21 @@ function show() {
       'На повреждённом участке трудно разделить отметки.'
     explanation = reason + (result.exact ? '' : ' '+explanation)
   }
+  if (result.profileMismatch) {
+    title = 'Мишень на фото отличается от настроек'
+    $('verdict').className = 'amber'
+    explanation = 'Проверьте профиль тренировки. Очки рассчитаны по выбранным правилам.'
+  }
   $('verdict').textContent = title
   $('explain').textContent = (r.kind === 'unknown' ? '' : label+' · ')+explanation
   $('note').textContent = [
     r.kind === 'diary' && !r.final && 'Эта попытка не вошла в итог дневника.',
     r.review === 'committed' && 'Пользователь подтвердил результат приложения.',
     r.estimatedScale && 'Для пересчёта в миллиметры использована привязка алгоритма.',
+    result.registration === 'triple' && 'Сверху вниз по кругам — '+[0,1,2].map(spot =>
+      result.proposals.filter(p => p.spot === spot).map(p => p.code || p.score).join(', ') || '—').join(' / ')+'.',
+    result.proposals.some(p => p.checkX) && 'Уточните X или 10.',
+    result.proposals.some(p => p.checkOutside) && 'Проверьте касание внешней линии.',
     result.registration === 'outer_rings' && 'Положение листа определено по внешним цветным кольцам.',
     r.kind === 'owner' && 'Сохранены только очки владельца. Полнота списка не подтверждена.'
   ].filter(Boolean).join(' ')
@@ -918,7 +939,7 @@ $('confirmAdd').onclick = async () => {
   if (draft) return importMessage('В кадре '+number(draft)+' есть черновик. Сначала примените очки.', true)
   if (dirty || saving || conflict) return importMessage('Сначала дождитесь сохранения правок.', true)
   setImporting(true)
-  importMessage('Проверяю файлы и пересчитываю кадры. Это может занять несколько минут.')
+  importMessage('Проверяю файлы и распознаю новые снимки.')
   try {
     const files = await Promise.all(selection.map(fileData))
     const response = await fetch('import',{method:'POST',headers:{'Content-Type':'application/json'},

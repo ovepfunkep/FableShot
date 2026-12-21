@@ -337,7 +337,7 @@ std::optional<Matrix> registration(const cv::Mat& src, Cancel cancelled) {
 } // namespace
 
 std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
-                    std::int64_t request, Cancel cancelled, Mode mode) {
+                    std::int64_t request, Cancel cancelled, Mode mode, Face face) {
     const bool standalone = mode == Mode::Shafts;
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
@@ -346,25 +346,38 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
     const cv::Mat original(height, width, CV_8UC3, const_cast<std::uint8_t*>(bgr), stride);
     check(cancelled);
     auto balanced = balancePaper(original);
-    auto h = registerRings(balanced, false, cancelled);
+    const bool reduced = standalone && face.outer < 200;
+    std::vector<Matrix> strip;
+    auto h = reduced ? registerRings(balanced, true, cancelled, true, face.outer, face.vertical ? &strip : nullptr)
+                     : registerRings(balanced, false, cancelled);
     Answer result;
     int attempts = 0;
     bool compact = true;
-    std::string path = "rings";
-    if (!h) {
+    std::string path = !reduced ? "rings" : face.vertical ? "triple" : face.outer == 120 ? "six" : "spot";
+    if (!reduced && !h) {
         path = "outer_rings";
         h = registerRings(balanced, true, cancelled, standalone);
     }
     // A brighter retry is only evidence for shaft detection. Never replace
     // the normal print calibration unless we also found a usable contact.
     auto shaftFrame = h;
-    if (!shaftFrame) {
+    if (!reduced && !shaftFrame) {
         auto retry = registerRings(power(balanced, .75), true, cancelled, standalone);
         if (retry && matchesRings(balanced, *retry)) shaftFrame = retry;
     }
     if (standalone) {
         h = shaftFrame;
-        if (h) result.proposals = shafts::detect(balanced, *h, cancelled, true);
+        // Retry only the selected layout. A different sheet needs confirmation
+        // in training settings, even when its rings can be fitted visually.
+        if (!h && !reduced) h = registerRings(balanced,true,cancelled,false,200,nullptr,true);
+        if (!strip.empty()) {
+            for (int i = 0; i < 3; ++i) {
+                for (auto hit : shafts::detect(balanced, strip[i], cancelled, true, face)) {
+                    hit.spot = i;
+                    result.proposals.push_back(hit);
+                }
+            }
+        } else if (h) result.proposals = shafts::detect(balanced, *h, cancelled, true, face);
         else path = "classic"; // existing bridge value for no registration
     } else if (shaftFrame) {
         result.proposals = shafts::detect(balanced, *shaftFrame, cancelled, false);
@@ -424,6 +437,15 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
         for (int i = 0; i < 9; ++i) out << (i ? "," : "") << h->val[i];
         out << ']';
     }
+    if (!strip.empty()) {
+        out << R"(,"spotMatrices":[)";
+        for (size_t i = 0; i < strip.size(); ++i) {
+            out << (i ? ",[" : "[");
+            for (int j = 0; j < 9; ++j) out << (j ? "," : "") << strip[i].val[j];
+            out << ']';
+        }
+        out << ']';
+    }
     out << R"(,"registration":")" << path << R"(","balanced":)"
         << (path != "classic" && balanced.data != original.data ? "true" : "false")
         << R"(,"damageAdjusted":)" << (result.damage ? "true" : "false");
@@ -434,12 +456,21 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
         out << "],\"" << details << "\":[";
         for (size_t i = 0; i < hits.size(); ++i) {
             const auto& hit = hits[i];
-            auto range = hit.range();
+            // Keep the native diagnostics in the same profile as the draft.
+            auto pointsAt = [&](double offset) {
+                const double edge = cv::norm(hit.mm) - hit.ringOffset + offset - face.margin;
+                if (face.inner && edge <= 10 + 2e-7) return 10;
+                for (int r = face.inner ? 40 : 20; r <= face.outer; r += 20)
+                    if (edge <= r + 2e-7) return 11 - r / 20;
+                return 0;
+            };
+            Range range{pointsAt(hit.tolerance), pointsAt(-hit.tolerance)};
             out << (i ? "," : "") << R"({"uncertaintyMm":)" << hit.tolerance
                 << R"(,"ringOffsetMm":)" << hit.ringOffset
                 << R"(,"positionUncertain":)" << (hit.uncertain ? "true" : "false")
-                << R"(,"nearby":)" << (hit.nearby ? "true" : "false")
-                << R"(,"score":)" << hit.score() << R"(,"range":[)" << range[0] << ',' << range[1] << "]}";
+                << R"(,"nearby":)" << (hit.nearby ? "true" : "false");
+            if (hit.spot >= 0) out << R"(,"spot":)" << hit.spot;
+            out << R"(,"score":)" << pointsAt(0) << R"(,"range":[)" << range[0] << ',' << range[1] << "]}";
         }
         out << ']';
     };

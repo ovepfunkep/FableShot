@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_TARGET } from '../src/target.ts';
-import { isVisionResult } from '../src/vision/contracts.ts';
+import { DEFAULT_TARGET, spotPoint, TARGET_PROFILES } from '../src/target.ts';
+import { isVisionResult, supportsScore06Profile } from '../src/vision/contracts.ts';
 import { observationCopy } from '../src/vision/diagnostics.ts';
 import { createDraft, draftMarks, editDraft, needsReview, reviewShot } from '../src/vision/review.ts';
+import { paperToPreview, previewToPaper } from '../src/vision/geometry.ts';
+import type { VisionResult } from '../src/vision/contracts.ts';
 import { cam05Capture } from './vision-native-sample.ts';
 
 function ringsCapture() {
@@ -92,4 +94,87 @@ test('a short printed arc can widen a shaft question, with an upper bound of nin
   }
   Object.assign(paper.details[2], { uncertaintyMm: 9.01 });
   assert.equal(isVisionResult(result, result.sessionId), false);
+});
+
+test('Score06 follows the full training catalogue and validates diameters', () => {
+  for (const profile of TARGET_PROFILES) {
+    for (const diameterMm of [...profile.diameters, ...profile.archiveDiameters ?? []]) {
+      assert.ok(supportsScore06Profile({ ...DEFAULT_TARGET, profileId: profile.id, diameterMm }));
+    }
+  }
+  assert.ok(supportsScore06Profile({ ...DEFAULT_TARGET, profileId: 'practice-full-10-v1', diameterMm: 535 }));
+  for (const patch of [{ profileId: 'unknown' }, { diameterMm: 500 }, { shaftDiameterMm: .9 },
+    { shaftDiameterMm: 21 }, { shaftDiameterMm: NaN }]) {
+    assert.equal(supportsScore06Profile({ ...DEFAULT_TARGET, ...patch }), false);
+  }
+  const sample = ringsCapture();
+  const inner = { ...DEFAULT_TARGET, profileId: 'wa-indoor-inner-v1' };
+  const full = { ...DEFAULT_TARGET, diameterMm: 600 };
+  sample.observations[0].score06.proposals[0] = { x: .114, y: 0 };
+  for (const [spec, grade] of [[DEFAULT_TARGET, 10], [inner, 9], [full, 9]] as const) {
+    assert.deepEqual(draftMarks(createDraft(sample, spec))[0].scoreRange, [grade, grade]);
+  }
+});
+
+function tripleCapture(): VisionResult {
+  const sample = ringsCapture();
+  const observation = sample.observations[0];
+  const spotMatrices = [114, 320, 516].map(y => [0,-1,240, 1,0,-y, 0,0,160] as const);
+  return { ...sample, observations: [{ ...observation, image: { ...observation.image, spotMatrices },
+    score06: { ...observation.score06, registration: 'triple', pending: [], pendingDetails: [],
+      proposals: [0,1,2].map(() => ({ x: .066, y: 0 })),
+      details: ([0,1,2] as const).map(spot => ({ spot, score: 10, range: [10,10],
+        positionUncertain: false, uncertaintyMm: 5, nearby: false })) } }] };
+}
+
+test('equal local contacts on different spots survive rotation, editing and undo', () => {
+  const result = tripleCapture(), spec = { ...DEFAULT_TARGET, profileId: 'wa-indoor-triple-x-v1' };
+  assert.ok(isVisionResult(result, result.sessionId));
+  const frame = result.observations[0];
+  assert.deepEqual(observationCopy(frame).score06, frame.score06);
+  const draft = createDraft(result, spec), marks = draftMarks(draft);
+  assert.equal(marks.length, 3);
+  assert.equal(draftMarks(createDraft(result, DEFAULT_TARGET)).length, 0);
+  const rect = { x: 0, y: 0, width: 440, height: 580 };
+  for (const [i, mark] of marks.entries()) {
+    assert.equal(mark.checkX, true);
+    assert.ok(needsReview(mark, spec));
+    const pixel = paperToPreview(frame.image, rect, mark.point!)!;
+    assert.equal(pixel.y, [84,290,486][i]);
+    const back = previewToPaper(frame.image, rect, pixel)!;
+    assert.ok(Math.hypot(back.x-mark.point!.x, back.y-mark.point!.y) < 1e-8);
+    const checked = editDraft(draft, { type: 'score', id: mark.id, score: 10, x: i === 0 }, spec);
+    const shot = reviewShot(draftMarks(checked)[i], spec)!;
+    assert.equal(shot.spot, i);
+    assert.equal(shot.code, i === 0 ? 'X' : '10');
+    assert.deepEqual(shot.point, { x: .066, y: 0 });
+  }
+  const moved = editDraft(draft, { type: 'move', id: marks[0].id, point: spotPoint({ x: .25, y: 0 }, 2) }, spec);
+  const shot = reviewShot(draftMarks(moved)[0], spec)!;
+  assert.equal(shot.spot, 2);
+  assert.equal(shot.code, '8');
+  assert.deepEqual(draftMarks(editDraft(moved, { type: 'undo' }, spec)), marks);
+});
+
+test('rejects missing calibration, wrong spot identity and impossible grades on a reduced face', () => {
+  for (const broken of [undefined, [], [[1]], Array(3).fill(Array(9).fill(0))]) {
+    const result = tripleCapture();
+    Object.assign(result.observations[0].image, { spotMatrices: broken });
+    assert.equal(isVisionResult(result, result.sessionId), false);
+  }
+  for (const spot of [undefined, -1, 1, 3]) {
+    const result = tripleCapture();
+    Object.assign(result.observations[0].score06!.details![0], { spot });
+    assert.equal(isVisionResult(result, result.sessionId), false);
+  }
+  const result = tripleCapture(), spec = { ...DEFAULT_TARGET, profileId: 'wa-indoor-triple-outer-v1' };
+  Object.assign(result.observations[0].score06!.proposals[0], { x: .51 });
+  Object.assign(result.observations[0].score06!.details![0], { score: 6, range: [0,6] });
+  assert.ok(isVisionResult(result, result.sessionId));
+  const draft = createDraft(result, spec), first = draftMarks(draft)[0];
+  assert.deepEqual(first.scoreRange, [0,6]);
+  assert.equal(first.additional, undefined);
+  assert.equal(editDraft(draft, { type: 'score', id: first.id, score: 4 }, spec), draft);
+  const miss = editDraft(draft, { type: 'score', id: first.id, score: 0 }, spec);
+  assert.deepEqual(reviewShot(draftMarks(miss)[0], spec), { spot: 0, code: 'M', points: 0, point: null });
 });

@@ -33,6 +33,27 @@ Values axial(const Image &im, Point tip, Point step, int first, int last, int bo
     return out;
 }
 
+std::optional<double> lineOffset(const Image &p, int i, int radius) {
+    auto light = [&](int j) {
+        double value = maxChannel(p(i, j));
+        return radius == 140 ? 255 - value : value;
+    };
+    double best = -256, flank = 0, offset = 0;
+    for (int j = 4; j <= 44; ++j) {
+        double background = std::min(light(j - 4), light(j + 4));
+        double contrast = background - light(j);
+        if (contrast > best) {
+            best = contrast;
+            flank = background;
+            offset = .25 * j - 6;
+        }
+    }
+    if (best > 28 && flank > 100) return offset;
+    return {};
+}
+
+#include "score06_contact.inc"
+
 // Gradient-directed Hough transform. Each edge votes within 13 degrees of
 // the normal from its strongest channel. Split disjoint collinear runs.
 Segments sides(const Image &image, double unit, bool faint, Cancel cancelled) {
@@ -116,16 +137,20 @@ void rankTraces(Ranked &a) {
 Traces tapers(const Segments &lines, double unit, bool faint, Cancel cancelled) {
     Ranked sorted;
     Points axes;
-    for (auto &s : lines) axes.push_back((s[1] - s[0]) / distance(s[0], s[1]));
+    Values lengths;
+    for (auto &s : lines) {
+        lengths.push_back(cv::norm(s[1]-s[0]));
+        axes.push_back((s[1]-s[0])/lengths.back());
+    }
     for (size_t i = 0; i < lines.size(); ++i) {
         check(cancelled);
         Point p = lines[i][0], u = axes[i], v = -normal(u);
-        double length = distance(p, lines[i][1]);
+        double length = lengths[i];
         for (size_t j = i + 1; j < lines.size(); ++j) {
             if (std::abs(u.dot(axes[j])) <= (faint ? .975 : .992)) continue;
             Point a = lines[j][0] - p, b = lines[j][1] - p;
             double x = a.dot(u), y = b.dot(u), lo = std::min({0., x, y}), hi = std::max({length, x, y});
-            double common = length + distance(a, b) - (hi - lo);
+            double common = length + lengths[j] - (hi - lo);
             if (common < (faint ? 24 : 40) * unit || hi - lo <= (faint ? 28 : 42) * unit) continue;
             double slope = (b.dot(v) - a.dot(v)) / (y - x), intercept = a.dot(v) - x * slope;
             double r = (intercept + lo * slope) / 2, s = (intercept + hi * slope) / 2;
@@ -137,7 +162,8 @@ Traces tapers(const Segments &lines, double unit, bool faint, Cancel cancelled) 
             Point start = p + lo * u + r * v, end = p + hi * u + s * v;
             if (std::abs(r) < std::abs(s)) std::swap(start, end);
             sorted.push_back(
-                {common,
+                // Identical overlaps must retain Hough order across CPUs.
+                {std::nearbyint(common*1e8),
                  {start, (end - start) / distance(end, start), end, width, base, cvRound(common / unit)}});
         }
     }
@@ -314,7 +340,7 @@ void contactEvidence(const Image &im, double unit, const Trace &t, Ranked &found
                        result);
 }
 
-Traces edgeTraces(const Image &im, const Matrix &h, double unit, const Segments &lines, Cancel cancelled) {
+Traces edgeTraces(const Image &im, const Matrix &h, double unit, const Segments &lines, Cancel cancelled, Traces *partial) {
     Ranked found;
     Traces seen, chosen;
     for (auto &t : tapers(lines, unit, false, cancelled)) {
@@ -362,7 +388,11 @@ Traces edgeTraces(const Image &im, const Matrix &h, double unit, const Segments 
                     for (int j = 0; j < 11; ++j)
                         valid +=
                             std::min(maxChannel(p(j, 0)), maxChannel(p(j, 2))) - maxChannel(p(j, 1)) > 20;
-                    if (valid >= 4) contactEvidence(im, unit, t, found, true);
+                    if (valid >= 4) {
+                        auto count = found.size();
+                        contactEvidence(im, unit, t, found, true);
+                        if (partial && count == found.size()) partial->push_back(t);
+                    }
                 }
         }
     }
@@ -380,7 +410,8 @@ Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cance
     Image boosted;
     cv::convertScaleAbs(im, boosted, 3);
     auto pairs = tapers(sides(boosted, unit, true, cancelled), unit, true, cancelled);
-    Ranked found;
+    struct Response { double score, length; Trace trace; };
+    std::vector<Response> found;
     int count = 0;
     for (auto &t : pairs) {
         check(cancelled);
@@ -431,15 +462,17 @@ Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cance
         if (!best) continue;
         double r = radius(end);
         Point tip = t.tip + ((end - 46) * unit - r - .5 * unit) * u;
-        if (r > 2.25 * unit && r < 4.65 * unit && length + (end - 46) * unit >= 30 * unit &&
-            inside(im, tip) && cv::norm(project(h, tip)) * 200 <= 203)
-            found.push_back({best, {a, u, tip, r, t.base, t.support, true}});
+        // The reference ranks the strongest 50 edge responses before the
+        // physical checks. Rejected peaks must not promote weaker echoes.
+        found.push_back({best, length + (end - 46) * unit, {a, u, tip, r, t.base, t.support, true}});
     }
-    rankTraces(found);
+    std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.score > b.score; });
+    if (found.size() > 50) found.resize(50);
     Traces out;
-    for (auto &item : found) {
-        out.push_back(item.second);
-        if (out.size() == 50) break;
+    for (const auto &item : found) {
+        const auto &q = item.trace;
+        if (item.length >= 30 * unit && q.width > 2.25 * unit && q.width < 4.65 * unit &&
+            inside(im, q.tip) && cv::norm(project(h, q.tip)) * 200 <= 203) out.push_back(q);
     }
     return out;
 }
@@ -640,9 +673,10 @@ bool sharedTip(const Trace &t, const Trace &q) {
 }
 
 Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, size_t darkCount,
-              Cancel cancelled) {
+              Cancel cancelled, bool full) {
     auto lines = sides(im, unit, false, cancelled);
-    auto edges = edgeTraces(im, h, unit, lines, cancelled);
+    Traces partial;
+    auto edges = edgeTraces(im, h, unit, lines, cancelled, full ? &partial : nullptr);
     Traces chosen;
     for (size_t i = 0; i < initial.size(); ++i) {
         auto &t = initial[i];
@@ -650,6 +684,13 @@ Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, si
         bool dark = i < darkCount;
         if (q == edges.end()) {
             if (dark || (!printedBand(h, t) && (edges.empty() || visibleEnd(im, t)))) chosen.push_back(t);
+            continue;
+        }
+        // A short edge pair can run backwards from the same contact to
+        // a printed band. Its far end is not a second contact.
+        if (t.slenderCore && t.axis.dot(q->axis) < -.99 && distance(t.tip, q->origin) <= 2*t.width &&
+            (q->tip - t.origin).dot(t.axis) > 0) {
+            chosen.push_back(t);
             continue;
         }
         bool agrees = distance(t.tip, q->tip) <= (dark ? 12 : 5) * unit;
@@ -695,6 +736,12 @@ Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, si
         if (!count) chosen.push_back(t);
     }
     for (auto &t : chosen) brokenCore(im, t);
+    for (const auto &t : partial) {
+        check(cancelled);
+        if (fromBlack(im,h,unit,t) && std::none_of(chosen.begin(),chosen.end(),[&](const Trace &q) {
+                return sameLine(t,q) || distance(t.tip,q.tip)<10*unit;
+            })) chosen.push_back(t);
+    }
     return chosen;
 }
 
@@ -739,21 +786,7 @@ void divider(const Image &im, const Matrix &inverse, Hit &hit) {
         cv::BORDER_CONSTANT);
     Values sides[2];
     for (int i = 0; i < 66; ++i) {
-        auto light = [&](int j) {
-            double value = maxChannel(p(i, j));
-            return radius == 140 ? 255 - value : value;
-        };
-        double best = -256, flank = 0, offset = 0;
-        for (int j = 4; j <= 44; ++j) {
-            double background = std::min(light(j - 4), light(j + 4));
-            double contrast = background - light(j);
-            if (contrast > best) {
-                best = contrast;
-                flank = background;
-                offset = .25 * j - 6;
-            }
-        }
-        if (best > 28 && flank > 100) sides[i / 33].push_back(offset);
+        if (auto offset = lineOffset(p,i,radius)) sides[i/33].push_back(*offset);
     }
     for (auto &side : sides) {
         if (side.size() < 3) return;

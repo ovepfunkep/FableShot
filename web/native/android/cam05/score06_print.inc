@@ -15,6 +15,7 @@ struct Hit {
     double tolerance = 5;
     bool uncertain = false, nearby = false;
     double ringOffset = 0;
+    int spot = -1;
     int score() const { return grade(cv::norm(mm) - ringOffset); }
     Range range() const {
         double r = cv::norm(mm) - ringOffset;

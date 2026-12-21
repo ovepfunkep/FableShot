@@ -1,0 +1,564 @@
+"""Additional single-image evidence for --shafts. Measurements use nominal paper mm."""
+from dataclasses import dataclass
+import math
+
+import cv2 as cv
+import numpy as np
+
+from print_divider import shaft_divider, sloping_divider, white_divider
+from score import grading_radius, paper_mm, project, proposal
+from shaft_contact import refined_contact
+from shaft_guides import crossed_ends, guides, hidden_continuation
+from shaft_groups import duplicate_fit, is_vane, neighbours
+from shaft_nocks import paired_contacts, short_contacts
+
+
+_PAPER_MARGIN_MM = 32
+
+
+def _hole_on_black(image, matrix, unit, trace):
+    """A shaft seen over blue can be traced too far into smooth black ink."""
+    if not 120 < math.hypot(*paper_mm(matrix, trace.tip)) < 160:
+        return None
+    length = min(70, int(math.dist(trace.origin, trace.tip)/unit))
+    if length < 40:
+        return None
+    path = trace.tip - np.arange(length)[:, None]*unit*trace.axis
+    radii = np.linalg.norm(cv.perspectiveTransform(path[None], matrix)[0], axis=1)*200
+    if radii[20] >= radii[0]-5:
+        return None
+    normal = trace.axis[::-1]*[1, -1]
+    offsets = np.array([-3, -.5, 0, .5, 3])
+    grid = path[:, None]+offsets[:, None]*trace.width*normal
+    if np.any(grid < 0) or np.any(grid >= image.shape[1::-1]):
+        return None
+    light = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR).max(axis=2)
+    # The apparent tip and both sides have to be plain ink. A narrow
+    # reflection or dark core reaching that point is evidence to keep it.
+    ink = light[1:11]
+    if np.ptp(ink) > 15 or np.median(ink) > 85:
+        return None
+    core = np.median(light[:, 1:4], axis=1)
+    sides = light[:, [0, 4]].min(axis=1)
+    # Look for the dark puncture on the axis. Behind it we need both
+    # visible sides of the shaft, not just another puncture in the ink.
+    i = 12+np.argmin(core[12:-20])
+    body = slice(i+6, i+20)
+    if (radii[i] < 115 or core[i] > .45*np.median(ink) or
+            np.median(core[i-6:i-2])-core[i] < 20 or
+            np.median(core[body])-core[i] < 8 or
+            np.max(core[body]) > 75 or np.median(sides[body]-core[body]) < 60):
+        return None
+    return path[i].tolist()
+
+
+def _through_black(image, matrix, unit, trace):
+    """A shaft can lose its two edges at the white/black transition before it ends."""
+    if abs(math.hypot(*paper_mm(matrix, trace.tip)) - 160) > 11:
+        return None
+    t = np.arange(121)
+    axis = trace.axis
+    path = trace.tip + t[:, None] * unit * axis
+    radii = np.linalg.norm(cv.perspectiveTransform(path[None], matrix)[0], axis=1) * 200
+    if radii[14] > radii[0] - 3:
+        return None
+    normal = axis[::-1] * [1, -1]
+    across = np.linspace(-2.7, 2.7, 19) * trace.width
+    grid = path[:, None] + across[:, None] * normal
+    valid = ((grid >= 0) & (grid < image.shape[1::-1])).all(axis=(1, 2))
+    strip = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR).astype(float)
+    core = np.median(strip[:, 8:11], axis=1)
+    left = np.median(strip[:, 1:5], axis=1)
+    right = np.median(strip[:, 14:18], axis=1)
+    # There may be a lighter reflection against the black ink. Require a colour
+    # difference from both sides regardless of the sign of the intensity change.
+    contrast = np.minimum(np.linalg.norm(left - core, axis=1), np.linalg.norm(right - core, axis=1))
+    light = np.minimum(left.max(axis=1), right.max(axis=1))
+    prefix = np.r_[0., np.cumsum(np.clip((contrast - 6) / np.maximum(12, light / 3), 0, 1))]
+    ends = np.arange(20, len(t) - 15)
+    before = (prefix[ends] - prefix[ends - 17]) / 17
+    after = (prefix[ends + 15] - prefix[ends + 2]) / 13
+    continuity = (prefix[ends] - prefix[8]) / (ends - 8)
+    jump = np.linalg.norm(core[ends + 3] - core[ends - 2], axis=1)
+    quality = before - after + .7 * continuity + .4 * np.minimum(jump / 90, 1)
+    quality[(before <= .47) | (after >= .46) | (~valid[ends + 14])] = 0
+    i = quality.argmax()
+    if continuity[i] <= .65 or quality[i] <= 1.35 or jump[i] < 25:
+        return None
+    # The far rim lies one projected shaft radius beyond the contact.
+    centre = ends[i] - round(trace.width / unit)
+    return path[centre].tolist() if centre > 0 else None
+
+
+def _residual(image, matrix, radius):
+    """Find pixels dissimilar to typical ink at the same distance from the centre."""
+    c = radius + _PAPER_MARGIN_MM
+    grid = np.array([[200, 0, c], [0, 200, c], [0, 0, 1.]]) @ matrix
+    size = (2*c + 1, 2*c + 1)
+    frame = cv.warpPerspective(image, grid, size)
+    valid = cv.warpPerspective(np.ones(image.shape[:2], np.uint8), grid, size)
+    angles = np.deg2rad(np.arange(360))
+    rays = np.column_stack((np.cos(angles), np.sin(angles)))
+    polar = (c + rays[None] * np.arange(c + 1)[:, None, None]).astype(np.float32)
+    samples = cv.remap(frame, polar, None, cv.INTER_LINEAR).astype(float)
+    visible = cv.remap(valid, polar, None, cv.INTER_NEAREST) > 0
+    samples[~visible] = np.nan
+    samples[~visible.any(axis=1)] = 0
+    paper = np.nanmedian(samples, axis=1)
+    y, x = np.ogrid[-c:c+1, -c:c+1]
+    r = np.rint(np.hypot(x, y)).astype(int)
+    # Allow for local print distortion on the two sides of a ring boundary.
+    diff = np.minimum.reduce([np.linalg.norm(frame - paper[(r+j).clip(0, c)], axis=2)
+                              for j in (-2, 0, 2)])
+    mask = np.uint8((diff > 35) & (r < c) & (valid > 0)) * 255
+    return cv.medianBlur(mask, 3), (valid == 0) | (r >= c-2)
+
+
+@dataclass
+class _Stroke:
+    xy: np.ndarray
+    axis: np.ndarray  # from proposed contact towards the nock, in paper coordinates
+    span: int
+    support: int
+
+
+def _stroke(mask, clipped, a, b, spot):
+    length = math.dist(a, b)
+    axis = (b-a) / length
+    centre = (a+b) * .5
+    c = len(mask) // 2
+    t = np.arange(-2*c, 2*c+1)
+    # Refit the axis on narrow cross sections. Wide patches can be fletching,
+    # bits of the support behind the paper or a pair of overlapping arrows.
+    for attempt in (0, 1):
+        normal = axis[::-1] * [1, -1]
+        grid = centre + t[:, None, None] * axis + np.arange(-14, 15)[:, None] * normal
+        samples = cv.remap(mask, grid.astype(np.float32), None, cv.INTER_NEAREST) > 0
+        body = samples[:, 13:16].sum(axis=1) >= 2
+        left = samples[:, :15][:, ::-1].cumprod(axis=1).sum(axis=1)
+        right = samples[:, 14:].cumprod(axis=1).sum(axis=1)
+        width = left + right - 1
+        narrow = body & (width >= 3) & (width <= 13)
+        core = np.flatnonzero(narrow & (abs(t) < length/2 + 9))
+        if len(core) < 13:
+            return None
+        if not attempt:
+            slope, bias = np.polyfit(t[core], .5*(right-left)[core], 1)
+            centre += bias * normal
+            axis += slope * normal
+            axis /= np.linalg.norm(axis)
+
+    # Bridge short gaps where the shaft and background colours match.
+    indices = np.flatnonzero(body)
+    groups = np.split(indices, np.flatnonzero(np.diff(indices) > 13) + 1)
+    run = next((ii for ii in groups if len(ii) >= 20 and t[ii[0]] <= 0 <= t[ii[-1]]), None)
+    if run is None:
+        return None
+    span = int(run[-1] - run[0] + 1)
+    support = int(narrow[run].sum())
+    if support < 23 or len(run) < .73*span:
+        return None
+    ends = []
+    for seq, sign in ((run, 1), (run[::-1], -1)):
+        dense = np.flatnonzero(abs(seq[5:] - seq[:-5]) <= 7)
+        if not len(dense):
+            continue
+        j = seq[dense[0]]
+        q = grid[j, 14]
+        if np.any(q < 3) or np.any(q > 2*c-3) or clipped[round(q[1]), round(q[0])]:
+            continue
+        tip = centre - c + (t[j] + sign*2.7)*axis
+        if np.linalg.norm(tip) > c - _PAPER_MARGIN_MM + 5:
+            continue
+        ahead = samples[j + sign*np.arange(-12, -2), 10:19].mean()
+        section = j + sign*np.arange(2, 20)
+        thickness = np.median(width[section])
+        flanks = samples[section][:, [3, 5, 23, 25]].mean()
+        near = body[section].mean()
+        rear = samples[seq[-23:]][:, [4, 6, 22, 24]].mean()
+        if 2 <= thickness <= 11 and near >= .6 and ahead <= .35 and flanks <= .36:
+            ends.append((rear - flanks - ahead - thickness*.04, tip, sign*axis, near, ahead))
+    if not ends:
+        return None
+    ends.sort(key=lambda end: -end[0])
+    quality, tip, direction, near, ahead = ends[0]
+    if (len(ends) > 1 and quality - ends[1][0] <= .12) or near < .75 or ahead > .28:
+        return None
+    if spot and (len(run) < .83*span or np.linalg.norm(tip + direction*(span-3)) < (125 if spot == 120 else 105)):
+        return None
+    return _Stroke(tip, direction, span, support)
+
+
+def _verified(image, inverse, stroke, spot):
+    """Check both sides and the end on the actual photo before accepting a ridge."""
+    x, u = stroke.xy, stroke.axis
+    normal = u[::-1] * [1, -1]
+    across = np.array([-10, -7, -1, 0, 1, 7, 10])
+    path = x + np.arange(-12, min(110, stroke.span-3))[:, None] * u
+    grid = cv.perspectiveTransform((path[:, None] + across[:, None]*normal) / 200, inverse)
+    if not ((grid[:13, 3] >= 0) & (grid[:13, 3] < image.shape[1::-1])).all():
+        return False
+    strip = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR,
+                     borderMode=cv.BORDER_REPLICATE).astype(float)
+    core = strip[:, 2:5].mean(axis=1)
+    left, right = strip[:, :2].mean(axis=1), strip[:, 5:].mean(axis=1)
+    paper = (left + right) * .5
+    difference = np.minimum(np.linalg.norm(core-left, axis=1), np.linalg.norm(core-right, axis=1))
+    jump = np.linalg.norm(core[:10].mean(axis=0) - core[12:22].mean(axis=0))
+    darkness = np.median(paper[12:].max(axis=1) - core[12:].max(axis=1))
+    contrast = np.median(difference[12:])
+    near = np.median(difference[12:28])
+    if spot:
+        return min(contrast, near) >= 45 and jump >= 30 and darkness >= 35
+    # Short segments require a clear paper-side edge. Reject printed arcs,
+    # rough texture, and an apparent end with another stripe just behind it.
+    if stroke.support < 32 or (stroke.support < 42 and near < 90):
+        return False
+    radii = np.linalg.norm(x + np.arange(stroke.span)[:, None]*u, axis=1)
+    circular = np.mean(abs(radii - np.median(radii)) < 9)
+    front = np.linalg.norm(strip[:9, 3] - paper[:9], axis=1).mean()
+    jitter = np.median(np.linalg.norm(np.diff(core[12:], axis=0), axis=1))
+    return (jump >= 42 and contrast >= 45 and darkness >= 25 and circular <= .55 and
+            front <= 85 and jitter <= 11 and (near >= 45 or darkness >= 35))
+
+
+def _strokes(image, matrix, spot, margin):
+    radius = (120 if spot == 120 else 100) if spot else 200
+    mask, clipped = _residual(image, matrix, radius)
+    distance = cv.distanceTransform(mask, cv.DIST_L2, 5)
+    peaks = (distance >= 1.4) & (distance == cv.dilate(distance, np.ones((3, 3), np.uint8)))
+    lines = cv.HoughLinesP(peaks.astype(np.uint8), 1, np.pi/360, 10, minLineLength=17, maxLineGap=14)
+    if lines is None:
+        return []
+    inverse = np.linalg.inv(matrix)
+    verified = []
+    for a, b in sorted(lines.reshape(-1, 2, 2), key=lambda line: -math.dist(*line))[:100]:
+        stroke = _stroke(mask, clipped, a, b, spot)
+        if stroke is not None and np.linalg.norm(stroke.xy) <= radius+margin and _verified(image, inverse, stroke, spot):
+            verified.append(stroke)
+    return sorted(verified, key=lambda item: -item.support)
+
+
+def _propose(image, matrix, pt, note):
+    offset, tolerance = shaft_divider(image, matrix, paper_mm(matrix, pt), 5.)
+    mark = proposal(matrix, pt, note, uncertainty=tolerance, ring_offset=offset)
+    return dict(mark, scoreAmbiguous=mark['range'][0] != mark['range'][1], reason='shaft',
+                uncertaintyMm=tolerance, positionUncertain=True)
+
+
+def _apply_offset(matrix, mark, offset):
+    # Moving the local grading boundary must not move the measured centre.
+    if offset:
+        mark.update(proposal(matrix, mark['pt'], mark['note'],
+                             uncertainty=mark['uncertaintyMm'], ring_offset=offset))
+        mark['scoreAmbiguous'] = mark['range'][0] != mark['range'][1]
+
+
+def _resolved_contact(image, matrix, unit, trace, marks, index):
+    pt = refined_contact(image, trace, unit)
+    if (pt is not None and math.hypot(*paper_mm(matrix, pt)) <= 200 and
+            all(j == index or math.dist(q['pt'], pt) > 2*trace.width for j, q in enumerate(marks))):
+        trace.tip = pt
+        trace.uncertain = True
+        marks[index] = _propose(image, matrix, pt.tolist(), 'Уточнённый конец древка')
+        return
+    mark = marks[index]
+    # Keep any earlier measured shift. A weak second arc or an uncertain
+    # endpoint already requires a wider range, so do not regrade it.
+    if not mark.get('ringOffsetMm') and mark.get('uncertaintyMm', 5) <= 3.5:
+        _apply_offset(matrix, mark, sloping_divider(image, matrix, mark['xy']))
+
+
+def _merge(marks, origins, stroke, image, matrix, inverse):
+    # The new check only supplements resolved contacts. When the old trace
+    # points in reverse, the ridge must also extend past its apparent tip.
+    if any(math.dist(q['xy'], stroke.xy) < 20 for q in marks):
+        return
+    replace = None
+    normal = stroke.axis[::-1] * [1, -1]
+    for i, (q, origin) in enumerate(zip(marks, origins)):
+        delta = np.array(q['xy']) - stroke.xy
+        along, across = delta @ stroke.axis, abs(delta @ normal)
+        if origin is None:
+            continue
+        v = origin - q['xy']
+        cosine = v @ stroke.axis / max(1e-8, np.linalg.norm(v))
+        if across < 8 and abs(cosine) > .95 and -100 < along < stroke.span + 36:
+            if (cosine < -.97 and np.linalg.norm(origin-stroke.xy) < 14 and
+                    25 < along < stroke.span - 20 and replace is None):
+                replace = i
+            else:
+                return
+        elif 20 < along < stroke.span + 10 and across < 5:
+            # Crossing: the new stroke may have joined two unrelated parts.
+            return
+    pt = project(inverse, stroke.xy / 200)
+    mark = _propose(image, matrix, pt, 'Конец древка на фоне печати')
+    if replace is None:
+        marks.append(mark)
+        origins.append(stroke.xy + stroke.span * stroke.axis)
+    else:
+        marks[replace] = mark
+        origins[replace] = stroke.xy + stroke.span * stroke.axis
+
+
+def _fragment_pair(marks, starts, guide, unit):
+    """Two apparent contacts on the same pair of edges, split by vanes."""
+    axis = guide.axis
+    normal = axis[::-1]*[1, -1]
+    span = math.dist(guide.origin, guide.tip)/unit
+    pieces = []
+    for i, (q, start) in enumerate(zip(marks, starts)):
+        delta = (guide.tip-q['pt'])/unit
+        if abs(delta @ normal) > 3 or not -3 < delta @ axis < span-12:
+            continue
+        v = q['pt']-start
+        cosine = v @ axis / max(1e-8, np.linalg.norm(v))
+        if abs(cosine) > .98:
+            pieces.append((delta @ axis, i, cosine))
+    if len(pieces) != 2:
+        return None
+    (front, i, face), (back, j, rear) = sorted(pieces)
+    # Two short fits may point away from a single break in the middle.
+    # Only collapse them if the measured dark centre covers both fits
+    # without a gap and continues all the way to a white-paper contact.
+    if (guide.dark_span and face > 0 and rear < 0 and front > 20 and
+            math.dist(starts[i], starts[j]) < 10*unit and
+            all(abs((guide.tip-start) @ normal) < 6*unit and
+                front < (guide.tip-start) @ axis/unit < back for start in (starts[i], starts[j]))):
+        return i, j, True
+    if rear < 0 or back-front < 20 or not marks[j].get('positionUncertain'):
+        return None
+    # The front segment reaches the measured contact, either directly or
+    # in reverse. The earlier apparent end is inside that same shaft.
+    if face < 0:
+        if math.dist(starts[i], guide.tip) < 6*unit:
+            return i, j, True
+    elif (front <= 20 and marks[i].get('positionUncertain') and
+          abs((guide.tip-starts[i]) @ normal) < 4*unit and
+          (guide.tip-starts[i]) @ axis > (back+12)*unit):
+        return i, j, False
+    return None
+
+
+def _merge_guide(marks, origins, guide, image, matrix, unit, inverse):
+    axis, pt = guide.axis, guide.tip
+    normal = axis[::-1]*[1, -1]
+    starts = [np.array(project(inverse, origin/200)) for origin in origins]
+    pair = _fragment_pair(marks, starts, guide, unit)
+    if pair:
+        i, j, reverse = pair
+        if reverse:
+            marks[i] = _propose(image, matrix, pt.tolist(), 'Парные края древка')
+        origins[i] = np.array(paper_mm(matrix, guide.origin))
+        del marks[j], origins[j]
+        return
+    replace = None
+    for i, (q, start) in enumerate(zip(marks, starts)):
+        delta = (pt-q['pt'])/unit
+        if np.linalg.norm(delta) < 16:
+            return
+        previous = q['pt'] - start
+        direction = previous / max(1e-8, np.linalg.norm(previous))
+        cosine = direction @ axis
+        if abs(cosine) < .97:
+            continue
+        # Test both finite segments. Two separate arrows can line up on
+        # opposite sides of the target without overlapping at all.
+        along = delta @ axis
+        rear = along + previous @ axis/unit
+        if max(along, rear) < -8 or min(along, rear) > math.dist(guide.origin, pt)/unit+8:
+            continue
+        across = direction[::-1]*[1, -1]
+        if (abs(delta @ normal) > 8 and
+                max(abs(delta @ across), abs((guide.origin-q['pt']) @ across)/unit) > 8):
+            continue
+        # A shorter view of an existing shaft is no new hit. Only extend
+        # a trace across the black band, or over a long, verified segment.
+        if (cosine < 0 or along < 16 or replace is not None or
+                (math.hypot(*q['xy']) < 145 and along < 45)):
+            return
+        replace = i
+    mark = _propose(image, matrix, pt.tolist(), 'Парные края древка')
+    start = np.array(paper_mm(matrix, guide.origin))
+    if replace is None:
+        marks.append(mark)
+        origins.append(start)
+    else:
+        marks[replace], origins[replace] = mark, start
+
+
+def _reverse_fragment(short, long):
+    """Is a weak reverse end hidden inside the body of a better-resolved shaft?"""
+    if not short.uncertain or short.support >= long.support or short.axis @ long.axis > -.98:
+        return False
+    # A crossing has a separate edge. Here the apparent tip must be inside
+    # the long shaft, and the two silhouettes must overlap up to the midpoint.
+    section = np.array([short.origin, (short.origin + short.tip) / 2, short.tip]) - long.origin
+    along = section @ long.axis
+    length = math.dist(long.origin, long.tip)
+    if not (long.base < along[2] < along[0] <= length):
+        return False
+    across = abs(section @ (long.axis[::-1] * [1, -1]))
+    radii = long.base + (long.width - long.base) * along / length
+    return (across[2] < radii[2] and
+            across[1] < radii[1] + (short.base + short.width) / 2)
+
+
+def _false_branch(image, short, long):
+    """A tapered fit can run along a shadow and end on a real dark tip."""
+    if (not short.uncertain or short.base < 3*short.width or short.support >= long.support
+            or short.axis @ long.axis < .95 or math.dist(short.tip, long.tip) > 3*long.width):
+        return False
+    # Require the entering shaft to be dark and the supposed branch to be
+    # mostly bright paper, with no second dark core before the shared end.
+    def light(trace):
+        path = trace.origin + (trace.tip-trace.origin)*np.linspace(.15, .85, 15)[:, None]
+        return cv.remap(image, path[None].astype(np.float32), None, cv.INTER_LINEAR,
+                        borderMode=cv.BORDER_REPLICATE)[0].max(axis=1)
+
+    a, b = light(short), light(long)
+    return np.median(b) < 50 and np.median(a[:8]) > 120 and np.median(a[-4:]) < 55
+
+
+def _black_arc(image, matrix, trace):
+    """Reject a short chord on the black band with the paper edge intact."""
+    if not trace.uncertain or trace.base < 2*trace.width:
+        return False
+    axis = np.linspace(trace.origin, trace.tip, 17)
+    xy = cv.perspectiveTransform(axis[None], matrix)[0]*200
+    r = np.linalg.norm(xy, axis=1)
+    if r.min() < 150 or r.max() > 162 or math.dist(*xy[[0, -1]]) < 40:
+        return False
+    # The radial profiles must show uniform black ink on the inside and
+    # uninterrupted white beyond it. An arrow covering the edge breaks this.
+    radii = np.array([152., 154., 156., 158., 162., 164., 166.])
+    points = (xy/r[:, None])[:, None]*radii[None, :, None]/200
+    grid = cv.perspectiveTransform(points, np.linalg.inv(matrix))
+    light = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR).max(axis=2)
+    # Allow local colour changes at the ends. Demand the white strip
+    # along the whole arc, including the apparent contact itself.
+    ink = light[2:-2, :4]
+    return (np.mean((ink.max(axis=1) < 75) & (np.ptp(ink, axis=1) < 25)) >= .8 and
+            np.mean(light[:, 4:].min(axis=1) > 120) >= .9)
+
+
+def _joins_trace(trace, pt, other):
+    # A crossing can split the same arrow into two consecutive traces.
+    # Only join when the measured extension reaches the other start and
+    # its far end still lies inside the extrapolated width.
+    if not other.uncertain or trace.axis @ other.axis < .99:
+        return False
+    normal = trace.axis[::-1]*[1, -1]
+    return (math.dist(pt, other.origin) < trace.width + other.base and
+            abs((other.tip-trace.tip) @ normal) < trace.width + other.width)
+
+
+def _occluded_contacts(image, matrix, unit, marks, origins, traces, fragments):
+    for i, trace in enumerate(traces):
+        if math.dist(marks[i]['pt'], trace.tip) > unit:
+            continue
+        inside = np.linalg.norm(origins[i]) < 200
+        if inside:
+            ends = crossed_ends(trace, traces, fragments, unit)
+            if ends is None:
+                continue
+            tip, contact, start = ends
+            if (math.hypot(*paper_mm(matrix, start)) <= math.hypot(*paper_mm(matrix, contact))+40
+                    or math.hypot(*paper_mm(matrix, tip)) >= math.hypot(*marks[i]['xy'])
+                    or any(math.dist(q['pt'], contact) < 14*unit for q in marks)):
+                continue
+        else:
+            tip = hidden_continuation(image, trace, fragments, unit)
+            if tip is None:
+                continue
+        if any(j != i and math.dist(tip, q['pt']) < 14*unit for j, q in enumerate(marks)):
+            continue
+        if inside:
+            origins[i] = np.array(marks[i]['xy'])
+            marks.append(_propose(image, matrix, contact.tolist(), 'Пересечение древков'))
+            origins.append(np.array(paper_mm(matrix, start)))
+        marks[i] = _propose(image, matrix, tip.tolist(), 'Конец частично закрытого древка')
+
+
+def inspect_contacts(image, matrix, unit, marks, traces, *, spot=False, margin=3):
+    """Recheck contacts before consulting any scores, expected counts or annotations."""
+    origins = [np.array(paper_mm(matrix, trace.origin)) for trace in traces]
+    radius = (120 if spot == 120 else 100) if spot else 200
+    entering = [t for t, origin in zip(traces, origins) if np.linalg.norm(origin) > radius]
+    # A painted band can be traced in reverse, entirely inside the face.
+    # Keep independently entering shafts even when they almost coincide.
+    for i in reversed(range(len(traces))):
+        if not spot and any(duplicate_fit(traces[i], other) or is_vane(image, unit, traces[i], other)
+                            for other in traces):
+            del marks[i], origins[i], traces[i]
+        elif (np.linalg.norm(origins[i]) < radius and
+                any(_reverse_fragment(traces[i], other) or _false_branch(image, traces[i], other)
+                    for other in entering)):
+            del marks[i], origins[i], traces[i]
+    if not spot:
+        for i in reversed(range(len(traces))):
+            trace = traces[i]
+            if unit >= 2:
+                _resolved_contact(image, matrix, unit, trace, marks, i)
+            elif _black_arc(image, matrix, trace):
+                del marks[i], origins[i], traces[i]
+                continue
+            pt = _through_black(image, matrix, unit, trace)
+            if pt is None:
+                pt = _hole_on_black(image, matrix, unit, trace)
+                if pt is not None and all(j == i or math.dist(q['pt'], pt) > 10*unit
+                                          for j, q in enumerate(marks)):
+                    marks[i] = _propose(image, matrix, pt, 'Прокол у чёрного кольца')
+                continue
+            if any(j != i and _joins_trace(trace, pt, other) for j, other in enumerate(traces)):
+                del marks[i], origins[i], traces[i]
+                continue
+            xy = paper_mm(matrix, pt)
+            if all(j == i or math.dist(q['xy'], xy) > 10 for j, q in enumerate(marks)):
+                marks[i] = _propose(image, matrix, pt, 'Продолжение древка на чёрном кольце')
+    # Reflection-based detection normally resolves a shaft at 2 px/mm.
+    # A spot can have a very short segment between the frame and the impact.
+    if spot or unit < 2:
+        inverse = np.linalg.inv(matrix)
+        if not spot:
+            entering_guides, fragments = guides(image, matrix, unit, traces)
+            _occluded_contacts(image, matrix, unit, marks, origins, traces, fragments)
+            # A dark tip ending on white has a measured edge. The ink
+            # residual alone can extend it up to the nearby black ring.
+            for guide in entering_guides:
+                if guide.dark_span:
+                    _merge_guide(marks, origins, guide, image, matrix, unit, inverse)
+        for stroke in _strokes(image, matrix, spot, margin):
+            _merge(marks, origins, stroke, image, matrix, inverse)
+        if not spot:
+            for guide in entering_guides:
+                if not guide.dark_span:
+                    _merge_guide(marks, origins, guide, image, matrix, unit, inverse)
+            if marks:
+                for pt in paired_contacts(image, matrix, unit, traces):
+                    if all(math.dist(pt, q['pt']) > 12*unit for q in marks):
+                        marks.append(_propose(image, matrix, pt.tolist(), 'Древко со светлым хвостовиком'))
+            else:
+                for _, pt in short_contacts(image, matrix, unit):
+                    if math.hypot(*paper_mm(matrix, pt)) <= 203:
+                        marks.append(_propose(image, matrix, pt.tolist(), 'Древко со стороны хвостовика'))
+            for q in marks:
+                if q.get('ringOffsetMm') or abs(grading_radius(q)-183) > 6:
+                    continue
+                _apply_offset(matrix, q, white_divider(image, matrix, q['xy']))
+    if not spot:
+        for tip in neighbours(image, matrix, unit, traces):
+            xy = paper_mm(matrix, tip)
+            if (math.hypot(*xy) <= 200+margin and all(math.dist(xy, q['xy']) >= 4.5 for q in marks)):
+                marks.append(_propose(image, matrix, tip.tolist(), 'Соседнее древко в группе'))
+    if spot:
+        # Only printed zones exist on the cropped face. Do not infer
+        # misses from missing arrows. A marginal contact needs a manual check.
+        marks = [q for q in marks if grading_radius(q) <= radius+margin]
+        floor = 11-radius//20
+        for q in marks:
+            if q['range'][0] < floor <= q['range'][1]:
+                q['range'][0] = floor
+                q.update(checkOutside=True, positionUncertain=True, scoreAmbiguous=q['range'][1] != floor)
+    return marks

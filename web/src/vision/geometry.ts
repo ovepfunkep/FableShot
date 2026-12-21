@@ -1,4 +1,5 @@
-import type { Point } from '../target.ts';
+import { spotPoint, targetInput } from '../target.ts';
+import type { Point, TargetSpot } from '../target.ts';
 import type { FrameGeometry, Homography } from './contracts.ts';
 
 type Size = { width: number; height: number };
@@ -63,12 +64,26 @@ export function previewToPaper(frame: FrameGeometry, rect: Rect, position: Point
     x: crop.x + x * crop.width / rect.width,
     y: crop.y + y * crop.height / rect.height,
   });
-  return project(frame.originalToPaper, original);
+  if (!frame.spotMatrices) return project(frame.originalToPaper, original);
+  let nearest: Point | null = null, distance = Infinity;
+  frame.spotMatrices.forEach((matrix, index) => {
+    const local = project(matrix, original);
+    if (!local) return;
+    const d = Math.hypot(local.x, local.y);
+    if (d >= distance) return;
+    const global = spotPoint(local, index as TargetSpot);
+    if (targetInput(global, { vertical: true }).spot !== index) return;
+    nearest = global;
+    distance = d;
+  });
+  return nearest;
 }
 
 export function paperToPreview(frame: FrameGeometry, rect: Rect, point: Point): Point | null {
-  const matrix = frame.originalToPaper && inverse(frame.originalToPaper);
-  const original = matrix && project(matrix, point);
+  const local = frame.spotMatrices ? targetInput(point, { vertical: true }) : { point };
+  const transform = frame.spotMatrices?.[local.spot ?? 1] ?? frame.originalToPaper;
+  const matrix = transform && inverse(transform);
+  const original = matrix && project(matrix, local.point);
   if (!original || rect.width <= 0 || rect.height <= 0) return null;
   return originalToPreview(frame, rect, original);
 }

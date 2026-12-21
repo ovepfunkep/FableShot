@@ -1,4 +1,4 @@
-import { isOnTargetInput, markTargetPoint, scorePoint } from '../target.ts';
+import { getTargetProfile, isOnTargetInput, markTargetPoint, scorePoint, spotPoint, targetInput } from '../target.ts';
 import type { Point, Shot, TargetSpec } from '../target.ts';
 import { supportsScore06Profile } from './contracts.ts';
 import type { Cam05ScoreRange, FrameObservation, PaperRegion, Track, VisionResult } from './contracts.ts';
@@ -20,6 +20,8 @@ export type DraftMark = {
   additional?: true;
   positionUncertain?: true;
   confirmedScore?: number;
+  checkX?: true;
+  confirmedX?: boolean;
   reviewOrigin?: 'photo' | 'target' | 'miss';
   miss: boolean;
   number?: number;
@@ -56,15 +58,25 @@ export function rejectedPredictions(draft: ReviewDraft): RejectedPrediction[] {
 
 export function reviewShot(mark: DraftMark, spec: TargetSpec): Shot | null {
   if (mark.requiresConfirmation && mark.state !== 'confirmed') return null;
-  const geometric = mark.miss ? { point: null, points: 0, code: 'M' } : mark.point && markTargetPoint(mark.point, spec);
+  const local = mark.point && targetInput(mark.point, getTargetProfile(spec.profileId)!);
+  const geometric = mark.miss ? { point: null, points: 0, code: 'M' } : local && markTargetPoint(local.point, spec);
   if (!geometric) return null;
-  const chosen = mark.confirmedScore ?? (mark.ringOffsetMm && mark.point
-    ? scorePoint({ x: paperRadius(mark.point, mark.ringOffsetMm), y: 0 }, spec).points : undefined);
-  if (chosen !== undefined && (!mark.scoreRange || !Number.isInteger(chosen) || chosen < mark.scoreRange[0] || chosen > mark.scoreRange[1])) return null;
-  const shot = chosen === undefined || chosen === geometric.points ? geometric : chosen === 0
-    ? { point: null, points: 0, code: 'M' }
-    : geometric.point ? { point: geometric.point, points: chosen, code: String(chosen) } : null;
-  return shot && (mark.number === undefined ? shot : { ...shot, physicalArrowNumber: mark.number });
+  const measured = local && mark.ringOffsetMm
+    ? scorePoint({ x: paperRadius(local.point, mark.ringOffsetMm), y: 0 }, spec) : geometric;
+  const chosen = mark.confirmedScore ?? measured.points;
+  if (mark.confirmedScore !== undefined && (!mark.scoreRange || !Number.isInteger(chosen) ||
+      chosen < mark.scoreRange[0] || chosen > mark.scoreRange[1])) return null;
+  const code = chosen === 0 ? 'M' : chosen === 10 && (mark.confirmedX ?? (measured.code === 'X')) ? 'X' : String(chosen);
+  if (chosen && (!local || !geometric.point || !getTargetProfile(spec.profileId)?.zones.some(zone => zone.code === code))) return null;
+  const shot: Shot = { points: chosen, code, point: chosen && local ? local.point : null };
+  if (local?.spot !== undefined) shot.spot = local.spot;
+  if (!chosen && local && !geometric.points) shot.missPoint = local.point;
+  if (mark.number !== undefined) shot.physicalArrowNumber = mark.number;
+  return shot;
+}
+
+export function localPoint(point: Point, spec: TargetSpec) {
+  return targetInput(point, getTargetProfile(spec.profileId)!).point;
 }
 
 // A local colour boundary can move on torn paper. The marker stays on the
@@ -74,7 +86,7 @@ function paperRadius(point: Point, ringOffsetMm: number) {
 }
 
 export function paperScoreRange(point: Point, spec: TargetSpec, uncertaintyMm = 5, ringOffsetMm = 0): readonly [number, number] {
-  const radius = paperRadius(point, ringOffsetMm);
+  const radius = paperRadius(localPoint(point, spec), ringOffsetMm);
   const delta = uncertaintyMm / 200;
   return [scorePoint({ x: radius + delta, y: 0 }, spec).points,
     scorePoint({ x: Math.max(0, radius - delta), y: 0 }, spec).points];
@@ -85,7 +97,8 @@ export function needsReview(mark: DraftMark, spec: TargetSpec): boolean {
   if (!shot) return true;
   if (mark.state === 'confirmed') return false;
   if (shot.points === 0 || mark.state !== 'stable' || !mark.point || mark.uncertaintyRadius === null) return true;
-  const distance = Math.hypot(mark.point.x, mark.point.y);
+  const local = localPoint(mark.point, spec);
+  const distance = Math.hypot(local.x, local.y);
   const radius = mark.region?.reduce((radius, point) =>
     Math.max(radius, Math.hypot(point.x - mark.point!.x, point.y - mark.point!.y)), mark.uncertaintyRadius) ?? mark.uncertaintyRadius;
   const minimum = Math.max(0, distance - radius);
@@ -128,18 +141,29 @@ export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSess
   const proposals = new Map<string, DraftMark>(entries);
   for (const { frameId, observation } of frames) {
     if (!observation.score06 || !supportsScore06Profile(spec)) continue;
-    observation.score06.proposals.forEach((point, index) => {
+    const profile = getTargetProfile(spec.profileId)!;
+    const layout = observation.score06.registration;
+    const expected = profile.vertical ? 'triple' : profile.zones.at(-1)!.outerRadius === .5 ? 'spot' :
+      profile.zones.at(-1)!.outerRadius === .6 ? 'six' : 'full';
+    if ((layout === 'spot' || layout === 'six' || layout === 'triple' ? layout : 'full') !== expected) continue;
+    observation.score06.proposals.forEach((local, index) => {
       const id = machineId(`${sessionId}/${frameId}/paper-${index}`);
-      const valid = isOnTargetInput(point, spec);
       const detail = observation.score06!.details?.[index];
+      const point = spotPoint(local, detail?.spot);
+      const valid = isOnTargetInput(local, spec) && targetInput(point, profile).spot === detail?.spot;
+      const radius = paperRadius(local, detail?.ringOffsetMm ?? 0);
+      const delta = (detail?.uncertaintyMm ?? 5) / 200;
+      const checkX = scorePoint({ x: Math.max(0, radius - delta), y: 0 }, spec).code === 'X' &&
+        scorePoint({ x: radius + delta, y: 0 }, spec).code !== 'X';
       const scoreRange = observation.score06!.scoreRanges?.[index] ??
         paperScoreRange(point, spec, detail?.uncertaintyMm, detail?.ringOffsetMm);
-      // Even definite scores only enter the local draft; final save is still explicit.
-      const extra = scoreRange[0] === 0 && scoreRange[1] > 1;
-      const certain = !detail?.positionUncertain && valid && !!markTargetPoint(point, spec)?.point && scoreRange[0] === scoreRange[1] && scoreRange[0] > 0;
+      // Definite scores may be committed only after the session-level review guards pass.
+      const extra = !!observation.score06!.scoreRanges && scoreRange[0] === 0 && scoreRange[1] > 1;
+      const certain = !checkX && !detail?.positionUncertain && valid && !!markTargetPoint(local, spec)?.point && scoreRange[0] === scoreRange[1] && scoreRange[0] > 0;
       proposals.set(id, { id, point: valid ? point : null,
         frame: { sessionId, frameId }, region: null,
         uncertaintyRadius: detail ? detail.uncertaintyMm / 200 : observation.calibration.uncertaintyRadius,
+        ...(checkX && { checkX: true as const }),
         ...(detail?.positionUncertain && { positionUncertain: true as const }),
         ...(detail?.ringOffsetMm && { ringOffsetMm: detail.ringOffsetMm }),
         state: certain ? 'confirmed' : 'provisional', requiresConfirmation: true, miss: false, scoreRange: extra ? [scoreRange[1], scoreRange[1]] : scoreRange,
@@ -165,7 +189,7 @@ export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSess
 export type ReviewAction =
   | { type: 'select'; id: string }
   | { type: 'confirm' | 'delete' | 'miss'; id: string }
-  | { type: 'score'; id: string; score: number }
+  | { type: 'score'; id: string; score: number; x?: boolean }
   | { type: 'move'; id: string; point: Point; frame?: FrameReference; origin?: 'photo' | 'target' }
   | { type: 'number'; id: string; value: number | undefined }
   | { type: 'reorder'; id: string; direction: -1 | 1 }
@@ -207,26 +231,28 @@ export function editDraft(draft: ReviewDraft, action: ReviewAction, spec: Target
   const original = marks.find(mark => mark.id === id);
   let mark: DraftMark;
   if (adding) {
-    if (action.point && !markTargetPoint(action.point, spec)) return draft;
+    if (action.point && !markTargetPoint(localPoint(action.point, spec), spec)) return draft;
     mark = { id, point: action.point, region: null, uncertaintyRadius: null, frame: action.frame,
       state: 'confirmed', miss: action.point === null, reviewOrigin: action.point === null ? 'miss' : action.frame ? 'photo' : 'target' };
   } else {
     if (!original) return draft;
     mark = original;
     if (action.type === 'move') {
-      if (!markTargetPoint(action.point, spec)) return draft;
-      mark = { ...mark, point: action.point, miss: false, state: 'confirmed', frame: action.frame ?? mark.frame, reviewOrigin: action.origin ?? (action.frame ? 'photo' : 'target'), scoreRange: undefined, confirmedScore: undefined, additional: undefined, positionUncertain: undefined, ringOffsetMm: undefined };
+      if (!markTargetPoint(localPoint(action.point, spec), spec)) return draft;
+      mark = { ...mark, point: action.point, miss: false, state: 'confirmed', frame: action.frame ?? mark.frame, reviewOrigin: action.origin ?? (action.frame ? 'photo' : 'target'), scoreRange: undefined, confirmedScore: undefined, confirmedX: undefined, checkX: undefined, additional: undefined, positionUncertain: undefined, ringOffsetMm: undefined };
     }
-    if (action.type === 'miss') mark = { ...mark, point: null, miss: true, state: 'confirmed', reviewOrigin: 'miss', scoreRange: undefined, confirmedScore: undefined, additional: undefined, positionUncertain: undefined, ringOffsetMm: undefined };
+    if (action.type === 'miss') mark = { ...mark, point: null, miss: true, state: 'confirmed', reviewOrigin: 'miss', scoreRange: undefined, confirmedScore: undefined, confirmedX: undefined, checkX: undefined, additional: undefined, positionUncertain: undefined, ringOffsetMm: undefined };
     if (action.type === 'confirm') {
-      if (!mark.miss && !(mark.point && isOnTargetInput(mark.point, spec))) return draft;
-      if (mark.scoreRange && mark.scoreRange[0] !== mark.scoreRange[1] && mark.state !== 'confirmed') return draft;
+      if (!mark.miss && !(mark.point && isOnTargetInput(localPoint(mark.point, spec), spec))) return draft;
+      if ((mark.checkX || mark.scoreRange && mark.scoreRange[0] !== mark.scoreRange[1]) && mark.state !== 'confirmed') return draft;
       mark = { ...mark, state: 'confirmed', ...(mark.additional && mark.scoreRange ? { confirmedScore: mark.scoreRange[0] } : {}) };
     }
     if (action.type === 'score') {
-      if (!mark.point || mark.additional || !mark.scoreRange || !Number.isInteger(action.score) ||
+      if (!mark.point || (action.score > 0 && !markTargetPoint(localPoint(mark.point, spec), spec)?.point) || mark.additional || !mark.scoreRange || !Number.isInteger(action.score) ||
+          (action.x && (!mark.checkX || action.score !== 10)) ||
+          (action.score !== 0 && !getTargetProfile(spec.profileId)?.zones.some(zone => zone.points === action.score)) ||
           action.score < mark.scoreRange[0] || action.score > mark.scoreRange[1]) return draft;
-      mark = { ...mark, state: 'confirmed', confirmedScore: action.score };
+      mark = { ...mark, state: 'confirmed', confirmedScore: action.score, ...(mark.checkX && { confirmedX: !!action.x }) };
     }
     if (action.type === 'number') {
       if (action.value !== undefined && marks.some(other => other.id !== id && other.number === action.value)) return draft;

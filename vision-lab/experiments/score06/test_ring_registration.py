@@ -21,6 +21,18 @@ class RegisterRings(unittest.TestCase):
         self.assertAlmostEqual(np.linalg.norm(matrix[:2, :2] @ [200, 0]), .5, delta=.01)
         self.assertIsNone(register_alternate(np.hstack((image, image)))[0])
 
+    def test_complete_spot_can_ignore_only_a_neighbour_with_clipped_gold(self):
+        image, _ = printed_face()
+        y, x = np.ogrid[-450:450, -450:450]
+        image[x*x + y*y > 200**2] = 236
+        strip = image[210:690, 210:690]
+        for frame, center in ((np.vstack((strip, strip[:280])), 240),
+                              (np.vstack((strip[-280:], strip)), 520)):
+            matrix, spot = register_alternate(frame)
+            self.assertTrue(spot)
+            self.assertLess(np.linalg.norm((matrix @ [240, center, 1])[:2]), .01)
+        self.assertIsNone(register_alternate(np.vstack((strip, strip[:380])))[0])
+
     def assert_radial_accuracy(self, image, truth):
         fitted = register_rings(image)
         self.assertIsNotNone(fitted)

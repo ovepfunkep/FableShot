@@ -4,7 +4,7 @@ struct Trace {
     Point origin, axis, tip;
     double width, base; // half-width at paper and camera end, in raster pixels
     int support;
-    bool uncertain = false, shadow = false;
+    bool uncertain = false, shadow = false, slenderCore = false;
 };
 using Traces = std::vector<Trace>;
 using Strip = cv::Mat_<cv::Vec2f>;
@@ -127,6 +127,7 @@ double contact(const std::vector<double> &c, int k, double r, bool &uncertain) {
     return c[k + 3] < c[k] ? 2 * k : 2 * (k + 2) - 1.15 * r;
 }
 
+constexpr int firstEdgeRadius = 5;
 std::optional<Trace> darkTrace(const Mask &light, Point origin, Point axis, int length) {
     Strip map((length + 1) / 2, 71);
     for (int i = 0; i < map.rows; ++i) {
@@ -157,7 +158,7 @@ std::optional<Trace> darkTrace(const Mask &light, Point origin, Point axis, int 
         for (int j = 0; j < 2; ++j) {
             int sign = j ? -1 : 1;
             Edge &e = edges[i][j];
-            for (int r = 5; r <= 28; ++r) {
+            for (int r = firstEdgeRadius; r <= 28; ++r) {
                 int rise = strip(i,35 + sign * (r + 3)) - strip(i,35 + sign * (r - 3));
                 if (rise > e.rise) e = {r, rise};
             }
@@ -180,15 +181,54 @@ std::optional<Trace> darkTrace(const Mask &light, Point origin, Point axis, int 
         for (int j = i - 3; j <= std::min(end, i + 3); ++j)
             for (auto edge : edges[j]) votes += edge.rise > 13 && std::abs(edge.radius - line.at(j)) < 3;
         if (votes < 6) continue;
-        bool uncertain = false, shadow = false;
+        bool uncertain = false;
         double d = contact(centre, k, r, uncertain);
         return Trace{origin, axis, origin + axis * d, r, line.intercept, int(pairs.size()), uncertain};
     }
     return {};
 }
 
+// Narrow dark shafts can cross a black annulus without a visible pair of
+// edges there. Require a persistent end and two flanks on most of the path.
+std::optional<Trace> slender(const Mask &light, Point origin, Point dir, int length, double radius) {
+    radius = std::max(1., radius);
+    const double offsets[] = {-2.8,-1.8,-.4,0,.4,1.8,2.8};
+    Strip map(length, 7);
+    for (int i = 0; i < length; ++i)
+        for (int j = 0; j < 7; ++j) {
+            Point p = origin + dir * i + normal(dir) * (radius * offsets[j]);
+            map(i,j) = {float(p.x), float(p.y)};
+        }
+    Mask strip;
+    cv::remap(light, strip, map, {}, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+    auto core = [&](int i) { return std::min({strip(i,2),strip(i,3),strip(i,4)}); };
+    int end = 0;
+    while (end + 3 < length && std::min({core(end),core(end+1),core(end+2),core(end+3)}) <= 100) ++end;
+    if (end < std::max(55.,24*radius) || end + 6 >= length) return {};
+    int support = 0, near = 0, jump = 0;
+    for (int i = 0; i < end; ++i) {
+        int sides = std::min(std::max(strip(i,0),strip(i,1)), std::max(strip(i,5),strip(i,6)));
+        if (sides - core(i) > 45) {
+            ++support;
+            if (i >= end - 12) ++near;
+        }
+    }
+    for (int i = end; i < end + 6; ++i) jump += core(i) - core(i-6);
+    if (support < .6*end || near < 7 || jump < 55*6) return {};
+    return Trace{origin, dir, origin + dir * (end-radius), radius, radius, support, true, false, true};
+}
+
+bool visibleMiss(const cv::Mat3b &im, const Trace &t, double unit);
+
+bool usable(const cv::Mat3b &im, const Trace &t, double r, double limit, double missUnit) {
+    return r <= limit || (missUnit > 0 && r <= 220 && visibleMiss(im,t,missUnit));
+}
+
 // Scan rows and columns. A vote is the midpoint of a run of dark pixels.
-Traces darkTraces(const Mask &light, const Matrix &h, Cancel cancelled) {
+Traces darkTraces(const Mask &light, const Mask &sharp, const Matrix &h, Cancel cancelled, double limit, double radius,
+                  const cv::Mat3b &im, double missUnit) {
+    const bool narrow = !sharp.empty();
+    const Mask &source = narrow ? sharp : light;
     Mask votes(light.size(), uchar(0));
     for (bool transposed : {false,true}) {
         int height = transposed ? light.cols : light.rows, width = transposed ? light.rows : light.cols;
@@ -196,10 +236,10 @@ Traces darkTraces(const Mask &light, const Matrix &h, Cancel cancelled) {
             for (int y = 0; y < height; ++y) {
                 int start = -1;
                 for (int x = 0; x < width; ++x) {
-                    if ((transposed ? light(x,y) : light(y,x)) < level) {
+                    if ((transposed ? source(x,y) : source(y,x)) < level) {
                         if (start < 0) start = x;
                     } else {
-                        if (start > 0 && x - start >= 8 && x - start <= 72) {
+                        if (start > 0 && x - start >= (narrow ? 2 : 8) && x - start <= 72) {
                             int mid = (start + x - 1) / 2;
                             (transposed ? votes(mid,y) : votes(y,mid)) = 255;
                         }
@@ -245,13 +285,15 @@ Traces darkTraces(const Mask &light, const Matrix &h, Cancel cancelled) {
         for (int sign : {1,-1}) {
             Point origin = p + axis * (sign > 0 ? start : stop), dir = axis * sign;
             Pixel test = origin + dir * 15;
-            if (!cv::Rect({}, light.size()).contains(test) || light(test) > 100) continue;
+            if (!cv::Rect({}, light.size()).contains(test) || source(test) > 100) continue;
             if (std::any_of(seen.begin(), seen.end(), [&](const auto &other) {
                 return distance(origin, other.first) < 10 && distance(dir, other.second) < .035;
             })) continue;
             seen.emplace_back(origin,dir);
-            auto t = darkTrace(light, origin, dir, int(stop - start));
-            if (t && cv::norm(project(h, t->tip)) * 200 <= 203) raw.push_back(*t);
+            std::optional<Trace> t;
+            if (narrow) t = slender(sharp, origin, dir, int(stop - start), radius);
+            if (!t) t = darkTrace(light, origin, dir, int(stop - start));
+            if (t && usable(im,*t,cv::norm(project(h,t->tip))*200,limit,missUnit)) raw.push_back(*t);
         }
     }
     std::stable_sort(raw.begin(), raw.end(), [](const Trace &a, const Trace &b) { return a.support > b.support; });
@@ -370,7 +412,8 @@ std::optional<Trace> segment(const std::vector<Vote> &seq, Point axis, Point n, 
 Point resizePoint(Point p, double ratio) {
     return (p + Point(.5,.5)) * ratio - Point(.5,.5);
 }
-void colourTraces(const cv::Mat3b &src, const Matrix &h, double unit, double zoom, Traces &chosen, Cancel cancelled) {
+void colourTraces(const cv::Mat3b &src, const Matrix &h, double unit, double zoom, Traces &chosen,
+                  Cancel cancelled, double limit, double missUnit) {
     const double ratio = std::min({1., 1.4 / unit, 1024. / std::max(src.cols,src.rows)});
     unit *= ratio;
     if (unit < .5) return;
@@ -409,7 +452,15 @@ void colourTraces(const cv::Mat3b &src, const Matrix &h, double unit, double zoo
             auto t = segment(seq,u,n,dim,unit);
             if (!t || shared(*t,seen) || !edgeContact(small,*t,unit)) return;
             seen.push_back(*t);
-            if (cv::norm(project(h,resizePoint(t->tip,1 / ratio))) * 200 > 203) return;
+            double r = cv::norm(project(h,resizePoint(t->tip,1 / ratio)))*200;
+            if (r > limit) {
+                auto sensor = *t;
+                sensor.origin = resizePoint(t->origin,1/ratio);
+                sensor.tip = resizePoint(t->tip,1/ratio);
+                sensor.width /= ratio;
+                sensor.base /= ratio;
+                if (!usable(src,sensor,r,limit,missUnit)) return;
+            }
             t->origin = resizePoint(t->origin,zoom / ratio);
             t->tip = resizePoint(t->tip,zoom / ratio);
             t->width *= zoom / ratio;
@@ -455,8 +506,14 @@ std::optional<Point> overlap(const Mask &light, const Trace &t) {
 }
 
 #include "score06_edges.inc"
+#include "score06_groups.inc"
+#include "score06_strokes.inc"
+#include "score06_guides.inc"
+#include "score06_nocks.inc"
+#include "score06_inspect.inc"
 
-Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled, bool standalone) {
+Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled, bool standalone, Face face = {}) {
+    const double limit = face.outer + face.margin;
     if (!standalone && !tornPrint(src,h)) return {};
     check(cancelled);
     auto inv = h.inv();
@@ -470,37 +527,66 @@ Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled, bool standa
     Mask light;
     cv::cvtColor(raster,light,cv::COLOR_BGR2GRAY);
     cv::addWeighted(light,.5,brightness(raster),.5,0,light);
+    const double radius = face.margin * unit * zoom;
+    // Eight pixels is the minimum dark run, including raster rounding.
+    const bool narrow = face.margin < 2.5 && cvRound(2 * radius) <= 8;
+    Mask sharp;
+    if (narrow) sharp = light.clone();
     cv::GaussianBlur(light,light,{5,5},1);
     const double shift = .5 / zoom - .5;
     const auto scaled = h * Matrix(1/zoom,0,shift,0,1/zoom,shift,0,0,1);
-    auto traces = darkTraces(light,scaled,cancelled);
-    const auto darkCount = traces.size();
-    colourTraces(src,h,unit,zoom,traces,cancelled);
-    if (standalone) traces = refine(raster,scaled,unit*zoom,traces,darkCount,cancelled);
+    const double missUnit = standalone && face.outer == 200 ? unit : 0.;
+    const double searchLimit = standalone ? 200+face.margin : limit;
+    auto traces = darkTraces(light,sharp,scaled,cancelled,searchLimit,radius,raster,missUnit*zoom);
+    // A constant width at the first scan bin is only an upper bound.
+    // Prefer a separately resolved colour pair, retaining the dark trace
+    // when it is the only measurement of that shaft.
+    Traces unresolved;
+    if (standalone) {
+        auto split = std::stable_partition(traces.begin(),traces.end(),[](const Trace &t) {
+            return t.slenderCore || t.width != firstEdgeRadius || t.base != firstEdgeRadius;
+        });
+        unresolved.assign(split,traces.end());
+        traces.erase(split,traces.end());
+    }
+    auto darkCount = traces.size();
+    colourTraces(src,h,narrow ? unit*face.margin/3 : unit,zoom,traces,cancelled,searchLimit,missUnit);
+    for (auto &t : unresolved) {
+        if (std::none_of(traces.begin()+darkCount,traces.end(),[&](const Trace &q){return sharedAxis(q,t);})) {
+            traces.insert(traces.begin()+darkCount,t);
+            ++darkCount;
+        }
+    }
+    if (standalone) traces = refine(raster,scaled,unit*zoom,traces,darkCount,cancelled,face.outer == 200);
     Hits hits;
+    Traces evidence;
     for (const auto &t : traces) {
         check(cancelled);
         auto other = overlap(light,t);
         if (other && std::any_of(traces.begin(),traces.end(),[&](const Trace &q) {
             return &t != &q && distance(*other,q.tip) < q.width;
         })) other.reset();
-        auto add = [&](Point tip) {
+        auto add = [&](Point tip, bool primary) {
             Point mm = project(h,resizePoint(tip,1 / zoom)) * 200;
             bool unsure = t.uncertain || other.has_value();
             Hit hit{mm, unsure ? 5. : 3.5, unsure};
             if (standalone) divider(src,inv,hit);
             else hit.ringOffset = colourOffset(src,inv,mm);
-            if (!hit.score()) {
-                if (!standalone || cv::norm(mm) > 207) return;
+            if (cv::norm(mm)-hit.ringOffset > (standalone ? 203. : limit)+1e-7) {
+                if (!standalone || (cv::norm(mm)>207 &&
+                    (!primary || !usable(raster,t,cv::norm(mm),searchLimit,missUnit*zoom)))) return;
                 hit.uncertain = true;
             }
+            if (standalone) evidence.push_back({resizePoint(t.origin,1/zoom),t.axis,resizePoint(tip,1/zoom),
+                                                 t.width/zoom,t.base/zoom,t.support,hit.uncertain});
             for (auto &previous : hits)
                 if (distance(previous.mm,mm) < 6) previous.uncertain = hit.uncertain = true;
             hits.push_back(hit);
         };
-        add(t.tip);
-        if (other) add(*other);
+        add(t.tip,true);
+        if (other) add(*other,false);
     }
+    if (standalone) Inspection{src,h,inv,unit,hits,evidence,{},cancelled}.run(face);
     return hits;
 }
 } // namespace shafts

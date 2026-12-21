@@ -117,13 +117,35 @@ public final class FableShotVisionPlugin extends Plugin {
         call.resolve(new JSObject().put("schemaVersion", SCHEMA).put("available", hasRearCamera()));
     }
 
+    // Keep the legacy engine restricted to the original 400 mm face.
+    // The Score06 bridge passes geometry only. Codes and X belong to target.ts.
+    private static int paperRim(JSObject spec) {
+        double d = spec.optDouble("diameterMm");
+        if (!(spec.opt("diameterMm") instanceof Number) || !(d > 0 && d <= 9007199254740991L && d == Math.rint(d))) return 0;
+        String id = spec.optString("profileId");
+        if (!Cam05Build.SCORE06)
+            return d == 400 && ("wa-indoor-outer-v1".equals(id) || "wa-indoor-full-x-v1".equals(id)) ? 200 : 0;
+        return switch (id) {
+            case "practice-full-10-v1" -> 200;
+            case "wa-outdoor-full-v1" -> d == 800 || d == 1220 ? 200 : 0;
+            case "wa-indoor-outer-v1", "wa-indoor-inner-v1" -> d == 400 || d == 600 ? 200 : 0;
+            case "wa-indoor-full-x-v1" -> d == 400 ? 200 : 0;
+            case "wa-outdoor-six-v1" -> d == 800 || d == 400 ? 120 : 0;
+            case "wa-indoor-five-outer-v1" -> d == 400 || d == 600 || d == 1220 ? 100 : 0;
+            case "wa-indoor-five-inner-v1", "wa-indoor-triple-outer-v1", "wa-indoor-triple-inner-v1" ->
+                d == 400 || d == 600 ? 100 : 0;
+            case "wa-indoor-triple-x-v1" -> d == 400 ? 100 : 0;
+            default -> 0;
+        };
+    }
+
     @PluginMethod public void start(PluginCall call) {
         String id = sessionId(call);
         Integer expected = call.getInt("expectedCount"), capacity = call.getInt("capacity");
         JSObject spec = call.getObject("spec");
         if (id == null || !Integer.valueOf(SCHEMA).equals(call.getInt("schemaVersion")) || expected == null ||
             capacity == null || expected < 1 || expected > capacity || capacity > 12 || spec == null ||
-            spec.optInt("diameterMm") != 400 || !("wa-indoor-outer-v1".equals(spec.optString("profileId")) || "wa-indoor-full-x-v1".equals(spec.optString("profileId")))) {
+            paperRim(spec) == 0) {
             call.reject("Несовместимый сеанс Vision.", "INVALID_SESSION");
             return;
         }
@@ -135,8 +157,8 @@ public final class FableShotVisionPlugin extends Plugin {
             if (!foreground()) { call.reject("Сканирование приостановлено.", "BACKGROUND"); return; }
             if (!hasRearCamera()) { call.reject("Камера мишени недоступна.", "CAMERA_UNAVAILABLE"); return; }
             double shaftDiameter = spec.optDouble("shaftDiameterMm");
-            if (Cam05Build.SCORE06 && (!(spec.opt("diameterMm") instanceof Number) || spec.optDouble("diameterMm") != 400 ||
-                    !(spec.opt("shaftDiameterMm") instanceof Number) || !Double.isFinite(shaftDiameter) || shaftDiameter <= 0)) {
+            if (Cam05Build.SCORE06 && (!(spec.opt("shaftDiameterMm") instanceof Number) ||
+                    !(shaftDiameter >= 1 && shaftDiameter <= 20))) {
                 call.reject("Для этой мишени отметь попадания вручную.", "INVALID_SESSION");
                 return;
             }
@@ -144,6 +166,10 @@ public final class FableShotVisionPlugin extends Plugin {
             boolean cam05 = Cam05Build.SCORE06 || (Cam05Build.ENABLED && shaftDiameter == 6);
             Attempt attempt = new Attempt(id, expected, cam05);
             attempt.shaftDiameter = shaftDiameter;
+            attempt.rim = paperRim(spec);
+            attempt.vertical = spec.optString("profileId").startsWith("wa-indoor-triple-");
+            attempt.inner = spec.optString("profileId").endsWith("-inner-v1");
+            attempt.margin = 200 * shaftDiameter / spec.optDouble("diameterMm");
             active = attempt;
             call.resolve();
             sendEvent(attempt, "status", "status", "starting");
@@ -501,7 +527,8 @@ public final class FableShotVisionPlugin extends Plugin {
         try {
             Rect crop = sample.crop();
             String digest = Cam05Build.SCORE06 ? null : Cam05Raster.bgrSha256(prepared.bgr(), crop.width(), crop.height(), prepared.stride());
-            byte[] answer = attempt.job.analyze(prepared.bgr(), crop.width(), crop.height(), prepared.stride());
+            byte[] answer = attempt.job.analyze(prepared.bgr(), crop.width(), crop.height(), prepared.stride(),
+                attempt.rim, attempt.vertical, attempt.margin, attempt.inner);
             JSObject result = Cam05Build.SCORE06
                 ? Cam05Result.adaptPaper(answer, attempt.id, attempt.job.requestId, attempt.started, sample, file)
                 : Cam05Result.adapt(answer, Cam05Build.TEST, attempt.id, attempt.frameId(),
@@ -714,7 +741,9 @@ public final class FableShotVisionPlugin extends Plugin {
         final String id;
         final int expected;
         final boolean cam05;
-        double shaftDiameter;
+        double shaftDiameter, margin;
+        int rim;
+        boolean vertical, inner;
         final long started = SystemClock.elapsedRealtime();
         int sequence;
         boolean webHidden, showStatus, showNavigation, hasFrame, ready;

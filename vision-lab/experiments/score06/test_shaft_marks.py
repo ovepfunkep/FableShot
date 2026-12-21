@@ -71,6 +71,23 @@ def worn_centre(shafts):
 
 
 class ShaftTests(unittest.TestCase):
+    def test_scan_floor_defers_only_to_an_independent_colour_measurement(self):
+        image = np.full((1000, 1000, 3), 210, np.uint8)
+        axis = np.array([1., 0.])
+        dark = _Trace(np.array([0., 500.]), axis, np.array([390., 500.]), 5, 5, 90, False)
+        colour = _Trace(np.array([10., 500.]), axis, np.array([395., 500.]), 4, 7, 85, False)
+        for width, other, expected in ((5, [], dark), (5, [colour], colour), (6, [colour], dark)):
+            dark.base = width
+            with (self.subTest(width=width, colour=bool(other)),
+                patch('shaft_marks._axes', return_value=[(dark.origin, axis, 990)]),
+                patch('shaft_marks._trace', return_value=dark),
+                patch('shaft_marks._colour_traces', return_value=other),
+                patch('shaft_marks.refine_traces', side_effect=lambda im, h, unit, traces, *a, **k: traces),
+                patch('shaft_print.inspect_contacts', side_effect=lambda im, h, unit, marks, *a, **k: marks),
+            ):
+                mark, = shaft_marks(image, MATRIX, patterned=True, inspect=True)
+                np.testing.assert_allclose(mark['pt'], expected.tip)
+
     def test_striped_shafts_on_a_destroyed_yellow_disk(self):
         middle = [((0, 125), (455, 495)), ((0, 650), (467, 538)), ((999, 380), (560, 459)),
                   ((680, 999), (537, 535)), ((725, 0), (490, 459))]

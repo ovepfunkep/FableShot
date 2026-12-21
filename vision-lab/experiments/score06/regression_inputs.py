@@ -6,21 +6,14 @@ import stat
 from zipfile import BadZipFile, ZipFile
 
 from capture import LAB, LOCAL, digest, read, require
-from diary_archive import _component, _PROFILE, png_bytes, recorded_scores
+from diary_archive import _component, png_bytes, recorded_scores
 from diary_positions import diary_points
+from target_profile import valid_target as _supported_target
 
 OUTPUT = LOCAL / 'diary-score06'
 # Bound the cost of matching user-supplied expectations in an imported file.
 # This applies only to the editor, never to the detector or recorded series.
 MAX_REVIEW_MARKS = 100
-
-
-def _supported_target(target):
-    if not isinstance(target, dict) or target.keys() != _PROFILE.keys():
-        return False
-    value = target['shaftDiameterMm']
-    return (target['profileId'] in (_PROFILE['profileId'], 'wa-indoor-full-x-v1') and target['diameterMm'] == _PROFILE['diameterMm']
-            and type(value) in (int, float) and 1 <= value <= 20)
 
 
 def _plain_entry(path, directory=False):
@@ -79,7 +72,7 @@ def _archive_rows(path, folder_owner):
                         f'{path.name} — профиль в дневнике отличается от профиля снимка')
             status = actual.get('status')
             scores = recorded_scores(case, profile=target) if status == 'recorded' else None
-            points = diary_points(actual['shots']) if scores is not None else None
+            points = diary_points(actual['shots'], target) if scores is not None else None
             attempts = case['attempts']
             for index, attempt in enumerate(attempts):
                 session = _component(attempt['sessionId'])
@@ -114,7 +107,7 @@ def _merge_photo(old, new):
     if old['diary'] and new['diary']:
         require(sorted(old['diary']) == sorted(new['diary']), 'Два разных результата дневника для одного снимка')
     if old['case'] == new['case']:
-        require(old['target'] == new['target'], 'Разные профили одного снимка в экспортах серии')
+        require(old.get('target') == new.get('target'), 'Разные профили одного снимка в экспортах серии')
         # A retry can contain exactly the same bytes. Retain the last complete occurrence
         # and a recorded answer even when only one copy has the diary attached.
         if (new['final'], _attempt_order(new)) > (old['final'], _attempt_order(old)):
@@ -140,7 +133,29 @@ def _folder_owner(directory):
     return owner.strip()
 
 
-def collect(downloads, lab=LAB, inbox=OUTPUT / 'input', extra=()):
+def _select_final(images):
+    # Select once across all exports of a series, including non-overlapping snapshots.
+    latest = {}
+    for row in images.values():
+        if row['final']:
+            case = row['case']
+            latest[case] = max(latest.get(case, row), row, key=_attempt_order)
+    for row in images.values():
+        row['final'] = latest.get(row['case']) is row
+
+
+def merge_import(previous, incoming):
+    """Update the source index using only the submitted batch, without reading past ZIPs."""
+    images = {p['sha']: dict(p) for p in previous}
+    for photo in incoming:
+        old = images.get(photo['sha'])
+        merged = _merge_photo(old, photo) if old else photo
+        images[photo['sha']] = dict(merged, raw=photo['raw'])
+    _select_final(images)
+    return list(images.values())
+
+
+def collect(downloads, lab=LAB, inbox=OUTPUT / 'input', extra=(), *, allowed=None):
     archives = []
     if _plain_entry(downloads, directory=True):
         for directory in (downloads, downloads / 'Mobile Devices', downloads / 'Telegram Desktop'):
@@ -160,19 +175,14 @@ def collect(downloads, lab=LAB, inbox=OUTPUT / 'input', extra=()):
     duplicates = 0
     for archive, owner in archives:
         for row in _archive_rows(archive, owner):
+            if allowed is not None and row['sha'] not in allowed:
+                continue
             old = images.get(row['sha'])
             if old:
                 duplicates += 1
                 row = _merge_photo(old, row)
             images[row['sha']] = row
-    # Select once across all exports of a series, including non-overlapping snapshots.
-    latest = {}
-    for row in images.values():
-        if row['final']:
-            case = row['case']
-            latest[case] = max(latest.get(case, row), row, key=_attempt_order)
-    for row in images.values():
-        row['final'] = latest.get(row['case']) is row
+    _select_final(images)
     for directory, owner in [(lab, ''), *sources]:
         if not _plain_entry(directory, directory=True):
             continue
@@ -181,6 +191,8 @@ def collect(downloads, lab=LAB, inbox=OUTPUT / 'input', extra=()):
                 continue
             raw = path.read_bytes()
             sha = digest(raw)
+            if allowed is not None and sha not in allowed:
+                continue
             if sha in images:
                 duplicates += 1
                 if owner and not images[sha]['owner']:

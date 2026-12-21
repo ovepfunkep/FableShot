@@ -1,0 +1,51 @@
+import math
+import unittest
+
+import cv2 as cv
+import numpy as np
+
+from print_divider import sloping_divider
+from shaft_contact import refined_contact
+from shaft_edges import Trace
+from test_geometry import printed_face
+
+
+class ContactTest(unittest.TestCase):
+    def setUp(self):
+        self.image = np.full((180, 400, 3), 205, np.uint8)
+        self.trace = Trace(np.array([0., 90.]), np.array([1., 0.]),
+                           np.array([300., 90.]), 8, 14, 110, False)
+
+    def test_dark_rim_requires_a_clean_transition_across_the_core(self):
+        cv.line(self.image, (0, 90), (300, 90), (16, 16, 16), 15)
+        self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
+        cv.circle(self.image, (305, 90), 8, (2, 2, 2), -1)
+        self.image[83:98, :303] = 16
+        point = refined_contact(self.image, self.trace, 2.5)
+        self.assertLess(math.dist(point, (305, 90)), 2)
+        self.image[90:98, 312:345] = 12
+        self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
+
+    def test_tear_needs_irregular_texture_and_loss_of_both_sides(self):
+        cv.line(self.image, (0, 90), (244, 90), (4, 4, 4), 15)
+        self.image[70:111, 253:301] = 20
+        self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
+        self.image[70:111, 253:301] = np.tile([33, 40, 84, 18], 12)[None, :, None]
+        point = refined_contact(self.image, self.trace, 2.5)
+        self.assertLess(math.dist(point, (244, 90)), 3)
+        self.image[:80] = 205
+        self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
+
+    def test_local_slope_requires_print_on_both_sides_of_the_gap(self):
+        image, matrix = printed_face()
+        y, x = np.ogrid[-450:450, -450:450]
+        arc = np.arctan2(y, x)*60
+        distance = np.hypot(x, y)/2 - (60 - 1.6 + .05*arc)
+        light = (205 - 150*np.exp(-.5*(distance/.35)**2)).astype(np.uint8)
+        image[:] = light[:, :, None]
+        image[420:460] = 10
+        self.assertAlmostEqual(sloping_divider(image, matrix, [62.5, 0]), -1.6, delta=.25)
+        image[:450] = 205
+        self.assertEqual(sloping_divider(image, matrix, [62.5, 0]), 0.)
+        image[:450] = np.roll(light, -12, axis=1)[:450, :, None]
+        self.assertEqual(sloping_divider(image, matrix, [62.5, 0]), 0.)

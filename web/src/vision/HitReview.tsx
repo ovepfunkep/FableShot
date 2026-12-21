@@ -6,12 +6,12 @@ import { PhysicalArrowPicker } from '../PhysicalArrowPicker.tsx';
 import { TargetBoard } from '../TargetBoard.tsx';
 import { Icon, TrainingShotStrip } from '../TrainingChrome.tsx';
 import { useTrainingPreferences } from '../TrainingPreferences.tsx';
-import { isOnTargetInput, summarize } from '../target.ts';
+import { getTargetProfile, isOnFace, isOnTargetInput, spotPoint, summarize } from '../target.ts';
 import type { Point } from '../target.ts';
 import type { VisionCommit, VisionSnapshot } from './commit.ts';
 import type { Cam05ScoreRange } from './contracts.ts';
 import { CalibratedFrame } from './ReviewFrame.tsx';
-import { createDraft, draftMarks, editDraft, mergeScan, needsReview, paperScoreRange, rejectedPredictions, reviewShot, sameFrame } from './review.ts';
+import { createDraft, draftMarks, editDraft, localPoint, mergeScan, needsReview, paperScoreRange, rejectedPredictions, reviewShot, sameFrame } from './review.ts';
 import type { DraftMark, FrameReference, RejectedPrediction, ReviewAction, ReviewDraft } from './review.ts';
 import type { VisionAccess } from './useVisionAccess.ts';
 import { NATIVE_REVIEW_SESSIONS, useVisionScan } from './useVisionScan.ts';
@@ -199,7 +199,10 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
   const total = summarize(counted);
   const engineLabel = paper ? 'Score06 · бета' : cam05 ? 'CAM-05' : 'Vision · прежний алгоритм';
   const failureReason = cam05?.reason;
+  const choices = selected?.scoreRange && (selected.checkX || selected.scoreRange[0] !== selected.scoreRange[1])
+    ? [...new Set(selected.scoreRange.map(value => value === 0 ? 'Мимо' : String(value))), ...(selected.checkX ? ['X'] : [])] : [];
   const registrationHint = !observation || observation.calibration.quality === 'usable' ? null :
+    paper && getTargetProfile(spec.profileId)?.vertical ? 'Умести в кадре все три круга светофора по вертикали или отметь вручную.' :
     failureReason === 'multiple_supported_targets' ? 'В кадре несколько подходящих мишеней. Наведи камеру на одну.' :
     failureReason === 'severe_projective_geometry' ? 'Слишком сильный наклон. Сними мишень прямо.' :
     failureReason === 'insufficient_color_boundaries' || failureReason === 'insufficient_arc_coverage' || failureReason === 'inconsistent_arc_fit'
@@ -258,7 +261,7 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
     setMode('single');
   }
   function pointAt(point: Point, fromPhoto: boolean) {
-    if (!isOnTargetInput(point, spec)) { setError('Выбери точку на мишени или отметь промах.'); return; }
+    if (!isOnTargetInput(localPoint(point, spec), spec)) { setError('Выбери точку на мишени или отметь промах.'); return; }
     const frame = photo && calibrated ? { sessionId: photo.sessionId, frameId: photo.frameId } : undefined;
     if (mode === 'add' && canAdd) { change({ type: 'add', point, frame: fromPhoto ? frame ?? null : null }); overview(); return; }
     if (single) {
@@ -387,7 +390,7 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
           onSelect={correcting ? undefined : id => select(marks.findIndex(mark=>mark.id===id))} />
           : <TargetBoard shots={shots} spec={spec} realArrowDiameter={preferences.realArrowDiameter ? spec.shaftDiameterMm : 0}
             selectedIndex={single ? index : null} inputEnabled={!saving && (!single || correcting)} showZoom={false}
-            onShot={shot => { const point = shot.point ?? shot.missPoint; if (point) pointAt(point, false); }} />}
+            onShot={shot => { const point = shot.point ?? shot.missPoint; if (point) pointAt(spotPoint(point, shot.spot), false); }} />}
       </div>
       <footer className="vision-actions">
         {paper && single && !correcting ? <>
@@ -398,12 +401,22 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
               <button type="button" className="vision-secondary" disabled={saving} onClick={() => advance({ type: 'delete', id: selected.id })}>Удалить</button>
               <button type="button" className="primary" disabled={saving || !selected.point} onClick={() => advance({ type: 'confirm', id: selected.id })}>Подтвердить</button>
             </div>
-          </> : selected.state !== 'confirmed' && selected.scoreRange && selected.scoreRange[0] !== selected.scoreRange[1] && !preferences.hideScores && selected.point ? <>
-            <div className="vision-single-label"><strong>{selected.scoreRange[0]} или {selected.scoreRange[1]}?</strong>
+          </> : selected.state !== 'confirmed' && choices.length > 1 && !preferences.hideScores && selected.point ? <>
+            <div className="vision-single-label"><strong>Уточни габарит: {choices.join(' или ')}?</strong>
               {selected.positionUncertain && <small>Проверь место входа</small>}</div>
             <div className="vision-decision">
-              {selected.scoreRange.map(value => <button key={value} type="button" className="vision-secondary vision-score-choice"
-                data-testid={`vision-choose-${value}`} disabled={saving} onClick={() => advance({ type: 'score', id: selected.id, score: value })}>{value}</button>)}
+              {choices.map(code => {
+                const score = code === 'X' ? 10 : code === 'Мимо' ? 0 : Number(code);
+                return <button key={code} type="button" className="vision-secondary vision-score-choice"
+                  data-testid={`vision-choose-${code === 'X' ? code : score}`} disabled={saving}
+                  onClick={() => {
+                    // Diary coordinates for a scored hit must lie on its face.
+                    // Ask for the corrected contact instead of moving it silently.
+                    if (score && selected.point && !isOnFace(localPoint(selected.point, spec), spec)) {
+                      setCorrecting(true); setView('target');
+                    } else advance({ type: 'score', id: selected.id, score, x: code === 'X' });
+                  }}>{code}</button>;
+              })}
             </div>
             <button type="button" className="vision-quiet" onClick={() => { setCorrecting(true); setView('target'); }}>Исправить точку</button>
           </> : selected.positionUncertain && selected.state !== 'confirmed' && selected.point &&

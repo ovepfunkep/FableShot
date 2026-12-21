@@ -27,7 +27,8 @@ public final class Replay {
             pixels.rewind();
             long id = 9007199254740993L + i;
             Cam05Native.Job job = new Cam05Native.Job(id);
-            byte[] raw = job.analyze(pixels, w, h, stride);
+            byte[] raw = job.analyze(pixels, w, h, stride, row.optInt("rim", 200), row.optBoolean("vertical"),
+                row.optDouble("margin", 3), row.optBoolean("inner"));
             Files.write(root.resolve(n + "-jni.json"), raw);
             int rotation = (i % 4) * 90;
             boolean swapped = rotation % 180 != 0;

@@ -1,4 +1,5 @@
 """Reproducible shaft-only evaluation. All 30 images are synthetic, in memory."""
+import argparse
 import math
 
 import cv2 as cv
@@ -50,14 +51,14 @@ def scene(seed, count):
     return cv.imdecode(jpeg, cv.IMREAD_COLOR), MATRIX @ np.linalg.inv(warp), hits
 
 
-def main():
+def main(*, inspect_shafts=False):
     cv.setNumThreads(1)
     records = []
     covered = complete = 0
     elapsed = []
     for index in range(30):
         image, truth_matrix, hits = scene(18122026 + index, 1 + index % 10)
-        result = recognize(image, None, shafts_only=True)
+        result = recognize(image, None, shafts_only=True, inspect_shafts=inspect_shafts)
         elapsed.append(result['ms'])
         # Use the known projection only for spatial evaluation. Scores and
         # questions must come from the detector's own independently fitted H.
@@ -75,4 +76,6 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--inspect-shafts', action='store_true', help='Enable the additional contact checks')
+    main(inspect_shafts=parser.parse_args().inspect_shafts)

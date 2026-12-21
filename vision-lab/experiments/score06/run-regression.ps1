@@ -1,4 +1,4 @@
-﻿param([switch]$NoOpen, [switch]$ReportOnly)
+﻿param([switch]$NoOpen, [switch]$ReportOnly, [switch]$Full)
 
 $ErrorActionPreference = 'Stop'
 $outputDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\.cam05-local\diary-score06'))
@@ -27,7 +27,9 @@ try {
     try {
         if (-not $ReportOnly -or -not (Test-Path -LiteralPath $report -PathType Leaf)) {
             Write-Host 'Score06 · Сверяю результаты с дневником…'
-            & $python -B -X utf8 regression.py
+            $options = @()
+            if ($Full) { $options += '--full' }
+            & $python -B -X utf8 regression.py @options
             if ($LASTEXITCODE -ne 0) {
                 throw "Проверка Score06 завершилась с кодом $LASTEXITCODE. Подробности выше."
             }

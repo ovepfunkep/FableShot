@@ -5,7 +5,7 @@ import type { VisionSnapshot } from './commit.ts';
 import type { DraftMark, RejectedPrediction } from './review.ts';
 import type { Diary } from '../persistence.ts';
 import { targetSpecForConditions } from '../conditions.ts';
-import { markTargetPoint } from '../target.ts';
+import { markTargetPoint, spotPoint } from '../target.ts';
 import { reviewShot } from './review.ts';
 
 export const DIAGNOSTIC_LIMITS = { bytes: 150 * 1024 * 1024, caseBytes: 6 * 1024 * 1024,
@@ -32,7 +32,7 @@ type ReviewData = { markId: string; point: DraftMark['point']; miss: boolean; fr
 // The diary link is stored only in local IndexedDB, never in the diagnostic export.
 export type DiagnosticSeriesLink = Pick<VisionSnapshot, 'entryId' | 'roundId' | 'seriesId'> & { token: string };
 export type DiagnosticActualSeries = { source: 'diary'; status: 'recorded' | 'empty' | 'removed';
-  shots: { points: number; code: string; point?: DraftMark['point'] }[]; count: number; total: number; target: VisionSnapshot['spec'] | null };
+  shots: { points: number; code: string; point?: DraftMark['point']; spot?: 0 | 1 | 2 }[]; count: number; total: number; target: VisionSnapshot['spec'] | null };
 export type DiagnosticCase = { id: string; createdAt: number; spec: VisionSnapshot['spec']; attempts: AttemptData[];
   discardedAttempts: number; review: ReviewData[] | null; bytes: number;
   localSeries?: DiagnosticSeriesLink; actualSeries?: DiagnosticActualSeries | null;
@@ -149,7 +149,10 @@ export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapsh
   // Score06 has no legacy tracks. Match its review IDs to the original
   // observation and retain the explicit proposal index instead of inventing a track.
   const paper = new Map(observations.flatMap(o => (o.score06?.proposals ?? []).map((point, index) =>
-    [`track:${o.sessionId}/${o.frameId}/paper-${index}` as string, { point, ref: { sessionId: o.sessionId, frameId: o.frameId, index } }] as const)));
+    [`track:${o.sessionId}/${o.frameId}/paper-${index}` as string, {
+      point: spotPoint(point, o.score06?.details?.[index].spot),
+      ref: { sessionId: o.sessionId, frameId: o.frameId, index },
+    }] as const)));
   return marks.map(mark => {
     const prediction = mark.prediction;
     const proposal = paper.get(mark.id);
@@ -165,8 +168,8 @@ export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapsh
       coordinateSource: mark.reviewOrigin ?? (unchanged ? 'prediction' : 'unspecified') };
   });
 }
-function paperDetailCopy({ score, range, nearby, positionUncertain, uncertaintyMm, ringOffsetMm }: Score06Detail) {
-  return { score, range: [range[0], range[1]] as const, nearby, positionUncertain, uncertaintyMm,
+function paperDetailCopy({ spot, score, range, nearby, positionUncertain, uncertaintyMm, ringOffsetMm }: Score06Detail) {
+  return { ...(spot !== undefined && { spot }), score, range: [range[0], range[1]] as const, nearby, positionUncertain, uncertaintyMm,
     ...(ringOffsetMm !== undefined && { ringOffsetMm }) };
 }
 
@@ -308,7 +311,7 @@ export function diagnosticPredictions(result: VisionResult, spec: VisionSnapshot
 export function diagnosticActualSeries(diary: Diary, link: DiagnosticSeriesLink): DiagnosticActualSeries {
   const entry = diary.entries.find(item => item.id === link.entryId && !item.deletedAt);
   const series = entry?.practice.rounds.find(round => round.id === link.roundId)?.series.find(item => item.id === link.seriesId);
-  const shots = (series?.shots ?? []).map(({ points, code, point }) => ({ points, code, point: point ? { x: point.x, y: point.y } : null }));
+  const shots = (series?.shots ?? []).map(({ points, code, point, spot }) => ({ points, code, ...(spot !== undefined && { spot }), point: point ? { x: point.x, y: point.y } : null }));
   const target = series ? targetSpecForConditions(series.conditions) : null;
   return { source: 'diary', status: !series ? 'removed' : shots.length ? 'recorded' : 'empty', shots,
     count: shots.length, total: shots.reduce((sum, shot) => sum + shot.points, 0), target };

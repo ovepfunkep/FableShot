@@ -6,6 +6,7 @@ import numpy as np
 
 from metrics import _assignment
 from score import paper_mm
+from target_profile import FACES
 
 _GATE_MM = 10
 _RADIUS_MM = 200
@@ -31,22 +32,35 @@ def _normalized(pair):
     return xy if xy and math.hypot(*xy) <= 1.05 + 1e-9 else None
 
 
-def diary_points(shots):
+def diary_points(shots, target=None):
     """Preserve shot indices, including missing or malformed optional coordinates."""
     points = []
     for shot in shots:
         point = shot.get('point')
-        points.append(_normalized([point.get('x'), point.get('y')]) if isinstance(point, dict) else None)
+        xy = _normalized([point.get('x'), point.get('y')]) if isinstance(point, dict) else None
+        if xy and target and FACES[target['profileId']].vertical:
+            spot = shot.get('spot')
+            xy = [*xy, spot] if type(spot) is int and spot in (0, 1, 2) else None
+        points.append(xy)
     return points
 
 
 def compare_positions(photo, output):
     """Maximise the number of nearby pairs, then minimise total distance, ignoring scores."""
     diary = {}
+    spec = photo.get('target') or {}
+    scale = spec.get('diameterMm', 400) / 400
+    face = FACES.get(spec.get('profileId'))
+    vertical = face and face.vertical
     for index, value in enumerate(photo.get('diaryPoints') or []):
+        spot = None
+        if vertical:
+            if not isinstance(value, list) or len(value) != 3 or type(value[2]) is not int or value[2] not in (0, 1, 2):
+                continue
+            spot, value = value[2], value[:2]
         xy = _normalized(value)
         if xy is not None:
-            diary[index] = [v * _RADIUS_MM for v in xy]
+            diary[index] = (spot, [v * _RADIUS_MM for v in xy])
     if not diary or output.get('H') is None or output.get('status') == 'registration_failed':
         return None
     try:
@@ -65,10 +79,13 @@ def compare_positions(photo, output):
         xy = _pair(proposal.get('xy'))
         if xy is None and (pt := _pair(proposal.get('pt'))) is not None:
             try:
-                xy = paper_mm(matrix, pt)
-            except ValueError:
+                spot = proposal.get('spot')
+                local = output['spotMatrices'][spot] if spot is not None else matrix
+                xy = paper_mm(local, pt)
+            except (ValueError, KeyError, TypeError, IndexError):
                 xy = None
-        distances = [math.dist(xy, point) if xy else math.inf for point in diary.values()]
+        distances = [scale * math.dist(xy, point) if xy and proposal.get('spot') == spot else math.inf
+                     for spot, point in diary.values()]
         cost.append([d if d <= _GATE_MM else math.inf for d in distances] + [penalty] * len(proposals))
 
     indices = list(diary)

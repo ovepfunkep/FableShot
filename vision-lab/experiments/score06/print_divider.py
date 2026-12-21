@@ -74,6 +74,49 @@ def _clear_ink(image, matrix, xy, radius, shift):
     return ok.all()
 
 
+def _line_samples(image, matrix, xy, radius, arc):
+    offsets = np.arange(-6, 6.01, .25)
+    samples = _radial_samples(image, matrix, xy, radius, arc, offsets)
+    light = samples.max(axis=2).astype(float)
+    if radius == 140:  # white line on the black band
+        light = 255 - light
+    flanks = np.minimum(light[:, 8:], light[:, :-8])
+    contrast = flanks - light[:, 4:-4]
+    best = np.argmax(contrast, axis=1)
+    index = np.arange(len(best)), best
+    valid = (contrast[index] > 28) & (flanks[index] > 100)
+    return offsets[4:-4][best], valid
+
+
+def sloping_divider(image, matrix, xy):
+    """Interpolate a partially obscured printed line across a warped patch."""
+    distance = math.hypot(*xy)
+    radius = 20 * round(distance / 20)
+    if radius not in (60, 100, 140, 180) or abs(distance-radius-3) > 4:
+        return 0.
+    # In polar coordinates a circle is flat. A locally tilted sheet gives
+    # a smooth slope, so the two visible pieces may have different offsets.
+    arc = np.arange(4.5, 30.5, .5)
+    arc = np.r_[-arc, arc]
+    offsets, valid = _line_samples(image, matrix, xy, radius, arc)
+    x, y = arc[valid], offsets[valid]
+    if len(x) < 24:
+        return 0.
+    good = np.ones(len(x), bool)
+    for limit in (1., .75, .5):
+        if min(np.sum(good & (x < 0)), np.sum(good & (x > 0))) < 6:
+            return 0.
+        slope, shift = np.polyfit(x[good], y[good], 1)
+        error = abs(y-x*slope-shift)
+        good = error <= limit
+    if (good.mean() < .7 or good.sum() < 24 or
+            min(np.sum(good & (x < 0)), np.sum(good & (x > 0))) < 6 or
+            abs(slope) > .1 or not 1 <= abs(shift) <= 4 or
+            np.std((y-x*slope)[good]) > .3):
+        return 0.
+    return float(shift)
+
+
 def shaft_divider(image, matrix, xy, tolerance):
     """Local shift and uncertainty in mm, for the shaft-only experiment."""
     distance = math.hypot(*xy)
@@ -98,17 +141,7 @@ def shaft_divider(image, matrix, xy, tolerance):
     # Follow the same circle on either side of the contact. At each angle
     # the line must contrast with *both* neighbouring strips 1 mm away.
     arc = np.arange(6, 22.01, .5)
-    offsets = np.arange(-6, 6.01, .25)
-    samples = _radial_samples(image, matrix, xy, radius, np.r_[-arc, arc], offsets)
-    light = samples.max(axis=2).astype(float)
-    if radius == 140:  # white line on the black band
-        light = 255 - light
-    flanks = np.minimum(light[:, 8:], light[:, :-8])
-    contrast = flanks - light[:, 4:-4]
-    best = np.argmax(contrast, axis=1)
-    index = np.arange(len(best)), best
-    valid = (contrast[index] > 28) & (flanks[index] > 100)
-    estimates = offsets[4:-4][best]
+    estimates, valid = _line_samples(image, matrix, xy, radius, np.r_[-arc, arc])
     sides = []
     for values, mask in zip(np.split(estimates, 2), np.split(valid, 2)):
         observed = values[mask]
@@ -132,6 +165,28 @@ def shaft_divider(image, matrix, xy, tolerance):
         # does not justify changing the primary grade.
         return 0., tolerance + abs(shift)
     return 0., tolerance
+
+
+def white_divider(image, matrix, xy):
+    """Measure a faint dark line on the white band of a small full face."""
+    arc = np.arange(8, 24.5, .5)
+    offsets = np.arange(-7, 7.25, .25)
+    samples = _radial_samples(image, matrix, xy, 180, np.r_[-arc, arc], offsets)
+    sides = []
+    for light in np.split(samples.mean(axis=2), 2):
+        # Stack profiles along each arc. At low resolution JPEG and blur
+        # can flatten the line over several pixels. Compare against strips
+        # 2.5 mm away and require a dip on most individual radial samples.
+        profile = np.median(light, axis=0)
+        i = np.argmin(profile[10:-10]) + 10
+        depth = np.minimum(light[:, i-10], light[:, i+10]) - light[:, i]
+        if (np.median(depth) < 15 or np.mean(depth > 9) < .7
+                or np.mean(abs(light.argmin(axis=1)-i) <= 3) < .7
+                or max(profile[i-10], profile[i+10]) < 150):
+            return 0.
+        sides.append(offsets[i])
+    shift = float(np.mean(sides))
+    return shift if abs(sides[0]-sides[1]) <= 1 and 1 <= abs(shift) <= 4 else 0.
 
 
 def visible_divider(light, point):

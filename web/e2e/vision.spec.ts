@@ -276,6 +276,38 @@ test('Score06 hidden scores and cancelled retake preserve the edit until a new p
 });
 
 for (const width of [320, 390]) {
+  test(`Score06 keeps each traffic-light spot and the selected X at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 720 });
+    const sample = cam05Capture(sampleSession, '42');
+    const original = sample.observations[0];
+    const observation = { ...original, cam05: undefined, engineVersion: 'score06-paper/1',
+      image: { ...original.image, spotMatrices: [110, 320, 530].map(y => [0,-1,240, 1,0,-y, 0,0,160] as const) },
+      candidates: [], calibration: { quality: 'usable' as const, uncertaintyRadius: .025 },
+      score06: { requestId: '42', manualReview: true as const, status: 'ok' as const,
+        registration: 'triple' as const, balanced: false, damageAdjusted: false,
+        proposals: [{ x: .066, y: 0 }, { x: .15, y: 0 }, { x: .50, y: 0 }], pending: [], pendingDetails: [],
+        details: ([0, 1, 2] as const).map(spot => ({ spot, positionUncertain: false, nearby: false,
+          score: [10, 9, 6][spot], range: ([[10,10],[9,9],[0,6]] as const)[spot], uncertaintyMm: 5 })) } };
+    await enableMockCamera(page, { ...sample, observations: [observation], tracks: [] });
+    await page.getByRole('button', { name: 'Условия тренировки', exact: true }).click();
+    await page.getByTestId('target-profile-choice').click();
+    await page.getByTestId('target-profile-wa-indoor-triple-x-v1').click();
+    await page.getByTestId('start-training').click();
+    await page.getByTestId('vision-open').click();
+    await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+    await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-42', requestId: '42', test: false, score06: true } });
+    const review = page.getByTestId('vision-dialog');
+    await expect(review.getByTestId('vision-choose-X')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('choose-x.png') });
+    await review.getByTestId('vision-choose-X').click();
+    await expect(review.getByTestId('vision-choose-0')).toHaveText('Мимо');
+    await review.getByTestId('vision-choose-6').click();
+    await expect(review).toHaveCount(0);
+    const stored = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
+    expect(stored.map(s => [s.spot, s.code])).toEqual([[0,'X'], [1,'9'], [2,'6']]);
+    await page.reload();
+    expect(currentSeries((await readDiary(page)).entries[0].practice)!.series.shots).toEqual(stored);
+  });
   test(`first camera entry shows the framing example once at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 680 });
     await enableMockCamera(page, nativeCapture(), false, false);

@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$AndroidJar,
     [Parameter(Mandatory)][string]$AndroidJson,
     [Parameter(Mandatory)][string]$CameraClasspath,
-    [switch]$Shafts
+    [switch]$Shafts,
+    [switch]$Profiles
 )
 $ErrorActionPreference='Stop'
 $work=(Resolve-Path $Work).Path
@@ -13,6 +14,7 @@ if (!(Test-Path "$work/fableshot_cam05.dll")) { throw "Missing host DLL" }
 $corpus=if($Shafts){'score06-shafts'}else{'score06-android46'}
 $bridgeOptions=@()
 if ($Shafts) { $bridgeOptions += '--shafts' }
+if ($Profiles) { $corpus='score06-profiles'; $bridgeOptions=@('--profiles') }
 $cp="$AndroidJar;$CameraClasspath"
 $files=@('web/native/android/Cam05Raster.java','web/native/android/Cam05Native.java','web/native/android/VisionFrameCapture.java','web/native/android/Cam05Result.java','web/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/JSObject.java')
 

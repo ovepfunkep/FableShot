@@ -166,7 +166,7 @@ test('a batch of three is rejected as a whole with two slots; partial or unsuppo
   const group = { ...diary.entries[0], groupRoomName: 'Группа' };
   assert.equal(visionSnapshot(diary, group), null);
   const otherFace = blank(applyConditions(emptyPractice(), { ...DEFAULT_CONDITIONS, targetDiameterMm: 600 }));
-  assert.equal(visionSnapshot(otherFace, otherFace.entries[0]), null);
+  assert.equal(visionSnapshot(otherFace, otherFace.entries[0])?.spec.diameterMm, 600);
 });
 
 test('queued saves publish once, ignore no-ops, fail atomically and reject cancelled or stale reviews', async () => {

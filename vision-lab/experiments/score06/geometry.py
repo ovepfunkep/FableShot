@@ -82,9 +82,15 @@ def _edge_offsets(bgr, H, radii):
     return offsets, valid, ring
 
 
+def print_radii(compact):
+    # Historical compact=True means a 6–10 print. New callers pass its
+    # measured outer radius (100 for 6–10 and 120 for 5–10).
+    return (40, 80, 120 if compact == 120 else 100) if compact else _RADII
+
+
 def observed_rings(bgr, H, *, compact=False):
     """Pairs of observed and nominal radii for a residual correction in paper space."""
-    radii = (40, 80, 100) if compact else _RADII
+    radii = print_radii(compact)
     offsets, valid, ring = _edge_offsets(bgr, H, radii)
     rays = np.column_stack((np.cos(_ANGLES), np.sin(_ANGLES)))
     targets = np.asarray(radii)[ring[valid]] / 200
@@ -93,8 +99,8 @@ def observed_rings(bgr, H, *, compact=False):
 
 
 def check_rings(bgr, H, *, compact=False):
-    """Audit the transitions of a full or 6–10 face in nominal 400 mm units."""
-    radii = (40, 80, 100) if compact else _RADII
+    """Audit the transitions of a full or reduced face in nominal 400 mm units."""
+    radii = print_radii(compact)
     offsets, valid, ring = _edge_offsets(bgr, H, radii)
     details = [dict(radiusMM=r, **_stats(offsets[valid & (ring == i)], len(_ANGLES)))
                for i, r in enumerate(radii)]

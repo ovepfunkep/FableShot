@@ -319,7 +319,8 @@ if ($cam05Enabled) {
         Copy-Item -LiteralPath (Join-Path $nativeSource "cam05/$file") -Destination $cam05Destination
     }
     if ($Score06Beta) {
-        foreach ($file in @('score06.hpp', 'score06.cpp', 'score06_registration.inc', 'score06_print.inc', 'score06_damage.inc', 'score06_shafts.inc', 'score06_edges.inc')) {
+        foreach ($file in @('score06.hpp', 'score06.cpp', 'score06_registration.inc', 'score06_print.inc', 'score06_damage.inc', 'score06_shafts.inc', 'score06_edges.inc',
+                'score06_contact.inc', 'score06_groups.inc', 'score06_strokes.inc', 'score06_guides.inc', 'score06_nocks.inc', 'score06_inspect.inc')) {
             Copy-Item -LiteralPath (Join-Path $nativeSource "cam05/$file") -Destination $cam05Destination
         }
         Copy-Item -LiteralPath (Join-Path $repoRoot 'vision-lab/experiments/score06/visibility.cpp') -Destination $cam05Destination

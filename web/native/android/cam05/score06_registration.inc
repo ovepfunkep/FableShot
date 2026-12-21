@@ -54,24 +54,31 @@ Point ray(int degrees) {
 }
 
 // Audit independent half-degree-offset profiles, rejecting clipped rays.
-bool matchesRings(const cv::Mat &src, const Matrix &h) {
+struct RingSamples {
+    std::vector<Point> points;
+    std::vector<double> targets;
+    int bands = 0;
+};
+bool matchesRings(const cv::Mat &src, const Matrix &h, int rim = 200, RingSamples *observed = nullptr) {
+    const bool reduced = rim < 200;
+    const int countRays = reduced ? 540 : 720;
     const auto inv = h.inv();
-    cv::Mat_<cv::Vec2f> map(720, 65);
+    cv::Mat_<cv::Vec2f> map(countRays, 65);
     bool visible[720]{};
-    for (int i = 0; i < 720; ++i) {
+    for (int i = 0; i < countRays; ++i) {
         auto dir = ray(2 * (i % 180) + 1);
         visible[i] = true;
         for (int j = 0; j < 65; ++j) {
-            auto p = dir * ((40 * (i / 180 + 1) - 16 + .5 * j) / 200.);
+            auto p = dir * (((reduced && i >= 360 ? rim : 40 * (i / 180 + 1)) - 16 + .5 * j) / 200.);
             auto v = inv * cv::Vec3d(p.x, p.y, 1);
             double x = v[0] / v[2], y = v[1] / v[2];
             if (!(x >= 0 && y >= 0 && x <= src.cols - 1 && y <= src.rows - 1)) visible[i] = false;
             map(i, j) = visible[i] ? cv::Vec2f(float(x), float(y)) : cv::Vec2f();
         }
     }
-    cv::Mat3b scans, ends(720, 2), hsv;
+    cv::Mat3b scans, ends(countRays, 2), hsv;
     cv::remap(src, scans, map, cv::noArray(), cv::INTER_LINEAR);
-    for (int i = 0; i < 720; i++)
+    for (int i = 0; i < countRays; i++)
         for (int k = 0; k < 2; k++)
             for (int c = 0; c < 3; c++) {
                 uchar values[11];
@@ -83,9 +90,9 @@ bool matchesRings(const cv::Mat &src, const Matrix &h) {
     cv::cvtColor(ends, hsv, cv::COLOR_BGR2HSV);
     std::vector<double> errors;
     std::array<int, 4> count{};
-    for (int i = 0; i < 720; i++) {
+    for (int i = 0; i < countRays; i++) {
         int band = i / 180;
-        if (!visible[i] || !ink(hsv(i, 0), band) || !ink(hsv(i, 1), band + 1)) continue;
+        if (!visible[i] || !ink(hsv(i, 0), band) || !ink(hsv(i, 1), reduced && band == 2 ? 4 : band + 1)) continue;
         cv::Vec3d left = ends(i, 0), right = ends(i, 1);
         double contrast = cv::norm(left - right);
         if (contrast < 50) continue;
@@ -107,59 +114,22 @@ bool matchesRings(const cv::Mat &src, const Matrix &h) {
                 n++;
             }
         if (std::abs(offset / n) > 10) continue;
+        if (observed) {
+            double nominal = (reduced && band==2 ? rim : 40*(band+1))/200.;
+            observed->points.push_back(ray(2*(i%180)+1)*(nominal+offset/n/200));
+            observed->targets.push_back(nominal);
+            observed->bands += count[band]==0;
+        }
         ++count[band];
         errors.push_back(std::abs(offset / n));
     }
-    return errors.size() >= 216 &&
+    return errors.size() >= (reduced ? 270u : 216u) &&
            std::count_if(count.begin(), count.end(), [](int n) { return n >= 36; }) >= 3 &&
-           percentile(errors, .5) <= 2 && percentile(errors, .95) <= 7;
+           percentile(errors, .5) <= 2 && percentile(errors, .95) <= (reduced ? 5 : 7);
 }
 
-std::optional<Matrix> validatedFit(const cv::Mat &src, const Matrix &initial, Cancel cancelled) {
-    cv::Mat_<Point> xy(180, 520);
-    for (int i = 0; i < 180; i++)
-        for (int j = 0; j < 520; j++)
-            xy(i, j) = ray(i * 2) * (j * .0025);
-    cv::perspectiveTransform(xy, xy, initial.inv());
-    cv::Mat map;
-    xy.convertTo(map, CV_32F);
-    cv::Mat3b hsv;
-    cv::remap(src, hsv, map, cv::noArray(), cv::INTER_LINEAR);
-    cv::cvtColor(hsv, hsv, cv::COLOR_BGR2HSV);
-    std::vector<Point> samples;
-    std::vector<double> targets;
-    int bands = 0;
-    for (int band = 0; band < 4; band++) {
-        check(cancelled);
-        const double radius = std::array<double, 4>{.2, .4, .6, .8}[band];
-        auto start = samples.size();
-        for (int i = 0; i < 180; i++) {
-            int inner[521]{}, outer[521]{};
-            for (int j = 0; j < 520; j++) {
-                inner[j + 1] = inner[j] + ink(hsv(i, j), band, true);
-                outer[j + 1] = outer[j] + ink(hsv(i, j), band + 1, true);
-            }
-            double best = 0;
-            int index = 0;
-            for (int j = 20; j < 500; j++) {
-                int a = inner[j + 1] - inner[j - 19], b = outer[j + 21] - outer[j + 1];
-                double d = std::abs(.0025 * j - radius);
-                if (a < 12 || b < 12 || d > .35 * radius) continue;
-                double support = (a + b) * (1 - .05 * d);
-                if (support > best) {
-                    best = support;
-                    index = j;
-                }
-            }
-            if (index) {
-                samples.push_back(ray(i * 2) * (.0025 * index));
-                targets.push_back(radius);
-            }
-        }
-        bands += samples.size() != start;
-    }
-    int n = int(samples.size());
-    if (n < 180 || bands < 3) return {};
+std::optional<Matrix> ringAdjustment(const std::vector<Point> &samples, const std::vector<double> &targets) {
+    const int n = int(samples.size());
     // Symmetric linear block fixes the otherwise undetermined rotation.
     Matrix h = Matrix::eye();
     cv::Mat1d J(n, 7), residual(n, 1), step;
@@ -187,15 +157,86 @@ std::optional<Matrix> validatedFit(const cv::Mat &src, const Matrix &initial, Ca
     cv::Mat1d sv;
     cv::SVD::compute(h, sv);
     if (cv::determinant(h) <= 0 || sv(0) > 10 * sv(2)) return {};
-    h = h * initial;
-    if (!matchesRings(src, h)) return {};
     return h;
 }
 
-std::optional<Matrix> registerRings(const cv::Mat &src, bool outer, Cancel cancelled, bool preferComplete = false) {
+std::optional<Matrix> validatedFit(const cv::Mat &src, const Matrix &initial, Cancel cancelled, int rim = 200,
+                                   const cv::Mat *original = nullptr, Matrix resize = Matrix::eye()) {
+    const bool reduced = rim < 200;
+    cv::Mat_<Point> xy(180, 520);
+    for (int i = 0; i < 180; i++)
+        for (int j = 0; j < 520; j++)
+            xy(i, j) = ray(i * 2) * (j * .0025);
+    cv::perspectiveTransform(xy, xy, initial.inv());
+    cv::Mat map;
+    xy.convertTo(map, CV_32F);
+    cv::Mat3b hsv;
+    cv::remap(src, hsv, map, cv::noArray(), cv::INTER_LINEAR);
+    cv::cvtColor(hsv, hsv, cv::COLOR_BGR2HSV);
+    std::vector<Point> samples;
+    std::vector<double> targets;
+    int bands = 0;
+    for (int band = 0; band < (reduced ? 3 : 4); band++) {
+        check(cancelled);
+        const double radius = reduced && band == 2 ? rim / 200. : std::array<double, 4>{.2, .4, .6, .8}[band];
+        auto start = samples.size();
+        for (int i = 0; i < 180; i++) {
+            int inner[521]{}, outer[521]{};
+            for (int j = 0; j < 520; j++) {
+                inner[j + 1] = inner[j] + ink(hsv(i, j), band, true);
+                outer[j + 1] = outer[j] + ink(hsv(i, j), reduced && band == 2 ? 4 : band + 1, true);
+            }
+            double best = 0;
+            int index = 0;
+            for (int j = 20; j < 500; j++) {
+                int a = inner[j + 1] - inner[j - 19], b = outer[j + 21] - outer[j + 1];
+                double d = std::abs(.0025 * j - radius);
+                if (a < 12 || b < 12 || d > .35 * radius) continue;
+                double support = (a + b) * (1 - .05 * d);
+                if (support > best) {
+                    best = support;
+                    index = j;
+                }
+            }
+            if (index) {
+                samples.push_back(ray(i * 2) * (.0025 * index));
+                targets.push_back(radius);
+            }
+        }
+        bands += samples.size() != start;
+    }
+    if (samples.size() < (original ? 155u : 180u) || bands < 3) return {};
+    auto adjustment = ringAdjustment(samples,targets);
+    if (!adjustment) return {};
+    auto h = *adjustment * initial;
+    if (!original) return matchesRings(src,h,rim) ? std::optional<Matrix>(h) : std::nullopt;
+
+    // Locate the actual colour plateaus on the source pixels. The initial
+    // transform may be a few mm off on a small, tilted or clipped face.
+    h = h * resize;
+    for (int attempt = 0; attempt <= 3; ++attempt) {
+        check(cancelled);
+        RingSamples observed;
+        if (matchesRings(*original,h,rim,&observed)) return h;
+        if (attempt==3 || observed.points.size()<150 || observed.bands<3) break;
+        adjustment = ringAdjustment(observed.points,observed.targets);
+        if (!adjustment) break;
+        h = *adjustment * h;
+    }
+    return {};
+}
+
+std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel cancelled, bool preferComplete = false,
+                                    int rim = 200, std::vector<Matrix>* strip = nullptr, bool retry = false) {
+    const bool reduced = rim < 200, rescue = reduced || retry;
+    const double ratio = rescue ? std::min(1.,900./std::max(original.rows,original.cols)) : 1.;
+    const double shift = (ratio-1)*.5;
+    const Matrix resize(ratio,0,shift,0,ratio,shift,0,0,1);
+    cv::Mat src = original;
+    if (ratio<1) cv::resize(original,src,{},ratio,ratio,cv::INTER_AREA);
     cv::Mat3b hsv;
     cv::cvtColor(src, hsv, cv::COLOR_BGR2HSV);
-    int size = std::max(3, cvRound(std::min(src.rows, src.cols) / (outer ? 35. : 45.)) | 1);
+    int size = std::max(3, cvRound(std::min(src.rows, src.cols) / (rescue ? 100. : outer ? 35. : 45.)) | 1);
     auto kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, {size, size});
     std::optional<Matrix> best;
     std::vector<Matrix> fits;
@@ -214,10 +255,10 @@ std::optional<Matrix> registerRings(const cv::Mat &src, bool outer, Cancel cance
                          outer ? cv::CHAIN_APPROX_SIMPLE : cv::CHAIN_APPROX_NONE);
         std::stable_sort(contours.begin(), contours.end(),
                          [](auto &a, auto &b) { return cv::contourArea(a) > cv::contourArea(b); });
-        for (int i = 0; i < std::min(int(contours.size()), outer ? 2 : 1); i++) {
+        for (int i = 0; i < std::min(int(contours.size()), rescue ? 4 : outer ? 2 : 1); i++) {
             std::vector<cv::Point> hull;
             cv::convexHull(contours[i], hull);
-            if (hull.size() < 5 || cv::contourArea(hull) < src.total() * (outer ? .01 : .0025)) continue;
+            if (hull.size() < 5 || cv::contourArea(hull) < src.total() * (rescue ? .002 : outer ? .01 : .0025)) continue;
             auto e = cv::fitEllipse(hull);
             double x = e.center.x, y = e.center.y, a = e.size.width, b = e.size.height;
             if (!outer) {
@@ -227,30 +268,51 @@ std::optional<Matrix> registerRings(const cv::Mat &src, bool outer, Cancel cance
                 return {};
             }
             if (!(x >= 0 && x < src.cols && y >= 0 && y < src.rows && std::min(a, b) >= 1 &&
-                  std::min(a, b) >= .5 * std::max(a, b) && std::isfinite(e.angle)))
+                  std::min(a, b) >= (rescue ? .25 : .5) * std::max(a, b) && std::isfinite(e.angle)))
                 continue;
             double theta = e.angle * (CV_PI / 180.), c = std::cos(theta), s = std::sin(theta);
-            double k = (band == 1 ? .8 : 1.2);
+            double k = band == 1 ? .8 : 1.2;
             double u = c * c * k / a + s * s * k / b, v = c * s * (k / a - k / b),
                    w = s * s * k / a + c * c * k / b;
             auto found =
-                validatedFit(src, Matrix(u, v, -u * x - v * y, v, w, -v * x - w * y, 0, 0, 1), cancelled);
+                validatedFit(src, Matrix(u, v, -u * x - v * y, v, w, -v * x - w * y, 0, 0, 1), cancelled, rim,
+                             rescue ? &original : nullptr, resize);
             if (found) fits.push_back(*found);
         }
+    }
+    if (strip) {
+        auto center = [](const Matrix &h) { return project(h.inv(), {0, 0}); };
+        auto separation = [&](const Matrix &a, const Matrix &b) { return cv::norm(project(a, center(b))); };
+        std::vector<Matrix> unique;
+        for (const auto &h : fits) {
+            if (std::none_of(unique.begin(), unique.end(), [&](const auto &u) { return separation(u,h) <= .05; }))
+                unique.push_back(h);
+        }
+        // Never guess a spot number from a cropped pair or a second column.
+        if (unique.size() != 3) return {};
+        std::sort(unique.begin(), unique.end(), [&](const auto &a, const auto &b) { return center(a).y < center(b).y; });
+        Point a = center(unique[1]) - center(unique[0]), b = center(unique[2]) - center(unique[1]);
+        if (std::min(a.y,b.y) <= std::max(std::abs(a.x),std::abs(b.x)) ||
+            a.dot(b) < .97 * cv::norm(a) * cv::norm(b)) return {};
+        for (int i = 0; i < 2; ++i)
+            for (double d : {separation(unique[i],unique[i+1]), separation(unique[i+1],unique[i])})
+                if (!(d >= .85 && d <= 1.65)) return {};
+        *strip = unique;
+        return unique[1];
     }
     auto visible = [&](const Matrix &h, double radius) {
         const auto inv = h.inv();
         for (int i = 0; i < 32; ++i) {
             double theta = i * CV_PI / 16;
             auto p = project(inv, Point(std::cos(theta), std::sin(theta)) * radius);
-            if (p.x < 0 || p.y < 0 || p.x >= src.cols || p.y >= src.rows) return false;
+            if (p.x < 0 || p.y < 0 || p.x >= original.cols || p.y >= original.rows) return false;
         }
         return true;
     };
-    bool complete = preferComplete && fits.size() > 1 &&
-        std::any_of(fits.begin(), fits.end(), [&](const auto &h) { return visible(h, .6); });
+    bool complete = preferComplete && !retry && fits.size() > 1 &&
+        std::any_of(fits.begin(), fits.end(), [&](const auto &h) { return visible(h, reduced ? rim / 200. : .6); });
     for (const auto &found : fits) {
-        if (complete && !visible(found, .1)) continue;
+        if (complete && !visible(found, reduced ? .2 : .1)) continue;
         if (!best)
             best = found;
         else {

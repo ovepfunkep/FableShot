@@ -1,5 +1,5 @@
-import type { Point, TargetSpec } from '../target.ts';
-import { scoringProfileId } from '../target.ts';
+import type { Point, TargetSpec, TargetSpot } from '../target.ts';
+import { acceptsDiameter, getTargetProfile } from '../target.ts';
 import { inverse, uprightSize } from './geometry.ts';
 
 export const VISION_SCHEMA_VERSION = 1;
@@ -18,13 +18,15 @@ export type Cam05Evidence = {
 export type Cam05Frame = { frameId: string; requestId: string; test: boolean; score06?: true };
 export const SCORE06_ENGINE = 'score06-paper/1';
 export function supportsScore06Profile(spec: TargetSpec) {
-  return scoringProfileId(spec.profileId) === 'wa-indoor-outer-v1' && spec.diameterMm === 400 &&
-    Number.isFinite(spec.shaftDiameterMm) && spec.shaftDiameterMm > 0;
+  const profile = getTargetProfile(spec.profileId);
+  return !!profile && acceptsDiameter(profile, spec.diameterMm) &&
+    Number.isFinite(spec.shaftDiameterMm) && spec.shaftDiameterMm >= 1 && spec.shaftDiameterMm <= 20;
 }
 
-// Scores recorded here describe the lab's 6 mm profile. The draft uses the
-// local tolerance and the diameter actually selected for the series.
+// New observations carry the selected profile's numeric scores. Re-grade the
+// measured local contact in the draft, including observations from older builds.
 export type Score06Detail = {
+  spot?: TargetSpot;
   uncertaintyMm: number;
   ringOffsetMm?: number;
   positionUncertain: boolean;
@@ -38,7 +40,7 @@ export type Score06Observation = {
   manualReview: true;
   proposals: readonly Point[]; // Paper coordinates in units of one radius, Y down.
   pending: readonly Point[];
-  registration?: 'rings' | 'outer_rings' | 'verified_rings' | 'classic';
+  registration?: 'rings' | 'outer_rings' | 'verified_rings' | 'classic' | 'spot' | 'six' | 'triple';
   balanced?: boolean;
   damageAdjusted?: boolean;
   details?: readonly Score06Detail[];
@@ -70,6 +72,7 @@ export type FrameGeometry = {
   height: number;
   orientation: 0 | 90 | 180 | 270; // Clockwise from the original raster.
   crop: { x: number; y: number; width: number; height: number }; // Pixels after rotation.
+  spotMatrices?: readonly Homography[]; // Upright order, each maps sensor edges to one local face.
   originalToPaper: Homography | null; // Row-major, original raster pixel edges to paper.
 };
 export type Candidate = Contact & {
@@ -207,27 +210,30 @@ function isCam05Observation(value: Record<string, unknown>, candidates: Candidat
 }
 
 // Shaft contacts allow 5 mm plus at most 4 mm from a partially visible divider.
-function paperDetails(items: unknown, length: number) {
+function paperDetails(items: unknown, length: number, registration: unknown) {
   return Array.isArray(items) && items.length === length && Array.from(items).every(item =>
     record(item) && finite(item.uncertaintyMm) && item.uncertaintyMm >= 0 && item.uncertaintyMm <= 9 &&
     (item.ringOffsetMm === undefined || (finite(item.ringOffsetMm) && Math.abs(item.ringOffsetMm) <= 4)) &&
     typeof item.positionUncertain === 'boolean' && typeof item.nearby === 'boolean' &&
+    (registration === 'triple' ? integer(item.spot) && item.spot >= 0 && item.spot <= 2 : item.spot === undefined) &&
     integer(item.score) && Array.isArray(item.range) && scoreRange(item.range) &&
-    item.range[1] - item.range[0] <= 1 && item.range[0] <= item.score && item.score <= item.range[1]);
+    (item.range[1] - item.range[0] <= 1 || item.range[0] === 0 &&
+      (registration === 'six' && item.range[1] === 5 || (registration === 'spot' || registration === 'triple') && item.range[1] === 6)) && item.range[0] <= item.score && item.score <= item.range[1]);
 }
 
 function isScore06Observation(value: Record<string, unknown>, image: FrameGeometry) {
   const { score06, calibration, candidates, engineVersion } = value;
-  if (score06 === undefined) return engineVersion !== SCORE06_ENGINE;
+  if (score06 === undefined) return !image.spotMatrices && engineVersion !== SCORE06_ENGINE;
   if (engineVersion !== SCORE06_ENGINE || value.cam05 !== undefined || !record(score06) ||
       !requestId(score06.requestId) || value.frameId !== `capture-${score06.requestId}` ||
       !Array.isArray(candidates) || candidates.length || !record(calibration) || score06.manualReview !== true ||
       !Array.isArray(score06.proposals) || !Array.isArray(score06.pending)) return false;
   if (score06.details !== undefined || score06.pendingDetails !== undefined || score06.registration !== undefined ||
       score06.balanced !== undefined || score06.damageAdjusted !== undefined) {
-    if (!['rings', 'outer_rings', 'verified_rings', 'classic'].some(name => name === score06.registration) ||
+    if (!['rings', 'outer_rings', 'verified_rings', 'classic', 'spot', 'six', 'triple'].some(name => name === score06.registration) ||
         typeof score06.balanced !== 'boolean' || typeof score06.damageAdjusted !== 'boolean' ||
-        !paperDetails(score06.details, score06.proposals.length) || !paperDetails(score06.pendingDetails, score06.pending.length) ||
+        !paperDetails(score06.details, score06.proposals.length, score06.registration) ||
+        !paperDetails(score06.pendingDetails, score06.pending.length, score06.registration) ||
         score06.scoreRanges !== undefined || score06.additional !== undefined) return false;
   }
   if (score06.scoreRanges !== undefined && (!Array.isArray(score06.scoreRanges) ||
@@ -236,7 +242,10 @@ function isScore06Observation(value: Record<string, unknown>, image: FrameGeomet
   if (score06.additional !== undefined && (!Array.isArray(score06.additional) || score06.additional.length > 12 ||
       !score06.additional.every(item => record(item) && point(item.point) && integer(item.score) && item.score >= 1 && item.score <= 10))) return false;
   const points = [...score06.proposals, ...score06.pending];
-  if (!points.every(point) || !unique(points.map(p => JSON.stringify([p.x, p.y])))) return false;
+  const triple = score06.registration === 'triple';
+  if (!!image.spotMatrices !== triple) return false;
+  const details = triple ? [...score06.details as Score06Detail[], ...score06.pendingDetails as Score06Detail[]] : [];
+  if (!points.every(point) || !unique(points.map((p, i) => JSON.stringify([details[i]?.spot, p.x, p.y])))) return false;
   if (score06.status === 'registration_failed') return !points.length && !(score06.additional as unknown[] | undefined)?.length && calibration.quality === 'unregistered' &&
     image.originalToPaper === null && calibration.uncertaintyRadius === null;
   return calibration.quality === 'usable' && calibration.uncertaintyRadius === 5 / 200 &&
@@ -246,13 +255,16 @@ function isScore06Observation(value: Record<string, unknown>, image: FrameGeomet
 function isGeometry(value: unknown): value is FrameGeometry {
   if (!record(value) || !integer(value.width) || value.width === 0 || !integer(value.height) || value.height === 0 ||
     (value.orientation !== 0 && value.orientation !== 90 && value.orientation !== 180 && value.orientation !== 270)) return false;
-  const { crop, originalToPaper } = value;
+  const { crop, originalToPaper, spotMatrices } = value;
+  const usable = (m: unknown) => Array.isArray(m) && m.length === 9 && Array.from(m).every(finite) &&
+    inverse(m as unknown as Homography) !== null;
+  if (spotMatrices !== undefined && (!Array.isArray(spotMatrices) || spotMatrices.length !== 3 ||
+      !Array.from(spotMatrices).every(usable) || !usable(originalToPaper))) return false;
   if (!record(crop) || !integer(crop.x) || !integer(crop.y) || !integer(crop.width) || crop.width === 0 ||
     !integer(crop.height) || crop.height === 0) return false;
   const size = uprightSize(value as unknown as FrameGeometry);
   return crop.x + crop.width <= size.width && crop.y + crop.height <= size.height &&
-    (originalToPaper === null || Array.isArray(originalToPaper) && originalToPaper.length === 9 &&
-      Array.from(originalToPaper).every(finite) && inverse(originalToPaper as unknown as Homography) !== null);
+    (originalToPaper === null || usable(originalToPaper));
 }
 
 export function isFrameObservation(value: unknown): value is FrameObservation {

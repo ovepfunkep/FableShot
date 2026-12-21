@@ -145,9 +145,22 @@ class RegressionInputsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.collect()
 
+    def test_all_profiles_from_diagnostic_zips(self):
+        from target_profile import FACES
+        for profile, face in FACES.items():
+            case = _case('series')
+            case['target'].update(profileId=profile, diameterMm=face.diameters[-1] if face.diameters else 525)
+            if face.vertical:
+                case['actualSeries']['shots'][0].update(spot=2, point=dict(x=.1, y=0))
+            self.export('FableShot-Vision-test.zip', case, [_PNG])
+            rows, _, _ = self.collect()
+            self.assertEqual(rows[0]['target'], case['target'])
+            if face.vertical:
+                self.assertEqual(rows[0]['diaryPoints'][0], [.1, 0., 2])
+
     def test_profile_variants_require_a_valid_number_and_the_same_sheet(self):
         invalid = [dict(shaftDiameterMm=v) for v in (None, True, '4.5', .99, 20.1, float('nan'), float('inf'))]
-        invalid.extend([dict(profileId='other'), dict(diameterMm=600), dict(unknown=1)])
+        invalid.extend([dict(profileId='other'), dict(diameterMm=601), dict(unknown=1)])
         for changes in invalid:
             with self.subTest(changes=changes):
                 case = _case('series')

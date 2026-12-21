@@ -37,8 +37,15 @@ def register(image):
     return None, None, attempts
 
 
-def recognize(image, arc, *, tone=True, rings=False, shafts_only=False):
+def recognize(image, arc, *, tone=True, rings=False, shafts_only=False, inspect_shafts=False, target=None):
     start = perf_counter()
+    from target_profile import valid_target, FACES, grade_contact
+    if target is not None and (not shafts_only or not valid_target(target)):
+        raise ValueError('Expected --shafts and a valid target profile')
+    face = FACES[target['profileId']] if target else None
+    margin = 200*target['shaftDiameterMm']/target['diameterMm'] if target else 3
+    if inspect_shafts and not shafts_only:
+        raise ValueError('Additional shaft checks require --shafts')
     if rings or shafts_only:
         from paper import arc_measure
         from print_peaks import enough_detail, print_peaks
@@ -46,10 +53,12 @@ def recognize(image, arc, *, tone=True, rings=False, shafts_only=False):
         from shaft_marks import shaft_marks, torn_print
 
         balanced = balance_paper(image)
-        matrix = register_rings(balanced)
+        reduced = face and face.minimum > 1
+        matrices = None
+        matrix = None if reduced else register_rings(balanced)
         registration = 'rings' if matrix is not None else 'outer_rings'
         outer = None
-        if matrix is None:
+        if not reduced and matrix is None:
             outer = matrix = register_outer_rings(balanced, prefer_complete=shafts_only)
             # A torn sheet may lose an outer contour with a small exposure
             # change. Only use the retry for shafts, after checking the fit
@@ -58,16 +67,47 @@ def recognize(image, arc, *, tone=True, rings=False, shafts_only=False):
                 retry = register_outer_rings(power(balanced, .75), prefer_complete=shafts_only)
                 if retry is not None and matches_rings(balanced, retry):
                     matrix = retry
+        spot = False
+        if reduced:
+            from ring_registration import register_reduced
+            spot = face.outer
+            matrices = register_reduced(balanced, spot, face.vertical)
+            if matrices:
+                matrix = matrices[len(matrices)//2]
+            registration = 'triple' if face.vertical else 'six' if spot == 120 else 'spot'
+        elif inspect_shafts and matrix is None:
+            from ring_registration import register_layout
+            matrices, spot = register_layout(balanced)
+            if matrices:
+                matrix = matrices[len(matrices)//2]
+            registration = ('triple' if matrices and len(matrices) == 3 else 'six' if spot == 120
+                            else 'spot' if spot else 'alternate_rings')
         marks = None
         if matrix is not None and (shafts_only or torn_print(balanced, matrix)):
             registered = perf_counter()
-            marks = shaft_marks(balanced, matrix, patterned=shafts_only)
+            if inspect_shafts or reduced:
+                marks = []
+                for i, h in enumerate(matrices or [matrix]):
+                    options = dict(patterned=True, inspect=True, spot=spot)
+                    if target:
+                        options['margin'] = margin
+                    contacts = shaft_marks(balanced, h, **options) or []
+                    if registration == 'triple':
+                        contacts = [dict(p, spot=i) for p in contacts]
+                    marks.extend(contacts)
+            elif target:
+                marks = shaft_marks(balanced, matrix, patterned=True, margin=margin)
+            else:
+                marks = shaft_marks(balanced, matrix, patterned=shafts_only)
         # A direct shaft experiment must never silently score holes.
         if shafts_only and matrix is None:
             return dict(status='registration_failed', proposals=[], pending=[], manualReview=True,
                         H=None, attempts=[], ms=(perf_counter()-start)*1000)
         if shafts_only:
             marks = marks or []
+            if target:
+                floor = 11-spot//20 if spot and not reduced else None
+                marks = [grade_contact(q, target, minimum=floor) for q in marks]
         if marks is None:
             compact = _compact_arc() if arc is not None else partial(arc_measure, radii=(5, 7, 10, 14))
         if marks is None and registration == 'outer_rings':
@@ -100,8 +140,12 @@ def recognize(image, arc, *, tone=True, rings=False, shafts_only=False):
                 diagnostics = {}
                 accepted, pending = print_peaks(balanced, matrix, arc, compact=compact,
                                                 outer=registration != 'rings', diagnostics=diagnostics)
+            if registration == 'triple':
+                diagnostics['spotMatrices'] = [h.reshape(-1).tolist() for h in matrices]
+            if spot and face and not reduced:
+                diagnostics['profileMismatch'] = True
             end = perf_counter()
-            return dict(status='ok' if accepted else 'check_manually', manualReview=True,
+            return dict(status='ok' if accepted and not diagnostics.get('profileMismatch') else 'check_manually', manualReview=True,
                         H=matrix.reshape(-1).tolist(), proposals=accepted, pending=pending, additional=[],
                         registration=registration, balanced=balanced is not image,
                         wallRegistrationMS=(registered - start) * 1000,
@@ -136,11 +180,25 @@ if __name__ == '__main__':
     modes.add_argument('--no-tone', action='store_true', help='Disable profile-specific tone and centre checks')
     modes.add_argument('--rings', action='store_true', help='Try the experimental colour ring and print fit first')
     modes.add_argument('--shafts', action='store_true', help='Use visible shafts only, including on intact paper')
+    parser.add_argument('--inspect-shafts', action='store_true', help='With --shafts, check occluded ends and 6–10 faces')
+    from target_profile import FACES, valid_target
+    parser.add_argument('--profile', choices=FACES)
+    parser.add_argument('--diameter-mm', type=int)
+    parser.add_argument('--shaft-mm', type=float)
     opt = parser.parse_args()
+    target = None
+    if any(v is not None for v in (opt.profile, opt.diameter_mm, opt.shaft_mm)):
+        target = dict(profileId=opt.profile, diameterMm=opt.diameter_mm,
+                      shaftDiameterMm=6 if opt.shaft_mm is None else opt.shaft_mm)
+        if not opt.shafts or not valid_target(target):
+            parser.error('Use --shafts --profile ID --diameter-mm N [--shaft-mm N] with a valid target')
+    if opt.inspect_shafts and not opt.shafts:
+        parser.error('--inspect-shafts requires --shafts')
     cv.setNumThreads(1)
     photo = cv.imdecode(np.frombuffer(opt.photo.read_bytes(), np.uint8), cv.IMREAD_COLOR)
     if photo is None:
         parser.error('Cannot decode image')
     arc = None if opt.shafts else load(BIN / 'visibility.dll')
-    print(json.dumps(recognize(photo, arc, tone=not opt.no_tone, rings=opt.rings, shafts_only=opt.shafts),
+    print(json.dumps(recognize(photo, arc, tone=not opt.no_tone, rings=opt.rings, shafts_only=opt.shafts,
+                               inspect_shafts=opt.inspect_shafts, target=target),
                      allow_nan=False, indent=2))
