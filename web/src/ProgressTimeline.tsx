@@ -161,7 +161,7 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
           {axisTicks.map(value => <line key={value} x1="0" x2={trackWidth} y1={y(value)} y2={y(value)} className="progress-timeline-grid" />)}
           {guide.includes('C ') && <path className="progress-cumulative-line" d={guide} />}
           {historyPath && <path className="progress-history-line" d={historyPath} />}
-          {comparablePath && <path className="progress-timeline-line" d={comparablePath} />}
+          {comparablePath && <path className="progress-timeline-line" pathLength="1" d={comparablePath} />}
           {selectionX !== undefined && <line className="chart-selection-line" x1={selectionX} x2={selectionX} y1={20} y2={baselineY} />}
           {visible.filter(point => point.values[metric] !== null).map(point => {
             const cy = y(point.values[metric]!);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BottomSheet } from './BottomSheet.tsx';
+import { BottomSheet, useConfirmation } from './BottomSheet.tsx';
 import { bracket, downstream } from './arena.ts';
 import type { Match } from './arena-bracket.ts';
 import type { DuelCard, Side } from './arena-scoring.ts';
@@ -77,6 +77,7 @@ function MatchEditor({ state, send, busy, error, match, matches, close }: Contro
   const [reason, setReason] = useState('');
   const [closest, setClosest] = useState<Side | null>(null);
   const { score, add, side, number } = duelInput(state, card);
+  const { ask, confirmation } = useConfirmation();
   const dirty = JSON.stringify(card) !== JSON.stringify(saved);
   const affected = correcting ? downstream(matches, match.id) : [];
   const walkover = match.record?.walkover;
@@ -94,7 +95,12 @@ function MatchEditor({ state, send, busy, error, match, matches, close }: Contro
   }
 
   return <BottomSheet title={stageName(match) + ' · ' + match.id} tag="arena-match-editor" onClose={close}
-    onDismissRequest={() => !busy && (!dirty || window.confirm('Закрыть без сохранения ввода?'))}>
+    onDismissRequest={() => {
+      if (busy) return false;
+      if (dirty) ask({ title: 'Закрыть без сохранения ввода?', action: 'Не сохранять', accept: close });
+      return !dirty;
+    }}>
+    {confirmation}
     <fieldset className="arena-stack arena-content" disabled={busy}>
       <small>{conditionsLabel(target)}</small>
       <div className="tournament-fields">

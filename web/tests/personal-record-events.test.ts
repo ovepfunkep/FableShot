@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
-import { calculatePersonalRecordEvents, isPersonalRecordEvent, personalRecordGroups, personalRoundRecords, personalSeriesRecords, personalVolumeRecord } from '../src/personal-record-events.ts';
+import { rebuildPersonalRecords, calculatePersonalRecordEvents, isPersonalRecordEvent, personalRecordGroups, personalRoundRecords, personalSeriesRecords, personalVolumeRecord } from '../src/personal-record-events.ts';
 import type { DiaryEntry } from '../src/persistence.ts';
 import { reconcileConditionsCorrection } from '../src/conditions-correction-results.ts';
 import type { Diary } from '../src/persistence.ts';
@@ -154,4 +154,48 @@ test('round records compare only full rounds with matching limits and conditions
   assert.equal(event.previousSessionId, 'old');
   assert.equal(event.previousValue, 48);
   assert.equal(event.value, 54);
+});
+
+test('historical replay includes imported results, corrects stale records and never announces backfill', () => {
+  const historical = training('imported-best', [[10, 10, 9]], '2026-10-10');
+  historical.nativeArchiveSession = 'archived-best';
+  historical.createdAt = '2026-11-12T12:00:00Z'; // arrived after the current training
+  const older = training('old-baseline', [[8, 8, 8]], '2026-10-01');
+  const current = training('current', [[9, 9, 9]], '2026-11-11');
+  current.personalRecords = calculate(current, [older]);
+  assert.equal(current.personalRecords[0]?.value, 27);
+  const replay = rebuildPersonalRecords([current, historical, older], null);
+  assert.deepEqual(replay[0].personalRecords, []);
+  const record = replay[1].personalRecords?.[0];
+  assert.equal(record?.value, 29);
+  assert.equal(record?.previousSessionId, older.id);
+  assert.equal(record?.seriesId, 2);
+  assert.equal(record?.recordedAtMs, Date.parse(historical.practice.savedAt!));
+  assert.equal(record?.notifiedAtMs, record?.recordedAtMs);
+  assert.equal(rebuildPersonalRecords(replay, null), replay);
+
+  const corrected = rebuildPersonalRecords([replay[0], { ...replay[1], deletedAt: current.startedAt }, older], null);
+  assert.equal(corrected[0].personalRecords?.[0]?.value, 27);
+  assert.notEqual(corrected[0].personalRecords?.[0]?.notifiedAtMs, null);
+  const newBest = training('new-best', [[10, 10, 10]], '2026-11-12');
+  const finished = rebuildPersonalRecords([...replay, newBest], null, newBest.id);
+  assert.equal(finished.at(-1)?.personalRecords?.[0]?.previousValue, 29);
+  assert.equal(finished.at(-1)?.personalRecords?.[0]?.notifiedAtMs, null);
+});
+
+test('late import reproduces the old false record and replay fixes it after edit and restore', () => {
+  const baseline = training('base', [[8,8,8]], '2026-10-01');
+  const imported = training('import', [[10,10,9]], '2026-10-02');
+  imported.createdAt = '2026-11-12T12:00:00Z';
+  const recent = training('recent', [[9,9,9]], '2026-11-11');
+  recent.personalRecords = calculate(recent, [baseline, imported]);
+  assert.equal(recent.personalRecords[0]?.value, 27);
+  const corrected = rebuildPersonalRecords([recent,baseline,imported],null);
+  assert.deepEqual(corrected[0].personalRecords, []);
+  const edited = training('import', [[8,8,9]], '2026-10-02');
+  const replay = rebuildPersonalRecords([corrected[0],baseline,edited],null);
+  assert.equal(replay[0].personalRecords?.[0].previousValue,25);
+  assert.ok(replay[0].personalRecords?.[0].notifiedAtMs);
+  assert.deepEqual(rebuildPersonalRecords([replay[0],baseline,imported],null)[0].personalRecords,[]);
+  assert.deepEqual(rebuildPersonalRecords([],null),[]);
 });

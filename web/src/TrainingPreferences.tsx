@@ -12,7 +12,8 @@ import { supportsAppScale, useNativeAppScale } from './native-app-scale.ts';
 import './training-preferences.css';
 import './web-theme.css';
 
-type PreferencesState = { preferences: TrainingPreferences; legacyHideScores: boolean; error: string; readable: boolean; themeMode: ThemeMode; previewAppearance: (patch: ThemePreferences, origin?: HTMLElement) => void; clearAppearancePreview: () => void; setThemeMode: (mode: ThemeMode, origin?: HTMLElement) => void; update: (value: TrainingPreferences) => Promise<boolean>; patch: (value: Partial<TrainingPreferences>) => Promise<boolean> };
+type AppearancePreview = ThemePreferences & { animations?: boolean };
+type PreferencesState = { preferences: TrainingPreferences; legacyHideScores: boolean; error: string; readable: boolean; themeMode: ThemeMode; previewAppearance: (patch: AppearancePreview, origin?: HTMLElement) => void; clearAppearancePreview: () => void; setThemeMode: (mode: ThemeMode, origin?: HTMLElement) => void; update: (value: TrainingPreferences) => Promise<boolean>; patch: (value: Partial<TrainingPreferences>) => Promise<boolean> };
 const PreferencesContext = createContext<PreferencesState | null>(null);
 export const PracticeHideScores = createContext(false);
 
@@ -26,7 +27,7 @@ export function TrainingPreferencesProvider({ children }: { children: ReactNode 
   const preferences = state.value ?? DEFAULT_PREFERENCES;
   const writes = useRef(Promise.resolve());
   const [previewMode, setPreviewMode] = useState<ThemeMode>();
-  const [appearanceDraft, setAppearanceDraft] = useState<ThemePreferences | undefined>();
+  const [appearanceDraft, setAppearanceDraft] = useState<AppearancePreview | undefined>();
   const [initialMode] = useState(() => resolveThemeAppearance('system', window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ?? false));
   const initialModeSaved = useRef(false);
   const themeRequest = useRef(0);
@@ -39,13 +40,14 @@ export function TrainingPreferencesProvider({ children }: { children: ReactNode 
     if (state.value.themeMode !== 'light' && state.value.themeMode !== 'dark') void write({ themeMode: initialMode });
   }, [state.value, initialMode]);
   const clearAppearancePreview = useCallback(() => setAppearanceDraft(undefined), []);
-  const previewAppearance = useCallback((patch: ThemePreferences, origin?: HTMLElement) => {
+  const previewAppearance = useCallback((patch: AppearancePreview, origin?: HTMLElement) => {
     revealTheme(() => setAppearanceDraft(previous => ({ ...previous, ...patch })), preferences.animations ? origin : undefined);
   }, [preferences.animations]);
   useNativeAppScale(preferences.useSystemScale === true);
+  const motion = appearanceDraft?.animations ?? preferences.animations;
   useLayoutEffect(() => {
-    document.documentElement.dataset.motion = preferences.animations ? 'on' : 'off';
-  }, [preferences.animations]);
+    document.documentElement.dataset.motion = motion ? 'on' : 'off';
+  }, [motion]);
   function update(value: TrainingPreferences): Promise<boolean> {
     // The score flag exposed to input components is a view of the current practice.
     const keys = Object.keys({ ...preferences, ...value }) as (keyof TrainingPreferences)[];

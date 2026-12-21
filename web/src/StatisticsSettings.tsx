@@ -3,8 +3,14 @@ import { REPORT_BLOCKS, reportBlockOrder, STATISTIC_SECTIONS, statisticVisible }
 import type { ReportBlock } from './statistics-visibility.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 
-export function StatisticsSettings() {
-  const { preferences, update, error } = useTrainingPreferences();
+type Settings = ReturnType<typeof useTrainingPreferences>;
+
+export function StatisticsSettings({ draft }: {
+  draft?: Pick<Settings, 'preferences'> & { update: (next: Settings['preferences']) => void };
+} = {}) {
+  const saved = useTrainingPreferences();
+  const { preferences, update } = draft ?? saved;
+  const error = saved.error;
   const disabled = preferences.disabledStatistics ?? [];
   const order = reportBlockOrder(preferences);
   const drag = useRef<ReportBlock | null>(null);

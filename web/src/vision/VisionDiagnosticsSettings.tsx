@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import './diagnostics.css';
 import { exportDocument } from '../document-export.ts';
 import { clearVisionDiagnostics, diagnosticConsent, diagnosticSummary, diagnosticZip,
-  readDiagnosticCases, setDiagnosticConsent } from './diagnostics.ts';
+  readDiagnosticCases, removeExportedDiagnosticCases, setDiagnosticConsent } from './diagnostics.ts';
 
 export function VisionDiagnosticsSettings() {
   const [enabled, setEnabled] = useState(() => diagnosticConsent().enabled);
@@ -42,7 +42,15 @@ export function VisionDiagnosticsSettings() {
         const bytes = await diagnosticZip(cases, 1, 1);
         const result = await exportDocument({ name: 'FableShot-Vision-' + new Date().toISOString().slice(0, 10) + '.zip',
           bytes, mimeType: 'application/zip', saveOnly: true, diagnosticArchive: true });
-        setMessage(result.saved ? 'ZIP сохранён. Диагностика осталась на устройстве.' : 'Сохранение отменено.');
+        if (!result.saved) { setMessage('Сохранение отменено.'); return; }
+        if (!result.saveConfirmed) {
+          setMessage('Скачивание ZIP началось. Браузер не подтверждает сохранение, поэтому диагностика осталась на устройстве.');
+          return;
+        }
+        try {
+          await removeExportedDiagnosticCases(cases);
+          setMessage('ZIP сохранён. Выгруженная диагностика очищена.');
+        } catch { setMessage('ZIP сохранён, но автоматически очистить диагностику не удалось.'); }
       }
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Не удалось выполнить действие.'); }
     finally { lock.current = false; if (active.current) { setBusy(false); void refresh(); } }
@@ -54,7 +62,7 @@ export function VisionDiagnosticsSettings() {
       <button type="button" className="preference-switch" role="switch" aria-label="Диагностика камеры" aria-checked={enabled}
         data-testid="setting-vision-diagnostics" disabled={busy} onClick={toggle}><span /></button>
     </div>
-    <p className="preference-subtitle">Кадры, предложения алгоритма и итоговые попадания из дневника, даже после выхода из скана. На устройстве, до 14 дней и 150 МБ.</p>
+    <p className="preference-subtitle">Кадры, предложения алгоритма и итоговые попадания из дневника, даже после выхода из скана. На устройстве, до 14 дней и 150 МБ. После подтверждённого сохранения ZIP выгруженные данные очищаются.</p>
     <p data-testid="vision-diagnostic-summary">{summary ? `${summary.cases} серий · ${summary.frames} кадров · ${(summary.bytes / 1048576).toFixed(1)} МБ` : 'Проверяем хранилище…'}</p>
     <div className="preference-row vision-diagnostic-actions">
       <button type="button" className="primary" data-testid="vision-diagnostic-export" disabled={busy || !summary?.cases} onClick={() => void run('export')}>Выгрузить ZIP</button>

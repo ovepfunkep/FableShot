@@ -42,10 +42,10 @@ async function cases(page: Page) {
     return (await module.readDiagnosticCases()).map((c: any) => ({ id: c.id, review: c.review, reviewStatus: c.reviewStatus, actualSeries: c.actualSeries, frames: c.attempts.flatMap((a: any) => a.frames).length }));
   });
 }
-for (const mode of ['legacy', 'score06-review', 'score06-manual'] as const) {
+for (const mode of ['legacy', 'score06-review', 'score06-manual', 'deferred'] as const) {
 const score06 = mode !== 'legacy';
 const manual = mode === 'score06-manual';
-test(`${mode}: consent, exact camera raster, saved diary hits and ZIP export`, async ({page}) => {
+test(`${mode}: consent, exact camera raster, saved diary hits and ZIP export`, async ({page}, testInfo) => {
   const format = score06 ? 'png' : 'jpeg';
   const extension = score06 ? 'png' : 'jpg';
   const raster = await page.evaluate(format => {
@@ -118,6 +118,34 @@ test(`${mode}: consent, exact camera raster, saved diary hits and ZIP export`, a
   await openTraining(page);
   review = await scan(page);
   await expect.poll(async () => (await cases(page))[0]?.frames).toBe(1);
+  if (mode === 'deferred') {
+    await review.getByRole('button', { name: 'Уточнить позже' }).click();
+    await expect(review).toHaveCount(0);
+    const pending = page.getByTestId('vision-pending');
+    await expect(pending).toContainText('Требует уточнения');
+    const beforeReload = await readDiary(page);
+    const draft = beforeReload.entries[0].visionDrafts?.[0];
+    expect(draft?.result.frames[0].url).toBe('data:image/png;base64,' + raster);
+    expect(beforeReload.entries[0].practice.rounds.flatMap(r => r.series).every(s => !s.shots.length)).toBe(true);
+    await page.reload();
+    if (!(await pending.isVisible())) await openTraining(page);
+    await expect(pending).toContainText('Требует уточнения');
+    await pending.getByRole('button', { name: /Требует уточнения/ }).click();
+    await expect(review).toHaveAttribute('data-phase', 'review');
+    await expect(review.locator('img').first()).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('restored-vision-draft.png') });
+    await review.getByRole('button', { name: 'Уточнить попадания' }).click();
+    await review.getByRole('button', { name: 'Подтвердить', exact: true }).click();
+    await review.getByTestId('vision-save').click();
+    await expect(review).toHaveCount(0);
+    await expect(pending).toHaveCount(0);
+    const saved = await readDiary(page);
+    expect(saved.entries[0].practice.rounds[0].series[0].shots).toHaveLength(1);
+    await page.locator('.vision-saved-status').getByRole('button', { name: 'Отменить' }).click();
+    await expect(pending).toContainText('Требует уточнения');
+    expect((await readDiary(page)).entries[0].practice.rounds[0].series[0].shots).toEqual([]);
+    return;
+  }
   if (manual) {
     await review.getByRole('button',{name:'К обзору серии',exact:true}).last().click();
     await review.getByRole('button',{name:'Вернуться к тренировке'}).click();
@@ -192,6 +220,8 @@ test(`${mode}: consent, exact camera raster, saved diary hits and ZIP export`, a
   expect(frames).toHaveLength(1);
   expect(Buffer.from(archive[frames[0]])).toEqual(Buffer.from(raster, 'base64'));
 
+  await expect(page.getByTestId('vision-diagnostics').getByRole('status')).toContainText('диагностика осталась на устройстве');
+  expect(await cases(page)).toHaveLength(1);
   await page.getByTestId('vision-diagnostic-clear').click();
   await page.getByRole('dialog',{name:'Очистить диагностику'}).getByRole('button',{name:'Очистить',exact:true}).click();
   await expect(page.getByTestId('vision-diagnostic-summary')).toContainText('0 серий · 0 кадров');
@@ -199,3 +229,59 @@ test(`${mode}: consent, exact camera raster, saved diary hits and ZIP export`, a
   expect(await readDiary(page)).toEqual(finalDiary);
 });
 }
+
+test('only confirmed saves remove the unchanged ZIP snapshot', async ({page}) => {
+  await page.route('**/src/document-export.ts*', route => route.fulfill({ contentType: 'text/javascript', body: `
+    export function documentExportPayload() { throw Error('Unexpected non-diagnostic export'); }
+    export async function exportDocument() {
+      const mode = window.diagnosticExportMode;
+      if (mode === 'cancel') return { saved: false, opened: false };
+      if (mode === 'error') throw Error('Ошибка сохранения');
+      return new Promise(resolve => { window.confirmDiagnosticSave = () =>
+        resolve({ saved: true, opened: false, saveConfirmed: true }); });
+    }`
+  }));
+  await page.addInitScript(origin => {
+    if (location.origin === origin) localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({
+      version: 1, preferences: { onboardingSeen: true },
+    }));
+  }, origin);
+  await page.goto(origin);
+  async function seed(entries: [string, string | undefined][]) {
+    await page.evaluate(async entries => {
+      const path = '/src/vision/diagnostics.ts';
+      await (await import(/* @vite-ignore */ path)).readDiagnosticCases();
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('fableshot-vision-diagnostics-v1', 1);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction('cases', 'readwrite');
+          for (const [id, revision] of entries) tx.objectStore('cases').put({
+            id, revision, createdAt: Date.now(), spec: { profileId: 'wa-indoor-outer-v1', diameterMm: 400, shaftDiameterMm: 6 },
+            attempts: [], review: null, discardedAttempts: 0, bytes: 100,
+          });
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onabort = tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+      });
+    }, entries);
+  }
+  await seed([['unchanged-legacy', undefined], ['changed', 'before']]);
+  await settings(page);
+  const button = page.getByTestId('vision-diagnostic-export');
+  const status = page.getByTestId('vision-diagnostics').getByRole('status');
+  for (const [mode, message] of [['cancel', 'Сохранение отменено.'], ['error', 'Ошибка сохранения']]) {
+    await page.evaluate(mode => { (window as any).diagnosticExportMode = mode; }, mode);
+    await button.click();
+    await expect(status).toHaveText(message);
+    expect((await cases(page)).map(c => c.id).sort()).toEqual(['changed', 'unchanged-legacy']);
+  }
+  await page.evaluate(() => { (window as any).diagnosticExportMode = 'save'; });
+  await button.click();
+  await expect.poll(() => page.evaluate(() => typeof (window as any).confirmDiagnosticSave)).toBe('function');
+  await seed([['changed', 'after'], ['new', 'new']]);
+  await page.evaluate(() => (window as any).confirmDiagnosticSave());
+  await expect(status).toHaveText('ZIP сохранён. Выгруженная диагностика очищена.');
+  expect((await cases(page)).map(c => c.id).sort()).toEqual(['changed', 'new']);
+});

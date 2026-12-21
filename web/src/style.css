@@ -223,3 +223,16 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; }
 .report-order li[data-over="true"] { background: var(--accent-wash); }
 .report-order button { min-height: 44px; color: var(--accent); }
 .report-order-grip { touch-action: none; cursor: grab; }
+
+/* Deferred Vision work is a separate, unscored row above the training controls. */
+.vision-deferred-list { display: grid; gap: .35rem; max-height: 23dvh; overflow: auto; padding: .3rem .6rem; }
+.vision-deferred-list .preference-row { display: flex; align-items: center; gap: .4rem; border-radius: 14px; background: var(--raised); padding-right: 4px; }
+.vision-deferred-list .secondary { flex: 1; background: transparent; border: 0; text-align: left; padding: 8px 12px; }
+.vision-deferred-list .icon-button { color: var(--muted); }
+.vision-deferred-list small { display: block; opacity: .8; }
+.vision-draft-confirm { position: fixed; inset: auto .75rem calc(.75rem + env(safe-area-inset-bottom)) .75rem; z-index: 20;
+  padding: .85rem; border: 1px solid currentColor; border-radius: .7rem; background: Canvas; color: CanvasText; }
+.vision-draft-confirm button { margin-right: .4rem; }
+
+.vision-saved-status .secondary { background: transparent; border: 0; color: var(--accent); min-height: 42px; }
+.vision-saved-status { margin: 4px 12px; background: var(--raised); border-radius: 14px; font-weight: 650; display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .3rem .6rem; }

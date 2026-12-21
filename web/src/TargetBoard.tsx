@@ -631,7 +631,7 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
       onPointerDown={start} onPointerMove={move} onPointerUp={event => end(event, true)}
       onPointerCancel={event => end(event, false)} onLostPointerCapture={event => end(event, false)}>
       <canvas ref={canvas} role="img" aria-label="Мишень для отметки попаданий" />
-      {ring && ringFeedback && size.width > 0 && size.height > 0 && <svg key={ringFeedback.id}
+      {ring && ringFeedback && size.width > 0 && size.height > 0 && <svg key={'ring-' + ringFeedback.id}
         className="target-ring-glow" data-testid="target-ring-glow" data-score={ringFeedback.shot.code}
         data-spot={ringFeedback.shot.spot} aria-hidden="true" focusable="false"
         viewBox={`0 0 ${size.width} ${size.height}`}>
@@ -640,10 +640,10 @@ export function TargetBoard({ shots, inputEnabled, onShot, selectedIndex, onBloc
           strokeWidth={ringRadius * (ring.outer - ring.inner)}
           fill="none" stroke={ring.points <= 2 ? '#f5bc50' : '#fff8e4'} />
       </svg>}
-      {feedback && flash && <span key={feedback.id} className={goldFlash ? 'target-ten-wave' : 'target-shot-pulse'}
+      {feedback && flash && <span key={'flash-' + feedback.id} className={goldFlash ? 'target-ten-wave' : 'target-shot-pulse'}
         data-testid={goldFlash ? 'target-ten-wave' : 'target-shot-pulse'} aria-hidden="true"
         style={markerStyle(flash)} />}
-      {removed && ghost && <span key={removed.id} className="removed-shot-ghost" aria-hidden="true" style={markerStyle(ghost)} />}
+      {removed && ghost && <span key={'removed-' + removed.id} className="removed-shot-ghost" aria-hidden="true" style={markerStyle(ghost)} />}
     </div>
     {showZoom && <Zoom zoom={view.zoom} onStep={zoomBy} onReset={resetZoom} {...(zoomScope ? { onOpenLensSettings } : {})} />}
     {onOpenGuide && <button type="button" className="target-guide-button" aria-label="Гайд по мишени" data-highlight={highlightGuide || undefined} onClick={onOpenGuide}>

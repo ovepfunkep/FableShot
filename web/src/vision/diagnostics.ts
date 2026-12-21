@@ -33,7 +33,7 @@ type ReviewData = { markId: string; point: DraftMark['point']; miss: boolean; fr
 export type DiagnosticSeriesLink = Pick<VisionSnapshot, 'entryId' | 'roundId' | 'seriesId'> & { token: string };
 export type DiagnosticActualSeries = { source: 'diary'; status: 'recorded' | 'empty' | 'removed';
   shots: { points: number; code: string; point?: DraftMark['point']; spot?: 0 | 1 | 2 }[]; count: number; total: number; target: VisionSnapshot['spec'] | null };
-export type DiagnosticCase = { id: string; createdAt: number; spec: VisionSnapshot['spec']; attempts: AttemptData[];
+export type DiagnosticCase = { id: string; createdAt: number; revision?: string; spec: VisionSnapshot['spec']; attempts: AttemptData[];
   discardedAttempts: number; review: ReviewData[] | null; bytes: number;
   localSeries?: DiagnosticSeriesLink; actualSeries?: DiagnosticActualSeries | null;
   reviewStatus?: 'committed' | 'abandoned'; rejectedPredictions?: RejectedPrediction[] };
@@ -93,7 +93,8 @@ async function updateCases<T>(update: (cases: DiagnosticCase[]) => { next: Diagn
           const keep = new Set(result.next.map(item => item.id));
           const old = new Map(previous.map(item => [item.id, item]));
           previous.forEach(item => { if (!keep.has(item.id)) store.delete(item.id); });
-          result.next.forEach(item => { if (old.get(item.id) !== item) store.put(item); });
+          // Each write invalidates any older export snapshot of the same series.
+          result.next.forEach(item => { if (old.get(item.id) !== item) store.put({ ...item, revision: crypto.randomUUID() }); });
         } catch (error) {
           if (error instanceof DiagnosticLimitError) limitError = error;
           tx.abort();
@@ -350,6 +351,13 @@ export async function diagnosticSummary() {
   return { cases: cases.length, frames: cases.reduce((n, item) => n + item.attempts.reduce((m, a) => m + a.frames.length, 0), 0),
     bytes: cases.reduce((n, item) => n + item.bytes, 0), parts: cases.length ? 1 : 0,
     error: failure || (missing ? frameErrors[missing.frameError ?? 'read_failed'] : '') };
+}
+export async function removeExportedDiagnosticCases(exported: readonly DiagnosticCase[]) {
+  const versions = new Map(exported.map(item => [item.id, item.revision]));
+  return serial(() => updateCases(previous => ({
+    next: previous.filter(item => !versions.has(item.id) || versions.get(item.id) !== item.revision),
+    value: undefined,
+  })));
 }
 export async function clearVisionDiagnostics() {
   // Rotate consent even if collection is enabled, so an in-flight capture cannot resurrect deleted data.

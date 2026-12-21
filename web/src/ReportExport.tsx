@@ -11,21 +11,22 @@ import { shareReport } from './share-report.ts';
 import type { AchievementGrant } from './achievement-ledger.ts';
 import { defaultComposition, exportSectionOptions, readReportComposition } from './report-composition.ts';
 import type { ReportComposition } from './report-composition.ts';
+import { galleryEnabled } from './gallery.ts';
 import { reportBlockOrder } from './statistics-visibility.ts';
 import './report-export.css';
 
-export function ReportExport({ entry, open, onClose, onAchievement, grants }: {
-  entry: DiaryEntry; open: boolean; onClose: () => void; onAchievement?: (id: 'APP04') => void;
+export function ReportExport({ entry, entries, open, onClose, onAchievement, grants }: {
+  entry: DiaryEntry; entries?: readonly DiaryEntry[]; open: boolean; onClose: () => void; onAchievement?: (id: 'APP04') => void;
   grants: readonly AchievementGrant[];
 }) {
   const { preferences, update } = useTrainingPreferences();
   // Achievement notifications or opening another sheet must not invalidate files.
-  const source = JSON.stringify([entry.id, entry.title, entry.startedAt, entry.localDate, entry.source?.kind, entry.practice, entry.trainingTime, entry.personalRecords,
+  const source = JSON.stringify([entry.id, entry.title, entry.startedAt, entry.localDate, entry.source?.kind, entry.practice, entry.trainingTime, entry.personalRecords, galleryEnabled(preferences),
     preferences.rankCategory, preferences.averageHundredths, preferences.disabledStatistics, preferences.maximumSpread,
     preferences.statisticsView?.distributionView]);
   const snapshot = useMemo(() => reportSnapshot(entry, preferences.rankCategory ?? null, preferences.averageHundredths,
-    { grants, disabledStatistics: preferences.disabledStatistics,
-      maximumSpread: preferences.maximumSpread, distributionView: preferences.statisticsView?.distributionView }), [source]);
+    { grants, entries, includeBestPhoto: galleryEnabled(preferences), disabledStatistics: preferences.disabledStatistics,
+      maximumSpread: preferences.maximumSpread, distributionView: preferences.statisticsView?.distributionView }), [source, entries, entry.galleryPhotos]);
   const order = useMemo(() => reportBlockOrder(preferences), [preferences.reportOrder]);
   const [format, setFormat] = useState<ReportFormat>('png');
   const [draftChoices, setDraftChoices] = useState<typeof preferences.reportComposition>();
@@ -106,31 +107,37 @@ export function ReportExport({ entry, open, onClose, onAchievement, grants }: {
     } finally { if (mounted.current) setSending(false); }
   }
   if (!open) return null;
-  return <BottomSheet title="Поделиться…" onClose={onClose} tag="report-export">
-    <div className="report-export-actions" role="group" aria-label="Вид отчёта">
-      <button type="button" aria-pressed={format === 'png'} data-testid="report-export-png" onClick={() => setFormat('png')}>Красиво (PNG)</button>
-      <button type="button" aria-pressed={format === 'pdf'} data-testid="report-export-pdf" onClick={() => setFormat('pdf')}>Подробно (PDF)</button>
+  const available = sectionOptions.filter(option => option.available);
+  const unavailable = sectionOptions.filter(option => !option.available);
+  return <BottomSheet startAtTop className="export-sheet" title="Поделиться" onClose={onClose} tag="report-export">
+    <div className="report-export-actions design-segments" role="group" aria-label="Вид отчёта">
+      <button type="button" aria-pressed={format === 'png'} data-testid="report-export-png" onClick={() => setFormat('png')}>Картинка (PNG)</button>
+      <button type="button" aria-pressed={format === 'pdf'} data-testid="report-export-pdf" onClick={() => setFormat('pdf')}>Документ (PDF)</button>
     </div>
     <details className="report-export-composition" open>
-      <summary>Состав отчёта <span>{composition.sections.length}</span></summary>
+      <summary>Состав отчёта <span>{composition.sections.length} из {available.length}</span></summary>
       {choiceError && <p role="alert">{choiceError}</p>}
       <div className="report-export-actions">
-        <button type="button" onClick={() => setComposition({ ...composition, sections: sectionOptions.filter(option => option.available).map(option => option.id) })}>Выбрать всё</button>
+        <button type="button" onClick={() => setComposition({ ...composition, sections: available.map(option => option.id) })}>Выбрать всё</button>
         <button type="button" onClick={() => setComposition({ ...composition, sections: [] })}>Снять всё</button>
       </div>
       <div className="report-export-sections">
-        {sectionOptions.map(option => <label key={option.id}>
-          <input type="checkbox" checked={composition.sections.includes(option.id)} disabled={!option.available}
+        {available.map(option => <label key={option.id}>
+          <input type="checkbox" checked={composition.sections.includes(option.id)}
             onChange={event => setComposition({ ...composition, sections: event.currentTarget.checked
               ? [...composition.sections, option.id] : composition.sections.filter(id => id !== option.id) })} />
-          <span>{option.label}{!option.available && <small>Нет данных</small>}</span>
+          <span>{option.label}</span>
         </label>)}
-        {composition.sections.includes('series') && <label className="report-export-show-shots">
-          <input type="checkbox" checked={composition.showShots}
-            onChange={event => setComposition({ ...composition, showShots: event.currentTarget.checked })} />
-          Все выстрелы
-        </label>}
       </div>
+      {unavailable.length > 0 && <details className="report-unavailable">
+        <summary>Нет данных · {unavailable.length}</summary>
+        <p>{unavailable.map(option => option.label).join(' · ')}</p>
+      </details>}
+      {composition.sections.includes('series') && <label className="report-export-show-shots">
+        <input type="checkbox" aria-label="Все выстрелы" checked={composition.showShots}
+          onChange={event => setComposition({ ...composition, showShots: event.currentTarget.checked })} />
+        <span>Все выстрелы<small>Показывать каждую стрелу в сериях</small></span>
+      </label>}
     </details>
     {error && <p role="alert">{error}</p>}
     <div className="report-export-previews" aria-busy={busy}>
@@ -152,12 +159,14 @@ export function ReportExport({ entry, open, onClose, onAchievement, grants }: {
     </div>
     {busy && <p role="status" className="motion-status" data-busy="true">Готовлю отчёт…</p>}
     {status && <p role="status" className="motion-status" data-busy="false" key={status}>{status}</p>}
-    <button type="button" className="report-export-share" data-testid="report-export-share" disabled={!ready || busy || sending} onClick={() => void share()}>
-      {sending ? 'Открываю…' : 'Поделиться'}
-    </button>
     <details className="report-export-data" data-testid="report-export-data"><summary>Дополнительно</summary>
       <p>CSV подходит для Excel и импорта результатов в другие программы.</p>
       <button type="button" data-testid="report-export-csv" disabled={sending} onClick={() => void csv()}>Для таблиц (CSV)</button>
     </details>
+    <footer className="export-footer">
+      <button type="button" className="report-export-share" data-testid="report-export-share" disabled={!ready || busy || sending} onClick={() => void share()}>
+        {sending ? 'Открываю…' : 'Поделиться'}
+      </button>
+    </footer>
   </BottomSheet>;
 }

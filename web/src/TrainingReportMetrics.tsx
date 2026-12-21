@@ -163,8 +163,8 @@ function ZoneDistribution({ series, view, onView, reportId }: {
   </section>;
 }
 
-export function TrainingReportMetrics({ practice, entries, overview, onRankReference, onRankProfile, moment, reportId, duration }: {
-  practice: Practice; entries: readonly DiaryEntry[]; overview: Partial<Record<ReportBlock, ReactNode>>; onRankReference: () => void; moment?: TrainingMoment; reportId?: string; duration?: ReactNode;
+export function TrainingReportMetrics({ practice, entries, overview, onRankReference, onRankProfile, moment, reportId, duration, bestSeries }: {
+  practice: Practice; entries: readonly DiaryEntry[]; overview: Partial<Record<ReportBlock, ReactNode>>; onRankReference: () => void; moment?: TrainingMoment; reportId?: string; duration?: ReactNode; bestSeries?: ReactNode;
   onRankProfile: () => void;
 }) {
   const { preferences, update } = useTrainingPreferences();
@@ -195,7 +195,7 @@ export function TrainingReportMetrics({ practice, entries, overview, onRankRefer
       distribution: (visible('distribution') || visible('zone_trend')) && <ZoneDistribution key={`distribution:${scope.key}`} series={scope.series} view={distributionView} onView={setDistributionView} reportId={reportId} />,
     });
   }
-  const order = reportBlockOrder(preferences).filter(id => blocks[id]);
+  const order = reportBlockOrder(preferences).filter(id => blocks[id] || id === 'records' && bestSeries);
   const firstMetric = order.find(id => id !== 'result' && !(id in overview));
   const showScope = scope && mixed && (firstMetric || showScopedGeometry);
   const scopedGeometry = scope && showScopedGeometry ? hitGeometry(scope.series.flatMap(item => item.shots), scope.conditions.targetDiameterMm) : null;
@@ -215,6 +215,7 @@ export function TrainingReportMetrics({ practice, entries, overview, onRankRefer
   return <>{order.map(id => <ReportBlockSlot key={id} id={id}>
     {id === firstMetric && scopeControls}
     {blocks[id]}
+    {id === 'records' && bestSeries}
   </ReportBlockSlot>)}
     {!firstMetric && scopeControls}
   </>;

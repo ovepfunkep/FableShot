@@ -1,3 +1,4 @@
+import type { FrameGeometry } from './vision/contracts.ts';
 import type { Diary, DiaryEntry } from './persistence.ts';
 import type { Series } from './practice.ts';
 import type { TrainingPreferences } from './preferences.ts';
@@ -5,16 +6,27 @@ import { scoringProfileId, summarize } from './target.ts';
 
 export const PHOTO_TTL_MS = 7 * 86400000;
 export const MAX_PHOTO_CHARS = 1000000;
-export type SeriesPhoto = { seriesId: number; capturedAt: number; jpeg: string; liked: boolean };
+export type SeriesPhoto = { seriesId: number; capturedAt: number; jpeg: string; liked: boolean; geometry?: FrameGeometry };
 export type GalleryItem = { entry: DiaryEntry; series: Series; photo?: SeriesPhoto; roundNumber: number; seriesNumber: number };
 export const galleryEnabled = (p: TrainingPreferences) => p.galleryEnabled !== false;
 export const autoLikeEnabled = (p: TrainingPreferences) => p.galleryAutoLike !== false;
 export const autoDeleteEnabled = (p: TrainingPreferences) => p.galleryAutoDelete !== false;
 
+function validPhotoGeometry(value: FrameGeometry | undefined): boolean {
+  if (value === undefined) return true;
+  if (!value || !value.crop || ![0,90,180,270].includes(value.orientation) ||
+      ![value.width,value.height,value.crop.width,value.crop.height].every(n => Number.isSafeInteger(n) && n > 0) ||
+      ![value.crop.x,value.crop.y].every(n => Number.isSafeInteger(n) && n >= 0)) return false;
+  const rotated = value.orientation === 90 || value.orientation === 270;
+  if (value.crop.x + value.crop.width > (rotated ? value.height : value.width) || value.crop.y + value.crop.height > (rotated ? value.width : value.height)) return false;
+  const matrix = (v: unknown) => Array.isArray(v) && v.length === 9 && v.every(Number.isFinite);
+  return (value.originalToPaper === null || matrix(value.originalToPaper)) && (value.spotMatrices === undefined ||
+    Array.isArray(value.spotMatrices) && value.spotMatrices.length === 3 && value.spotMatrices.every(matrix));
+}
 export function validSeriesPhotos(value: unknown, seriesIds: Set<number>): value is SeriesPhoto[] {
   return Array.isArray(value) && value.every(photo => photo && Number.isSafeInteger(photo.seriesId) &&
     seriesIds.has(photo.seriesId) && Number.isSafeInteger(photo.capturedAt) && photo.capturedAt > 0 &&
-    typeof photo.liked === 'boolean' && typeof photo.jpeg === 'string' && photo.jpeg.length <= MAX_PHOTO_CHARS &&
+    typeof photo.liked === 'boolean' && validPhotoGeometry(photo.geometry) && typeof photo.jpeg === 'string' && photo.jpeg.length <= MAX_PHOTO_CHARS &&
     /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(photo.jpeg) &&
     (photo.jpeg.length - 'data:image/jpeg;base64,'.length) % 4 === 0) &&
     new Set(value.map(photo => photo.seriesId)).size === value.length;
@@ -117,7 +129,7 @@ export function formatPhotoBytes(bytes: number) {
 
 /** Copy the actual frame before the native Vision session releases its file.
  * The compressed gallery image never feeds back into the detector. */
-export async function captureSeriesPhoto(url: string, seriesId: number, liked: boolean): Promise<SeriesPhoto> {
+export async function captureSeriesPhoto(url: string, seriesId: number, liked: boolean, geometry?: FrameGeometry): Promise<SeriesPhoto> {
   const image = new Image();
   image.src = url;
   await image.decode();
@@ -131,7 +143,7 @@ export async function captureSeriesPhoto(url: string, seriesId: number, liked: b
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   let jpeg = canvas.toDataURL('image/jpeg', .82);
   if (jpeg.length > MAX_PHOTO_CHARS) jpeg = canvas.toDataURL('image/jpeg', .6);
-  const photo = { seriesId, capturedAt: Date.now(), liked, jpeg };
+  const photo = { seriesId, capturedAt: Date.now(), liked, jpeg, ...(geometry && validPhotoGeometry(geometry) ? { geometry } : {}) };
   if (!validSeriesPhotos([photo], new Set([seriesId]))) throw new Error('Не удалось сохранить кадр');
   return photo;
 }

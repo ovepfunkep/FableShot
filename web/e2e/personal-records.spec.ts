@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { appendShot, completePractice, emptyPractice } from '../src/practice.ts';
 import { openHistoryEntry, openTraining } from './journal-navigation.ts';
 
-test('first completion freezes record comparisons and continuing the session does not award twice', async ({ page }) => {
+test('continuing a completed session corrects the record silently without a second award', async ({ page }) => {
   let practice = emptyPractice();
   for (let index = 0; index < 3; index++) {
     practice = appendShot(practice, { code: '9', points: 9, point: { x: .15, y: 0 } });
@@ -49,9 +49,10 @@ test('first completion freezes record comparisons and continuing the session doe
   await page.getByRole('button', { name: 'Отметить промах', exact: true }).click();
   await finish();
   await expect(records.getByRole('button')).toHaveCount(2);
-  await expect(volumeRecord).toContainText('4 стр.');
+  await expect(volumeRecord).toContainText('5 стр.');
   await page.reload();
   await openHistoryEntry(page);
   await expect(seriesRecord).toContainText('30 очк.');
+  await expect(volumeRecord).toContainText('5 стр.');
   await expect(banner).toHaveCount(0);
 });

@@ -96,3 +96,13 @@ test('backup round trip preserves gallery photos, likes and all three settings b
   const restored=await inspectWebArchive(bytes);
   assert.deepEqual(restored.records,records);
 });
+
+test('saved photo geometry accepts legacy and calibrated rasters but rejects a crop outside the rotated raster', () => {
+  const shotPhoto = training('projection').galleryPhotos![0];
+  const seriesIds = new Set([shotPhoto.seriesId]);
+  const geometry = { width: 40, height: 30, orientation: 90 as const, crop: { x: 2, y: 1, width: 28, height: 39 },
+    originalToPaper: [1,0,0,0,1,0,0,0,1] as const };
+  assert.equal(validSeriesPhotos([shotPhoto], seriesIds), true);
+  assert.equal(validSeriesPhotos([{...shotPhoto, geometry}], seriesIds), true);
+  assert.equal(validSeriesPhotos([{...shotPhoto, geometry:{...geometry,crop:{...geometry.crop,width:29}}}], seriesIds), false);
+});

@@ -82,11 +82,11 @@ function GroupPlot({ points, children }: { points: readonly Point[]; children?: 
 
 export function NoticesPreview({ mode, fatigue }: { mode: AchievementNoticeMode; fatigue: boolean }) {
   return <section className="onboard-preview" aria-label="Примеры подсказок">
-    <div className="onboard-banner-example" data-testid="onboard-achievement-example" data-mode={mode}>
+    <div key={mode} className="onboard-banner-example" data-testid="onboard-achievement-example" data-mode={mode}>
       <strong>{mode === 'off' ? 'Баннеры скрыты' : 'Новое достижение'}</strong>
-      {mode !== 'off' && <><span className="onboard-notice-example-name">Начало пути</span><small>{mode === 'deferred' ? 'Появится после выхода из ввода' : 'Виден во время ввода'}</small></>}
+      {mode !== 'off' && <><span className="onboard-notice-example-name">Начало пути</span><small>{mode === 'deferred' ? 'Появится после выхода из ввода' : 'Во время ввода попаданий'}</small></>}
     </div>
-    <div className="onboard-fatigue-groups" role="img" aria-label="Ранние попадания ближе друг к другу, чем недавние">
+    <div key={String(fatigue)} className="onboard-fatigue-groups" role="img" aria-label="Ранние попадания ближе друг к другу, чем недавние">
       <div><GroupPlot points={fatigueGroup.map(({ x, y }) => ({ x: x * .45, y: y * .45 }))} /><span>Первые серии</span></div>
       <div><GroupPlot points={fatigueGroup} /><span>Недавние серии</span></div>
     </div>
@@ -110,7 +110,7 @@ export function StatisticsPreview({ hundredths, maximum }: { hundredths: boolean
           </>}
       </GroupPlot>
       <div>
-        <strong>{maximum ? 'Макс. разброс' : 'Разброс RMS'} · {formatAverage(spread, false)} мм</strong>
+        <strong>{maximum ? 'Макс. разброс' : 'Разброс RMS'} · <span className="spread-value">{formatAverage(spread, false)} мм</span></strong>
         <small>{maximum ? 'Между двумя самыми дальними попаданиями' : 'Среднеквадратичное расстояние до центра группы'}</small>
       </div>
     </div>

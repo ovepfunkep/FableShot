@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
+import { PhotoCallouts } from '../PhotoCallouts.tsx';
 import type { Point } from '../target.ts';
 import { contain, originalToPreview, paperToPreview, previewToPaper } from './geometry.ts';
 import type { DraftFrame, DraftMark } from './review.ts';
 
 type Gesture = { id: number; origin: Point; offset: Point; moved: boolean; rect: ReturnType<typeof contain> };
 
-export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoint, onSelect }: {
-  frame: DraftFrame; marks: readonly DraftMark[]; selected: DraftMark | undefined;
-  editing: 'view' | 'move' | 'add'; zoomed: boolean; onPoint: (point: Point) => void; onSelect?: (id: string) => void;
+export function CalibratedFrame({ frame, currentRound, marks, selected, editing, zoomed, onPoint, onSelect, scoreFor, hideScores, onlySelected }: {
+  frame: DraftFrame; currentRound?: ReadonlySet<string>; marks: readonly DraftMark[]; selected: DraftMark | undefined;
+  editing: 'view' | 'move' | 'add'; zoomed: boolean; scoreFor?: (mark: DraftMark) => string | number | null; hideScores?: boolean; onlySelected?: boolean; onPoint: (point: Point) => void; onSelect?: (id: string) => void;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -25,8 +26,9 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
   // This frontal fit uses the selected photo as its orientation reference.
   const cam05 = frame.observation.cam05;
   const paper = frame.observation.score06;
-  const visibleMarks = (frame.observation.engineVersion === 'wa-frontal-nv21-v1' || cam05 || paper)
+  const frameMarks = (frame.observation.engineVersion === 'wa-frontal-nv21-v1' || cam05 || paper)
     ? marks.filter(mark => mark.frame?.sessionId === frame.sessionId && mark.frame.frameId === frame.frameId) : marks;
+  const visibleMarks = onlySelected ? frameMarks.filter(mark => mark.id === selected?.id) : frameMarks;
   const rect = contain(image.crop, size);
   const candidateFor = (mark: DraftMark | undefined) => {
     const prediction = mark?.prediction;
@@ -189,14 +191,13 @@ export function CalibratedFrame({ frame, marks, selected, editing, zoomed, onPoi
       {region && region.every(point => point !== null) && <svg className="vision-frame-region" aria-hidden="true">
         <polygon points={region.map(point => `${point!.x},${point!.y}`).join(' ')} />
       </svg>}
-      {visibleMarks.map(mark => {
+      <PhotoCallouts width={size.width} height={size.height} hideScores={hideScores} marks={visibleMarks.flatMap(mark => {
         const active = mark.id === selected?.id;
-        const position = active && editing === 'move' && preview ? preview : positionOf(mark);
-        return position && <span className="vision-photo-mark" key={mark.id} aria-hidden="true"
-          data-selected={active || undefined} data-conflict={(mark.state === 'conflict' || mark.state === 'provisional') || undefined} data-confirmed={mark.state === 'confirmed' || undefined}
-          style={{ left: position.x, top: position.y }} >{mark.state === 'confirmed' ? '✓' : marks.indexOf(mark) + 1}</span>;
-      })}
-      {cam05?.unassigned.map(item => {
+        const point = active && editing === 'move' && preview ? preview : positionOf(mark);
+        return point ? [{ id: mark.id, point, selected: active || currentRound?.has(mark.id), score: scoreFor?.(mark), number: mark.number,
+          uncertain: mark.state === 'conflict' || mark.state === 'provisional' }] : [];
+      })} />
+      {!onlySelected && cam05?.unassigned.map(item => {
         const position = originalToPreview(image, rect, item.point);
         return position && <span key={item.id} className="vision-photo-mark vision-unassigned-mark"
           role="img" aria-label="Видимый контакт без привязки" style={{ left: position.x, top: position.y }}>◇</span>;

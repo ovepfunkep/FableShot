@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { openTraining } from './journal-navigation.ts';
 import { readDiary } from './stored-journal.ts';
-import { currentSeries } from '../src/practice.ts';
+import { emptyPractice, currentSeries } from '../src/practice.ts';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
 import { cam05Capture, nativeAxisCapture, nativeCapture, sampleSession } from '../tests/vision-native-sample.ts';
@@ -241,6 +241,24 @@ const cameraCalls = (page: Page) => page.evaluate(() => (window as unknown as { 
 const cameraEvent = (page: Page, event: object) => page.evaluate(value => (window as unknown as { testVision: CameraMock }).testVision.send(value), event);
 const cameraComplete = (page: Page) => page.evaluate(() => (window as unknown as { testVision: CameraMock }).testVision.complete());
 
+test('Score06 atomically saves a fully resolved camera result without a second tap', async ({ page }) => {
+  const sample = cam05Capture(sampleSession, '42');
+  const observation = { ...sample.observations[0], cam05: undefined, engineVersion: 'score06-paper/1',
+    candidates: [], calibration: { quality: 'usable' as const, uncertaintyRadius: .025 },
+    score06: { requestId: '42', manualReview: true as const, status: 'ok' as const,
+      proposals: [{ x: .25, y: 0 }, { x: 0, y: .25 }, { x: -.15, y: 0 }], pending: [],
+      scoreRanges: [[8,8],[8,8],[9,9]] as const } };
+  await enableMockCamera(page, { ...sample, observations: [observation], tracks: [] });
+  await page.getByTestId('vision-open').click();
+  await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+  await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-42', requestId: '42', test: false, score06: true } });
+  await expect(page.getByTestId('vision-dialog')).toHaveCount(0);
+  const stored = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
+  expect(stored.map(shot => shot.points)).toEqual([8, 8, 9]);
+  await page.reload();
+  expect(currentSeries((await readDiary(page)).entries[0].practice)!.series.shots).toEqual(stored);
+});
+
 test('Score06 hidden scores and cancelled retake preserve the edit until a new photo succeeds', async ({ page }) => {
   const sample = cam05Capture(sampleSession, '42');
   const observation = { ...sample.observations[0], cam05: undefined, engineVersion: 'score06-paper/1',
@@ -357,10 +375,8 @@ for (const width of [320, 390]) {
     await page.screenshot({ path: info.outputPath('grade.png') });
     await review.getByTestId('vision-choose-8').click();
     await review.getByRole('button', { name: 'Исправить точку' }).click();
-    await review.getByTestId('target').click();
-    await expect(review.getByTestId('vision-save')).toBeEnabled();
     expect(await readDiary(page)).toEqual(original);
-    await review.getByTestId('vision-save').click();
+    await review.getByTestId('target').click();
     await expect(review).toHaveCount(0);
     const stored = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
     expect(stored.map(shot => shot.points)).toEqual([9, 8, 10]);
@@ -420,7 +436,7 @@ test('CAM-05 review shows a conditional range and a standalone contact on the ca
   await expect(review.getByText('10 очков', { exact: true })).toBeVisible();
   await review.getByRole('button', { name: 'Весь кадр' }).click();
   await expect(review.getByRole('img', { name: 'Видимый контакт без привязки' })).toBeVisible();
-  await expect(review.locator('.vision-photo-mark:not(.vision-unassigned-mark)')).toHaveCount(1);
+  await expect(review.getByTestId('photo-callouts').locator('g')).toHaveCount(1);
   await expect(review.getByTestId('shot-4')).toHaveCount(0);
   await review.getByTestId('shot-2').click();
   await expect(review.getByText('Место перекрытия · возможные очки 8–9')).toBeVisible();
@@ -665,4 +681,106 @@ test('guided CAM-05 opens before diagnostic copy and records later manual diary 
   expect(saved.reviewStatus).toBe('abandoned');
   expect(saved.rejected).toEqual([expect.objectContaining({trackId:'track-2'})]);
   expect(saved.actual).toMatchObject({source:'diary',status:'recorded',count:3,total:27,shots:[{points:9},{points:9},{points:9}]});
+});
+
+test('Score06 postpones a boundary, survives reload and restores the draft on undo', async ({page},info) => {
+  const sample = cam05Capture(sampleSession,'42');
+  const observation = {...sample.observations[0],cam05:undefined,engineVersion:'score06-paper/1',
+    candidates:[], calibration:{quality:'usable' as const, uncertaintyRadius:.025},
+    score06:{requestId:'42',manualReview:true as const,status:'ok' as const,
+      proposals:[{x:.215,y:0},{x:0,y:.25},{x:-.15,y:0}],pending:[],
+      scoreRanges:[[8,9],[8,8],[9,9]] as const}};
+  await enableMockCamera(page,{...sample,observations:[observation],tracks:[]});
+  const raster = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width=440;canvas.height=580;
+    const c=canvas.getContext('2d')!;
+    c.fillStyle='#eeeadd';c.fillRect(0,0,440,580);
+    for(let i=10;i>0;i--){
+      c.fillStyle=['#f5ce41','#d34c40','#419aca','#303337','#fff'][Math.floor((i-1)/2)];
+      c.beginPath();c.arc(220,290,i*18,0,Math.PI*2);c.fill();c.stroke();
+    }
+    return canvas.toDataURL().split(',')[1];
+  });
+  await page.route('**/_capacitor_file_/**/capture.*',route=>route.fulfill({contentType:'image/png',body:Buffer.from(raster,'base64')}));
+  await page.getByTestId('vision-open').click();
+  await expect.poll(()=>cameraCalls(page)).toEqual(['start']);
+  await cameraEvent(page,{kind:'finish-request',cam05:{frameId:'capture-42',requestId:'42',test:false,score06:true}});
+  const dialog=page.getByTestId('vision-dialog');
+  await expect(dialog.getByTestId('photo-callouts').locator('text')).toHaveText('8–9');
+  await expect(dialog.locator('.arrow-score[data-question]')).toHaveText('8–9');
+  await page.screenshot({path:info.outputPath('boundary.png')});
+  await dialog.getByText('Уточнить позже').click();
+  const pending=page.getByTestId('vision-pending');
+  await expect(pending).toContainText('Требует уточнения');
+  await page.getByTestId('vision-open').click();
+  await expect.poll(async()=> (await cameraCalls(page)).filter(v=>v==='start').length).toBe(2);
+  await dialog.getByRole('button',{name:'Вернуться к тренировке'}).click();
+  await page.reload();
+  await openTraining(page);
+  await pending.getByText(/Требует уточнения/).click();
+  await dialog.getByText('Уточнить попадания').click();
+  await expect(dialog.getByRole('img').first()).toBeVisible();
+  await dialog.getByTestId('vision-choose-9').click();
+  await expect(pending).toHaveCount(0);
+  await page.locator('.vision-saved-status').getByText('Отменить').click();
+  await expect(pending).toBeVisible();
+  const entry=(await readDiary(page)).entries[0];
+  expect(entry.visionDrafts?.[0].result.frames[0].url).toBe('data:image/png;base64,'+raster);
+  expect(entry.practice.rounds.flatMap(r=>r.series.flatMap(s=>s.shots))).toHaveLength(0);
+});
+
+for (const split of [false,true]) test(`Score06 assigns numbers by hit ID, split=${split}`, async ({page},info) => {
+  const practice=emptyPractice();
+  practice.numberedArrows=true;
+  practice.roundRule={unit:'arrows',limit:split?2:30};
+  practice.rounds[0].series[0].conditions={...practice.rounds[0].series[0].conditions,
+    equipment:{id:'kit',name:'Комплект',bow:{id:'bow',name:'Лук',category:'recurve'},
+      arrows:{id:'arrows',name:'Стрелы',diameterMm:6,numberedCount:2}}};
+  await page.addInitScript(practice=>{
+    const key='app.fableshot.practice-diary.v1';
+    if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({version:1,
+      entries:[{id:'numbers',startedAt:new Date().toISOString(),practice}]}));
+  },practice);
+  const sample = cam05Capture(sampleSession, '42');
+  const observation = { ...sample.observations[0], cam05: undefined, engineVersion: 'score06-paper/1',
+    candidates: [], calibration: { quality: 'usable' as const, uncertaintyRadius: .025 },
+    score06: { requestId: '42', manualReview: true as const, status: 'ok' as const,
+      proposals: [{ x: .25, y: 0 }, { x: 0, y: .25 }, { x: -.15, y: 0 }], pending: [],
+      scoreRanges: [[8,8],[8,8],[9,9]] as const } };
+  await enableMockCamera(page, { ...sample, observations: [observation], tracks: [] });
+  await page.getByTestId('vision-open').click();
+  await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+  await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-42', requestId: '42', test: false, score06: true } });
+  const dialog=page.getByTestId('vision-dialog');
+  if(split){
+    const checks=dialog.getByRole('checkbox');
+    await checks.nth(1).check();
+    await checks.nth(1).uncheck();
+    await checks.nth(2).check();
+    await expect(checks.nth(2)).toBeChecked();
+    // The final selection replaces the checkboxes with the number question.
+    await checks.nth(1).click();
+  }
+  const numbers=dialog.locator('.vision-actions .physical-arrow-option');
+  await expect(numbers).toHaveCount(2);
+  await numbers.first().click();
+  if(!split){
+    await expect(numbers.first()).toBeDisabled();
+    await dialog.getByTestId('shot-1').click();
+    await page.getByTestId('physical-arrow-quick-2').click();
+    await expect(numbers.last()).toBeDisabled();
+  }
+  await numbers.first().click();
+  await page.screenshot({path:info.outputPath('numbers.png')});
+  if(split) await numbers.last().click();
+  else {
+    await expect(numbers.first()).toBeDisabled();
+    await expect(numbers.last()).toBeDisabled();
+    await dialog.getByText('Не знаю номер').click();
+  }
+  await expect(dialog).toHaveCount(0);
+  const rounds=(await readDiary(page)).entries[0].practice.rounds;
+  expect(rounds.map(r=>r.series.flatMap(s=>s.shots.map(h=>h.physicalArrowNumber))))
+    .toEqual(split?[[1,2],[1]]:[[1,undefined,2]]);
 });

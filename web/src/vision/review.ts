@@ -191,7 +191,7 @@ export type ReviewAction =
   | { type: 'confirm' | 'delete' | 'miss'; id: string }
   | { type: 'score'; id: string; score: number; x?: boolean }
   | { type: 'move'; id: string; point: Point; frame?: FrameReference; origin?: 'photo' | 'target' }
-  | { type: 'number'; id: string; value: number | undefined }
+  | { type: 'number'; id: string; value: number | undefined; uniqueWithin?: ReadonlySet<string> }
   | { type: 'reorder'; id: string; direction: -1 | 1 }
   | { type: 'add'; point: Point | null; frame: FrameReference | null }
   | { type: 'undo' };
@@ -255,7 +255,7 @@ export function editDraft(draft: ReviewDraft, action: ReviewAction, spec: Target
       mark = { ...mark, state: 'confirmed', confirmedScore: action.score, ...(mark.checkX && { confirmedX: !!action.x }) };
     }
     if (action.type === 'number') {
-      if (action.value !== undefined && marks.some(other => other.id !== id && other.number === action.value)) return draft;
+      if (action.value !== undefined && marks.some(other => other.id !== id && (!action.uniqueWithin || action.uniqueWithin.has(other.id)) && other.number === action.value)) return draft;
       mark = { ...mark, number: action.value };
     }
   }

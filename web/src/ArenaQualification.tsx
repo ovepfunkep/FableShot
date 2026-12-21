@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BottomSheet } from './BottomSheet.tsx';
+import { BottomSheet, useConfirmation } from './BottomSheet.tsx';
 import { qualification } from './arena.ts';
 import { scoreSeries } from './arena-scoring.ts';
 import type { QualificationRow } from './arena-qualification.ts';
@@ -64,6 +64,7 @@ function Card({ state, send, busy, error, row, close }: Controls & { row: Qualif
   const [reason, setReason] = useState('');
   const { round, series, arrows, conditions } = draft;
   const saved = seriesAt(state, id, round, series);
+  const { ask, confirmation } = useConfirmation();
   const dirty = saved.arrows.join() !== arrows.join();
   const rounds = state.config.rounds;
   const plan = rounds[round - 1];
@@ -87,7 +88,12 @@ function Card({ state, send, busy, error, row, close }: Controls & { row: Qualif
   }
 
   return <BottomSheet title={roster(state)(id)} onClose={close} tag="arena-card"
-    onDismissRequest={() => !busy && (!dirty || window.confirm('Закрыть без сохранения серии?'))}>
+    onDismissRequest={() => {
+      if (busy) return false;
+      if (dirty) ask({ title: 'Закрыть без сохранения серии?', action: 'Не сохранять', accept: close });
+      return !dirty;
+    }}>
+    {confirmation}
     <fieldset className="arena-content arena-stack" disabled={busy}>
       <div className="arena-line">
         <button className="arena-action" disabled={dirty || (round === 1 && series === 1)} aria-label="Предыдущая серия"

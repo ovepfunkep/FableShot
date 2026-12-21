@@ -58,3 +58,10 @@ test('save rejects invalid range, color and notice values before writing', () =>
     assert.equal(onboardingPreferencePatch(initial, { ...initial, ...changes }, DEFAULT_PREFERENCES), null);
   }
 });
+
+test('skipping the statistics step restores the original graphs and order only', () => {
+  const initial = createOnboardingDraft(DEFAULT_PREFERENCES, 'dark');
+  const draft = { ...initial, disabledStatistics: ['norms' as const], reportOrder: ['series' as const], fatigueWarnings: false };
+  const skipped = resetOnboardingStep(draft, initial, 4);
+  assert.deepEqual(onboardingPreferencePatch(initial, skipped, DEFAULT_PREFERENCES), { fatigueWarnings: false });
+});

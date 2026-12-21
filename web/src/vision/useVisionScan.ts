@@ -32,11 +32,11 @@ const cameraErrors: Record<VisionAbortReason, string> = {
 export const NATIVE_REVIEW_SESSIONS = 2;
 
 export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
-  onResult: (result: VisionResult, sessionId: string) => void) {
+  onResult: (result: VisionResult, sessionId: string) => void, restoreReview = false) {
   const { adapter, capabilities } = access;
   const [expected, setExpected] = useState(snapshot.expectedCount);
   const [progress, setProgress] = useState(initialScanProgress);
-  const [phase, setPhase] = useState<'scanning' | 'finishing' | 'review' | 'failed'>('scanning');
+  const [phase, setPhase] = useState<'scanning' | 'finishing' | 'review' | 'failed'>(restoreReview ? 'review' : 'scanning');
   const [error, setError] = useState('');
   const [closed, setClosed] = useState(false);
   const [frozen, setFrozen] = useState<Cam05Frame>();
@@ -146,13 +146,13 @@ export function useVisionScan(access: VisionAccess, snapshot: VisionSnapshot,
   }
 
   useEffect(() => {
-    begin(snapshot.expectedCount);
+    if (!restoreReview) begin(snapshot.expectedCount);
     return () => {
       stop();
       retained.current.forEach(release);
       retained.current.clear();
     };
-  }, [adapter, snapshot]);
+  }, [adapter, snapshot, restoreReview]);
 
   return { phase, progress, expected, error, closed, frozen, begin, finish: () => finish() };
 }

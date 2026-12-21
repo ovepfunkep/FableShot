@@ -68,6 +68,18 @@ test('first launch previews preferences, saves only on the last step and reopens
   await expect(average).toHaveText('8,3');
   await wizard.getByRole('switch', { name: 'Средний до сотых' }).click();
   await expect(average).toHaveText('8,35');
+  await wizard.getByRole('button', { name: 'Графики и порядок блоков' }).click();
+  const graphs = page.getByRole('dialog', { name: 'Графики и порядок блоков' });
+  await graphs.getByTestId('statistic-norms').click();
+  await graphs.getByText('Порядок блоков тренировки').click();
+  await graphs.locator('[data-report-order="series"]').getByRole('button', { name: /^Выше/ }).click();
+  const order = await graphs.locator('[data-report-order]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-report-order')));
+  await page.keyboard.press('Escape');
+  await expect(graphs).toHaveCount(0);
+  await expect(average).toHaveText('8,35');
+  const pending = JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences;
+  expect(pending.disabledStatistics ?? []).not.toContain('norms');
+  expect(pending.reportOrder).not.toEqual(order);
   const spread = wizard.getByTestId('onboard-spread-demo');
   await expect(spread).toContainText('Разброс RMS · 102,0 мм');
   await expect(spread.locator('circle.onboard-group-measure')).toHaveCount(1);
@@ -89,7 +101,7 @@ test('first launch previews preferences, saves only on the last step and reopens
   expect(JSON.parse(records['app.fableshot.training-preferences.v1']!).preferences).toMatchObject({
     themeAccent: ACCENT_PRESETS[4].hex, themeMode: 'light', colorTrainingBorders: false, aimSpeedPercent: 105,
     fatigueWarnings: false, averageHundredths: true, maximumSpread: true, showAchievementsDuringInput: false,
-    onboardingSeen: true, rankCategory: 'female',
+    onboardingSeen: true, rankCategory: 'female', disabledStatistics: ['norms'], reportOrder: order,
   });
   await page.reload();
   await expect.poll(action).toBe(ACCENT_PRESETS[4].hex);
@@ -212,8 +224,12 @@ test('animation master and reduced motion gate the preview and retain both child
   await replay.click();
   await expect(demo).toHaveAttribute('data-flight', 'false');
   await expect(demo).toHaveAttribute('data-celebration', 'false');
-  await expect(page.locator('html')).toHaveAttribute('data-motion', 'on');
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
+  await expect(demo.locator('.onboard-motion-cells span').first()).toHaveCSS('animation-name', 'none');
+  const stored = JSON.parse((await readStoredJournal(page)).records['app.fableshot.training-preferences.v1']!).preferences;
+  expect(stored.animations).toBe(true);
   await animations.click();
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'on');
   await replay.click();
   await expect(demo).toHaveAttribute('data-flight', 'false');
   await expect(demo).toHaveAttribute('data-celebration', 'true');

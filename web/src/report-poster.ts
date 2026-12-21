@@ -1,3 +1,5 @@
+import { reportArrowCount } from './report-export.ts';
+import { bestSeriesArt } from './best-series-art.ts';
 import type { ReportSnapshot } from './report-export.ts';
 import { formatAverage } from './preferences.ts';
 import { reportSectionShown } from './report-composition.ts';
@@ -5,8 +7,23 @@ import type { ReportComposition } from './report-composition.ts';
 import { summarize } from './target.ts';
 import { distributionHeight, distributionWidth, reportDistribution } from './report-distribution.ts';
 
-const palette = { background: '#0e160f', surface: '#1a271d', ink: '#f2f6ee', muted: '#b2beb1',
-  accent: '#c6f43d', edge: '#334331', gold: '#f4d35e' };
+function posterPalette() {
+  const root = document.documentElement;
+  const style = getComputedStyle(root);
+  const token = (name: string, fallback: string) => style.getPropertyValue('--orbit-' + name).trim() || fallback;
+  const day = root.dataset.themeAppearance === 'light';
+  return {
+    background: day ? token('dayBase', '#eff4ff') : token('deep', '#0c1026'),
+    glow: day ? token('dayHaze', '#aba0ff') : token('haze', '#5749bf'),
+    sky: day ? token('daySky', '#8dc7ff') : token('sky', '#637fb5'),
+    surface: day ? '#ffffffdc' : '#0a1028aa',
+    ink: day ? token('dayInk', '#101b43') : '#f7f9ff',
+    muted: day ? token('daySub', '#3e4c71') : '#cfdaef',
+    accent: day ? token('dayAction', '#215ae4') : token('frost', '#d9ebff'),
+    edge: day ? '#ffffffdd' : '#ffffff2b',
+    gold: day ? '#805300' : '#ffe09a',
+  };
+}
 const zoneColors = ['#334331', '#f6f5eb', '#f6f5eb', '#242b2e', '#242b2e', '#359ac3', '#359ac3', '#e94c40', '#e94c40', '#f6d544', '#f6d544'];
 type Row = { number: number; continuation: boolean; codes: { code: string; points: number }[]; score: string; average: string; total: string };
 type Card = { round: ReportSnapshot['rounds'][number]; rows: Row[]; part: number };
@@ -71,6 +88,7 @@ async function encodePoster(canvas: HTMLCanvasElement): Promise<Uint8Array> {
 }
 
 export async function createReportPosters(snapshot: ReportSnapshot, composition?: ReportComposition): Promise<Uint8Array[]> {
+  const palette = posterPalette();
   await document.fonts.ready;
   const { cards, columns } = posterCards(snapshot, composition);
   const result: Uint8Array[] = [];
@@ -116,7 +134,10 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
   const distributionShown = reportSectionShown(snapshot, composition, 'distribution') && !!composition;
   const heroMainHeight = resultShown || posterRank ? 168 : 0;
   const exerciseHeight = exerciseSummary ? 38 : 0;
-  const heroHeight = heroMainHeight + exerciseHeight + (posterComposite !== null ? 48 : 0);
+  const best = reportSectionShown(snapshot, composition, 'best_series') ? snapshot.bestSeries : null;
+  const bestArt = best ? await bestSeriesArt(best, composition?.showShots ?? true) : null;
+  const bestHeight = best ? (bestArt ? 162 : 94) : 0;
+  const heroHeight = bestHeight + heroMainHeight + exerciseHeight + (posterComposite !== null ? 48 : 0);
   const summaryHeight = heroHeight ? heroHeight + gap : 0;
   if (summaryHeight && introPages.at(-1)!.bottom + summaryHeight + footerHeight > pageLimit) {
     introPages.push({ lines: [], bottom: 110 });
@@ -155,8 +176,21 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
       ctx!.fillStyle = palette.surface; ctx!.fill(); ctx!.strokeStyle = palette.edge; ctx!.lineWidth = 2; ctx!.stroke();
     }
     ctx.fillStyle = palette.background; ctx.fillRect(0, 0, 1080, canvas.height);
-    ctx.strokeStyle = '#c6f43d0c'; ctx.lineWidth = 2;
+    ctx.save();
+    function light(x: number, y: number, color: string) {
+      const field = ctx!.createRadialGradient(x, y, 0, x, y, 740);
+      field.addColorStop(0, color);
+      field.addColorStop(1, 'transparent');
+      ctx!.fillStyle = field;
+      ctx!.fillRect(0, 0, 1080, canvas.height);
+    }
+    ctx.globalAlpha = .68;
+    light(1070, 30, palette.sky);
+    light(-90, 520, palette.glow);
+    ctx.globalAlpha = .15;
+    ctx.strokeStyle = palette.accent; ctx.lineWidth = 2;
     for (const radius of [160, 240, 330, 430]) { ctx.beginPath(); ctx.arc(1030, 260, radius, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.restore();
     text(first ? 'FABLESHOT' : titleLines[0] || 'FABLESHOT', 56, first ? 76 : 66, first ? 38 : 32, palette.accent, true);
     if (snapshot.startLabel) {
       face(23);
@@ -168,7 +202,7 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
       text('Результат', 88, heroTop + 42, 25, palette.muted, true);
       text(`${snapshot.result.points} / ${snapshot.result.maximum}`, 88, heroTop + 111, rank ? 63 : 75, palette.ink, true);
       const detail = [!snapshot.disabledStatistics.includes('average') && `Средний ${snapshot.average}`,
-        !snapshot.disabledStatistics.includes('volume') && `${snapshot.result.maximum / 10} стрел`,
+        !snapshot.disabledStatistics.includes('volume') && reportArrowCount(snapshot.result.maximum / 10),
         !snapshot.disabledStatistics.includes('training_time') && snapshot.duration].filter(Boolean).join(' · ');
       if (detail) text(detail, 88, heroTop + 160, 24, palette.muted);
     }
@@ -179,8 +213,14 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
       text(snapshot.trainingPace.classLabel ?? '', x, heroTop + 155, 19, palette.muted);
     }
     if (summary && exerciseSummary) text(exerciseSummary, 88, heroTop + heroMainHeight + 26, 20, palette.muted);
-    if (composite !== null) text(`Общие очки ${composite} / 105`, 88,
+    if (composite !== null) text(`Общие очки ${composite.replace('.', ',')} / 105`, 88,
       heroTop + heroMainHeight + exerciseHeight + 34, 25, palette.accent, true);
+    if (summary && best) {
+      const top = heroTop + heroHeight - bestHeight;
+      text('ЛУЧШАЯ СЕРИЯ', 88, top + 39, 23, palette.muted, true);
+      text(`${best.points}/${best.maximum} · Средний ${formatAverage(best.average, snapshot.hundredths)} · Топ ${best.rank} из ${best.total}`, 88, top + 75, 29, palette.ink, true);
+      if (bestArt) ctx.drawImage(bestArt, 840, top + 9, 144, 144);
+    }
     if (showDistribution) {
       box(56, distributionTop, 968, distributionCardHeight);
       text('Распределение попаданий', 88, distributionTop + 42, 25, palette.ink, true);
@@ -205,8 +245,8 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
       }
       ctx.restore();
     }
-    const width = columns === 1 ? 968 : 472;
     racks.forEach(rack => rack.cards.forEach((card, column) => {
+      const width = rack.cards.length === 1 ? 968 : 472;
       const left = 56 + column * (width + 24);
       const gridTop = rack.top;
       box(left, gridTop, width, cardHeight(card));
@@ -231,7 +271,7 @@ export async function createReportPosters(snapshot: ReportSnapshot, composition?
           const x = left + 58 + shotIndex * (columns === 1 ? 39 : 38);
           ctx.beginPath(); ctx.roundRect(x, top + 3, 33, 33, 8); ctx.fillStyle = zoneColors[shot.points]; ctx.fill();
           const label = shot.code;
-          face(19, true); ctx.fillStyle = shot.points === 0 || shot.points === 3 || shot.points === 4 ? palette.ink : '#111811';
+          face(19, true); ctx.fillStyle = shot.points === 0 || shot.points === 3 || shot.points === 4 ? '#ffffff' : '#111811';
           ctx.fillText(label, x + (33 - ctx.measureText(label).width) / 2, top + 26);
         });
       });

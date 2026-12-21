@@ -1,3 +1,4 @@
+import { useConfirmation } from './BottomSheet.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import { createRoomMembership, loadRoomMembership, membershipsInRoom, roomSnapshot,
   saveRoomMembership, signedRoomRequest } from './group-room-membership.ts';
@@ -89,6 +90,7 @@ export function ArenaParticipant() {
 }
 
 function ParticipantTable({ client, entryId }: Session) {
+  const { ask, confirmation } = useConfirmation();
   const [data, setData] = useState(client.current);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
@@ -138,13 +140,17 @@ function ParticipantTable({ client, entryId }: Session) {
       <button className="primary" disabled={!name.trim()} onClick={() => refresh(name.trim())}>Подать заявку</button>
       <small>Покажи код организатору. После регистрации обнови таблицу.</small>
     </div>}
+    {confirmation}
     {pending.map(({ eventId, item }) => <div key={eventId} className="arena-line">
       <strong>Раунд {item.round} · Серия {item.series} · {item.arrows.join(' ')}</strong>
-      <button className="text-action" onClick={async () => {
-        if (!window.confirm('Удалить из очереди? Уже принятая серия останется у организатора.')) return;
-        try { await client.discard(eventId); setData(client.current()); }
-        catch { setMessage('Не удалось изменить очередь.'); }
-      }}>Убрать из очереди</button>
+      <button className="text-action" onClick={() => ask({
+        title: 'Убрать серию из очереди?', action: 'Убрать',
+        detail: 'Уже принятая серия останется у организатора.',
+        accept: async () => {
+          try { await client.discard(eventId); setData(client.current()); }
+          catch { setMessage('Не удалось изменить очередь.'); }
+        },
+      })}>Убрать из очереди</button>
     </div>)}
     {view?.ownId && <strong>Моя карточка · {label(view.ownId)}</strong>}
     {!!view?.ownSeries.length && <details>

@@ -1,3 +1,4 @@
+import { OrbitMark } from './OrbitMark.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { TargetBoard } from './TargetBoard.tsx';
@@ -29,7 +30,7 @@ const welcomeResult = summarize(welcomeShots);
 
 function Brand() {
   return <span className="web-onboard-brand">
-    <img src={`${import.meta.env.BASE_URL}icons/fableshot-192.png`} width="36" height="36" alt="" />
+    <OrbitMark />
     FableShot
   </span>;
 }
@@ -43,9 +44,9 @@ function Welcome({ onStart, onImport, onRestore, onClose, onExample, onPreferenc
       <button type="button" className="web-onboard-link" data-testid="onboard-skip" onClick={onClose}>Пропустить</button>
     </header>
     <div className="web-onboard-copy web-onboard-intro">
-      <span className="web-onboard-kicker">Твой дневник стрельбы из лука</span>
-      <h1>Каждая тренировка — шаг вперёд</h1>
-      <p>Записывай попадания, замечай изменения и наблюдай за своим прогрессом.</p>
+      <span className="web-onboard-kicker">Стрельба из лука</span>
+      <h1>Каждая тренировка — шаг вперёд</h1>
+      <p>Отмечай попадания и следи за прогрессом.</p>
     </div>
     <section className="web-onboard-scene" aria-label="Пример серии попаданий">
       <div className="web-onboard-scene-copy">
@@ -198,7 +199,7 @@ export function WebOnboarding(actions: OnboardingActions & {
   initialChapter: OnboardingChapter;
   offerPreferences: boolean;
   onFinishWizard: () => void;
-} & Pick<ComponentProps<typeof OnboardingWizard>, 'onOpenSettings' | 'onSaved' | 'backHandler'>) {
+} & Pick<ComponentProps<typeof OnboardingWizard>, 'onSaved' | 'backHandler'>) {
   const [chapter, setChapter] = useState(actions.initialChapter);
   const [previousChapter, setPreviousChapter] = useState<OnboardingChapter>('welcome');
   const [preferencesOnly, setPreferencesOnly] = useState(false);
@@ -215,7 +216,7 @@ export function WebOnboarding(actions: OnboardingActions & {
   }
   if (chapter === 'preferences') return <OnboardingWizard standalone={standalone}
     onDone={standalone ? back : actions.onFinishWizard} onBack={back}
-    onOpenSettings={actions.onOpenSettings} onSaved={actions.onSaved} backHandler={actions.backHandler} />;
+    onSaved={actions.onSaved} backHandler={actions.backHandler} />;
   if (chapter === 'report') return <TutorialReport onStart={start} onClose={actions.onClose} onBack={() => setChapter('target')} />;
   if (chapter === 'target') return <TargetTutorial onStart={start} onClose={actions.onClose} onReport={() => setChapter('report')} onOpenTargetGuide={actions.onOpenTargetGuide} />;
   return <Welcome {...actions} onStart={start} onExample={() => setChapter('target')} onPreferences={() => {

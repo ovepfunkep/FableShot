@@ -13,7 +13,7 @@ type NoteChange = {
   beforeCount: number; afterCount: number; scope: 'series' | 'training'; conditions: string;
 };
 type NoteInsight = { kind: 'note'; title: string; note: DiaryNote; entryId?: string; change?: NoteChange };
-type RecordInsight = { kind: 'record'; title: string; context: string; entryId: string; date: string; score: string; improvement: number };
+type RecordInsight = { kind: 'record'; title: string; context: string; entryId: string; date: string; points: number; maximum: number; improvement: number };
 type RankInsight = { kind: 'rank'; title: string; context: string; entryId: string; gap: number; score: string };
 export type HomeInsight = NoteInsight | RecordInsight | RankInsight | { kind: 'empty' };
 
@@ -64,9 +64,9 @@ export function homeInsight(entries: readonly DiaryEntry[], standalone: readonly
         if (current.sessionId !== leader.sessionId || current.stageId !== leader.stageId) continue;
         const previous = history.filter(item => item.date && item.date < leader.date!).at(-1);
         if (!previous || previous.value >= leader.value) continue;
-        records.push({ kind: 'record', title: stage === 'round' ? 'Новый личный рекорд раунда' : 'Новый личный рекорд серии',
+        records.push({ kind: 'record', title: stage === 'round' ? 'Рекорд раунда' : 'Рекорд серии',
           context: [group.scopeLabel, display.conditions.distanceMeters + ' м', display.arrows + ' стрел'].join(' · '),
-          entryId: leader.sessionId, date: leader.date, score: display.points + '/' + display.maximum,
+          entryId: leader.sessionId, date: leader.date, points: display.points, maximum: display.maximum,
           improvement: leader.value - previous.value });
       }
     }

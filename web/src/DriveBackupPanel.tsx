@@ -1,3 +1,4 @@
+import { useConfirmation } from './BottomSheet.tsx';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { backupToDrive, driveCopies, driveBackupState, previewDriveCopy,
   setAutoBackup, subscribeDriveBackup } from './drive-backup.ts';
@@ -8,6 +9,7 @@ export function DriveBackupPanel({ onPreview, disabled }: {
   onPreview: (load: () => Promise<WebArchivePreview>) => Promise<void>;
   disabled: boolean;
 }) {
+  const { ask, confirmation } = useConfirmation();
   const state = useSyncExternalStore(subscribeDriveBackup, driveBackupState);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -21,6 +23,7 @@ export function DriveBackupPanel({ onPreview, disabled }: {
     finally { setBusy(false); }
   }
   return <section className="archive-panel" aria-label="Google Диск">
+    {confirmation}
     <h2>Google Диск</h2>
     <div className="preference-row">
       <span className="preference-title">Автобэкап</span>
@@ -42,7 +45,10 @@ export function DriveBackupPanel({ onPreview, disabled }: {
         }} aria-expanded={!!copies}>Восстановить с Диска</button>
       </div>
       {state.message === 'Копии создаются на другом устройстве.' && <button type="button" className="archive-action" disabled={disabled || busy || state.busy}
-        onClick={() => { if (window.confirm('Создавать новые копии с этого устройства? Проверь, что здесь актуальный дневник.')) void action(() => backupToDrive(true)); }}>Сделать это устройство источником</button>}
+        onClick={() => ask({
+          title: 'Создавать копии с этого устройства?', detail: 'Проверь, что здесь актуальный дневник.',
+          action: 'Сменить источник', accept: () => void action(() => backupToDrive(true)),
+        })}>Сделать это устройство источником</button>}
     </> : <GoogleAccountButton className="archive-action" label={state.account ? 'Подключить Google снова' : 'Подключить Google Диск'}
       disabled={disabled || busy} />}
     {!state.connected && <p>Для сохранения и восстановления копий подключи Google.</p>}

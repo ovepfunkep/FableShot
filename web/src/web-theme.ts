@@ -70,6 +70,46 @@ export function accentForeground(fill: string): string {
   return contrast(color, black) >= contrast(color, white) ? '#000000' : '#ffffff';
 }
 
+// Interpolate both lights independently. The unwrapped angles keep the transitions
+// through yellow/green and violet/red continuous for custom picker colors.
+const orbitHues = [
+  [0, 21, 335], [22, 52, 370], [45, 79, 392], [52, 96, 405], [70, 139, 568],
+  [105, 153, 573], [145, 162, 579], [177, 185, 595], [211, 256, 648], [242, 275, 669],
+  [268, 298, 612], [300, 321, 637], [330, 351, 666], [360, 381, 695],
+];
+
+function orbitPalette(base: RGB) {
+  const [r, g, b] = base;
+  const max = Math.max(...base);
+  const range = max - Math.min(...base);
+  const sector = !range ? 0 : max === r ? (g - b) / range : max === g ? 2 + (b - r) / range : 4 + (r - g) / range;
+  const hue = (sector * 60 + 360) % 360;
+  const index = orbitHues.findIndex(stop => stop[0] > hue);
+  const left = orbitHues[index - 1], right = orbitHues[index];
+  const weight = (hue - left[0]) / (right[0] - left[0]);
+  const strength = Math.min(1, range * 3.1 / 255);
+  const tone = (lightness: number, chroma: number, channel: 1 | 2 = 1) => {
+    const angle = left[channel] + (right[channel] - left[channel]) * weight;
+    return `oklch(${lightness}% ${(chroma * strength).toFixed(4)} ${angle.toFixed(2)})`;
+  };
+  const ice = asHex(base) === ACCENT_PRESETS[3].hex;
+  return {
+    '--orbit-daySky': ice ? '#8dc7ff' : tone(80, .115),
+    '--orbit-dayHaze': ice ? '#aba0ff' : tone(76, .126, 2),
+    '--orbit-dayBase': ice ? '#eff4ff' : tone(96.8, .019),
+    '--orbit-dayInk': ice ? '#101b43' : tone(22, .056, 2),
+    '--orbit-daySub': ice ? '#3e4c71' : tone(39, .05, 2),
+    '--orbit-dayAction': ice ? '#215ae4' : tone(48, .183),
+    '--orbit-dayGlow': ice ? '#5c39d7' : tone(46, .172, 2),
+    '--orbit-sky': ice ? '#637fb5' : tone(57, .126),
+    '--orbit-haze': ice ? '#5749bf' : tone(49, .159, 2),
+    '--orbit-deep': ice ? '#0c1026' : tone(17, .035, 2),
+    '--orbit-gleam': ice ? '#b4d7ff' : tone(86, .092),
+    '--orbit-frost': ice ? '#d9ebff' : tone(93, .046),
+    '--orbit-lineLight': tone(92, .05, 2),
+  };
+}
+
 export function themeAccentProperties(value: string): Record<`--${string}`, string> {
   const action = resolveThemeAccent({ themeAccent: value });
   const base = rgb(action);
@@ -77,14 +117,14 @@ export function themeAccentProperties(value: string): Record<`--${string}`, stri
     // Keep the hierarchy in the neutral bases; the accent only supplies a tint.
     const dark = appearance === 'dark';
     const backgrounds = dark
-      ? [mix(rgb('#121212'), base, .055), mix(rgb('#1b1b1b'), base, .075), mix(rgb('#242424'), base, .10)]
+      ? [mix(rgb('#050217'), base, .055), mix(rgb('#100d25'), base, .075), mix(rgb('#1c182f'), base, .10)]
       : [mix(rgb('#e9e9e9'), base, .025), white, mix(rgb('#e1e1e1'), base, .05)];
-    const edge = dark ? mix(rgb('#363636'), base, .13) : mix(rgb('#cccccc'), base, .08);
+    const edge = dark ? mix(rgb('#332f48'), base, .13) : mix(rgb('#cccccc'), base, .08);
     return { backgrounds, edge };
   }
   function textAccent(appearance: ThemeAppearance, backgrounds: RGB[]) {
     const endpoint = appearance === 'light' ? black : white;
-    for (let step = 0; step < 100; step++) {
+    for (let step = appearance === 'dark' ? 65 : 0; step < 100; step++) {
       const candidate = mix(base, endpoint, step / 100);
       if (backgrounds.every(surface => contrast(candidate, surface) >= 4.5 && contrast(candidate, mix(surface, candidate, .08)) >= 4.55)) {
         return asHex(candidate);
@@ -105,14 +145,9 @@ export function themeAccentProperties(value: string): Record<`--${string}`, stri
       [`--on-accent-${appearance}`]: accentForeground(accent),
     };
   }
-  // Keep the original pairs for the old Sport and Pop colors; custom accents derive their own flare.
-  const legacyFlare = action === ACCENT_PRESETS[0].hex ? ['#c6f43d', '#26cb8b']
-    : action === ACCENT_PRESETS[4].hex ? ['#ceb1ff', '#ff91d3'] : undefined;
   return {
     '--action': action, '--on-action': accentForeground(action),
-    '--home-hero-flare': legacyFlare?.[0] ?? action,
-    '--home-hero-secondary': legacyFlare?.[1] ?? 'var(--home-hero-hue-shift, var(--action))',
-    ...tokens('light'), ...tokens('dark'),
+    ...orbitPalette(base), ...tokens('light'), ...tokens('dark'),
   };
 }
 

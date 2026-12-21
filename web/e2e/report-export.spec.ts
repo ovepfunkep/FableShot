@@ -87,9 +87,21 @@ test('PNG and paged PDF preview offline without downloading, remain cached and s
   await expect(sheet.locator('img')).not.toHaveAttribute('src', poster!);
   const changed = await sheet.locator('img').getAttribute('src');
   await expect(sheet.locator('.report-export-composition')).toHaveAttribute('open', '');
+  const counter = sheet.locator('.report-export-composition > summary span');
+  const sections = sheet.locator('.report-export-sections input');
+  const count = await sections.evaluateAll(nodes => nodes.filter(node => node.matches(':checked')).length);
+  const label = count + ' из ' + await sections.count();
+  await expect(counter).toHaveText(label);
+  await expect(sheet.locator('.report-export-sections :disabled')).toHaveCount(0);
+  await expect(page.getByTestId('report-export-share')).toBeInViewport({ ratio: 1 });
   await sheet.getByRole('checkbox', { name: 'Все выстрелы', exact: true }).uncheck();
+  await expect(counter).toHaveText(label);
   await expect(sheet.locator('img')).toHaveCount(1);
   await expect(sheet.locator('img')).not.toHaveAttribute('src', changed!);
+  const bestSeries = sheet.getByRole('checkbox', { name: 'Лучшая серия', exact: true });
+  await expect(bestSeries).toBeChecked();
+  await bestSeries.uncheck();
+  await expect(bestSeries).not.toBeChecked();
   await sheet.getByRole('checkbox', { name: 'Раунды и серии', exact: true }).uncheck();
   await expect(sheet.getByRole('checkbox', { name: 'Все выстрелы' })).toHaveCount(0);
   await expect(page.getByTestId('report-export-share')).toBeEnabled();
@@ -102,6 +114,7 @@ test('PNG and paged PDF preview offline without downloading, remain cached and s
   await expect(sheet.getByRole('checkbox', { name: 'Все выстрелы', exact: true })).toHaveCount(0);
   await page.getByTestId('report-export-pdf').click();
   await expect(sheet.getByRole('checkbox', { name: 'Раунды и серии', exact: true })).toBeChecked();
+  await expect(bestSeries).toBeChecked();
   // PNG can include sections normally rendered by the PDF engine. Formats retain independent choices.
   await page.getByTestId('report-export-png').click();
   await sheet.getByRole('button', { name: 'Снять всё' }).click();

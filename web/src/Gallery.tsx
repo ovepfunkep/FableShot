@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SeriesPhotoSwitch, SeriesPhotoView } from './SeriesPhotoView.tsx';
 import { BottomSheet } from './BottomSheet.tsx';
 import { PracticeSwitch, useTrainingPreferences } from './TrainingPreferences.tsx';
 import { bestSeries, galleryItems, galleryStorage, formatPhotoBytes, seriesStanding, galleryEnabled, autoLikeEnabled, autoDeleteEnabled } from './gallery.ts';
@@ -36,29 +37,39 @@ export function PhotoViewSwitch({ photo, onPhoto }: { photo: boolean; onPhoto: (
   </div>;
 }
 type Like = (entryId: string, seriesId: number) => void;
-function GalleryCard({ item, entries, best, onLike, onOpen, showPhoto }: { item: GalleryItem; entries: readonly DiaryEntry[]; best?: boolean; onLike: Like; onOpen?: () => void; showPhoto?: boolean }) {
+function GalleryCard({ item, entries, best, onLike, onOpen, showPhoto }: { item: GalleryItem; entries: readonly DiaryEntry[]; best?: boolean; onLike?: Like; onOpen?: () => void; showPhoto?: boolean }) {
   const { preferences } = useTrainingPreferences();
   const [photo, setPhoto] = useState(true);
+  const [photoView, setPhotoView] = useState<'original' | 'processed'>('processed');
   const viewPhoto = showPhoto ?? photo;
   const result = summarize(item.series.shots);
   const standing = seriesStanding(item, entries);
   const tens = item.series.shots.filter(shot => shot.points === 10).length;
-  return <article className="gallery-card" data-testid={best ? 'gallery-best-series' : 'gallery-card'}>
-    <header><div><strong>{best ? 'Лучшая серия тренировки' : `Раунд ${item.roundNumber} · серия ${item.seriesNumber}`}</strong>
+  return <article className={best ? "gallery-card best-series-card" : "gallery-card"} data-testid={best ? 'gallery-best-series' : 'gallery-card'}>
+    <header><div><strong>{best ? 'Лучшая серия' : `Раунд ${item.roundNumber} · серия ${item.seriesNumber}`}</strong>
       <small>{best ? `Раунд ${item.roundNumber} · серия ${item.seriesNumber}` : item.entry.localDate ?? new Date(item.entry.startedAt).toLocaleDateString('ru-RU')}</small></div>
-      {item.photo && <PhotoHeart liked={item.photo.liked} onClick={() => onLike(item.entry.id,item.series.id)} />}</header>
+      {item.photo && onLike && <PhotoHeart liked={item.photo.liked} onClick={() => onLike(item.entry.id,item.series.id)} />}</header>
     <button className="gallery-picture" type="button" disabled={!onOpen} onClick={onOpen} aria-label="Открыть серию">
-      {item.photo && viewPhoto ? <img src={item.photo.jpeg} alt="Фотография мишени" loading="lazy"/> : <TargetPicture series={item.series}/>}
+      {item.photo && viewPhoto ? <SeriesPhotoView photo={item.photo} shots={item.series.shots} view={best ? photoView : 'processed'} hideScores={preferences.hideScores}/> : <TargetPicture series={item.series}/>}
     </button>
-    {item.photo && showPhoto === undefined && <PhotoViewSwitch photo={photo} onPhoto={setPhoto}/>}
-    <div className="gallery-result"><strong>{result.points}/{result.maximum}</strong><span>Топ {standing.rank} из {standing.total}</span></div>
+    {item.photo && showPhoto === undefined && (best && item.photo.geometry
+      ? <SeriesPhotoSwitch mode={photo ? photoView : 'target'} onMode={mode => {
+          setPhoto(mode !== 'target');
+          if (mode !== 'target') setPhotoView(mode);
+        }}/>
+      : <PhotoViewSwitch photo={photo} onPhoto={setPhoto}/>)}
+    {best ? <dl className="best-series-values">
+      <div><dt>Очки</dt><dd>{result.points}<small>/{result.maximum}</small></dd></div>
+      <div><dt>Средний</dt><dd>{formatAverage(result.average,preferences.averageHundredths)}</dd></div>
+      <div><dt>За всё время</dt><dd>Топ {standing.rank}<small> из {standing.total}</small></dd></div>
+    </dl> : <><div className="gallery-result"><strong>{result.points}<small>/{result.maximum}</small></strong><span>Топ {standing.rank} из {standing.total}</span></div>
     <div className="gallery-detail">Средний {formatAverage(result.average,preferences.averageHundredths)} · Десятки {tens}/{item.series.shots.length}</div>
-    <small>{standing.gap ? `До рекорда: ${standing.gap} очк.` : 'Лучший результат'} · {item.series.conditions.distanceMeters} м · {item.series.conditions.targetDiameterMm / 10} см</small>
+    <small>{standing.gap ? `До рекорда: ${standing.gap} очк.` : 'Лучший результат'} · {item.series.conditions.distanceMeters} м · {item.series.conditions.targetDiameterMm / 10} см</small></>}
   </article>;
 }
-export function BestSeriesCard({ entry, entries, onLike, onOpen }: { entry: DiaryEntry; entries: readonly DiaryEntry[]; onLike: Like; onOpen: (seriesId: number) => void }) {
+export function BestSeriesCard({ entry, entries, onLike, onOpen, showStoredPhoto = true }: { entry: DiaryEntry; entries: readonly DiaryEntry[]; onLike?: Like; onOpen: (seriesId: number) => void; showStoredPhoto?: boolean }) {
   const item = bestSeries(entry);
-  return entry.practice.savedAt && entry.galleryBestEvaluated && item ? <GalleryCard item={item} entries={entries} best onLike={onLike} onOpen={entry.deletedAt ? undefined : () => onOpen(item.series.id)}/> : null;
+  return entry.practice.savedAt !== null && item ? <GalleryCard item={showStoredPhoto ? item : { ...item, photo: undefined }} entries={entries} best onLike={onLike} onOpen={entry.deletedAt ? undefined : () => onOpen(item.series.id)}/> : null;
 }
 export function GalleryScreen({ entries, onLike, onOpen }: { entries: readonly DiaryEntry[]; onLike: Like; onOpen: (entry: DiaryEntry, seriesId: number) => void }) {
   const [filter,setFilter] = useState<'best'|'liked'|'all'>('liked');

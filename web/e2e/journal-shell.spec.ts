@@ -27,16 +27,15 @@ for (const state of ['usual', 'resume'] as const) {
           await page.goto('./');
           const hero = page.getByTestId('home-hero');
           await expect(hero).toContainText(state === 'resume' ? 'Продолжим тренировку?' : 'Привычная тренировка');
-          await expect(hero).toHaveCSS('background-image', /^radial-gradient\(/);
-          const { backgroundImage, secondary } = await hero.evaluate(node => {
-            const css = getComputedStyle(node);
-            return { backgroundImage: css.backgroundImage, secondary: css.getPropertyValue('--home-hero-secondary').trim() };
-          });
-          expect(backgroundImage.match(/radial-gradient\(/g)).toHaveLength(3);
-          expect(secondary).toBe(themeAccent === ACCENT_PRESETS[4].hex ? '#ff91d3' : '#26cb8b');
+          const heading = hero.getByRole('heading');
+          expect(await heading.evaluate(node => getComputedStyle(node).color)).toBe(
+            await page.locator('.journal-shell').evaluate(node => getComputedStyle(node).color));
+          await expect(hero.locator('.orbit-ribbon path')).toHaveCount(31);
+          const backgroundImage = await page.locator('.journal-shell').evaluate(node => getComputedStyle(node).backgroundImage);
+          expect(backgroundImage.match(/radial-gradient\(/g)).toHaveLength(2);
           gradients.add(backgroundImage);
           const button = hero.getByTestId('home-start-training');
-          await expect(button).toHaveCSS('background-image', 'none');
+          await expect(button).toHaveCSS('background-image', /^linear-gradient\(/);
           await expect(button).toHaveCSS('background-color', rgbCss(themeMode === 'light'
             ? themeAccentProperties(themeAccent)['--accent-light'] : themeAccent));
         } finally {
@@ -183,7 +182,7 @@ test('appearance changes and reloads independently of score colors on a narrow s
   await page.getByTestId('settings-motion').click();
   const animations = page.getByRole('switch', { name: 'Анимации' });
   const flight = page.getByRole('switch', { name: 'Подсветка кольца' });
-  await expect(flight.locator('span')).toHaveCSS('transition-duration', '0.22s');
+  await expect(flight.locator('span')).toHaveCSS('transition-duration', '0.37s, 0.24s');
   await flight.click();
   await expect(flight).not.toBeChecked();
   await expect(animations).toBeChecked();
@@ -257,7 +256,7 @@ test('progress controls stay above the chart in the real journal scroller', asyn
   await expect(sticky).toBeInViewport();
 });
 
-test('recent practice uses a single graded outline even on the newest card', async ({ page }) => {
+test('recent practice plots each average at its own height across month boundaries', async ({ page }) => {
   const entries = [[9, 10, 9], [10, 10, 10]].map((scores, index) => {
     let practice = emptyPractice();
     for (const points of scores) practice = appendShot(practice, { points, code: String(points), point: { x: points === 10 ? 0 : .17, y: 0 } });
@@ -271,32 +270,47 @@ test('recent practice uses a single graded outline even on the newest card', asy
   await page.setViewportSize({ width: 360, height: 680 });
   await page.goto('./');
   const cards = page.getByTestId('home-practice-session');
-  await expect(cards.last()).toHaveText('30/3010,0');
-  await expect(cards.last()).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-  const outlines = await cards.evaluateAll(nodes => nodes.map(node => ({
-    colors: getComputedStyle(node, '::after').backgroundImage,
-    thickness: getComputedStyle(node, '::after').paddingTop,
-    secondLine: getComputedStyle(node, '::before').content,
-  })));
-  expect(outlines.map(item => [item.thickness, item.secondLine])).toEqual([['1px', 'none'], ['1px', 'none']]);
-  expect(outlines[0].colors).toContain('rgb(230, 178, 28)');
-  expect(outlines[0].colors).toContain('rgb(255, 242, 164)');
-  expect(outlines[1].colors).not.toContain('rgb(230, 178, 28)');
+  await expect(cards.locator('strong')).toHaveText(['9,3','10,0']);
+  const line = page.getByTestId('home-week').locator('line');
+  expect(Number(await line.getAttribute('y1'))).toBeGreaterThan(Number(await line.getAttribute('y2')));
+  await expect(line).toHaveAttribute('stroke-dasharray', '4 4');
   const timeline = page.getByTestId('home-practice-horizontal');
-  const boundary = timeline.locator('.journal-timeline-month[data-boundary]');
-  await expect(boundary).toHaveText('февраль');
-  await expect(boundary.locator('span')).toHaveCSS('font-size', '22px');
-  const dateCenters = await timeline.locator('time').evaluateAll(nodes => nodes.map(node => {
+  await expect(timeline.locator('time')).toHaveText(['1 янв', '1 февр']);
+  await expect(cards.last()).toHaveAccessibleName(/1 февраля 2026/);
+  const [first, second] = await cards.evaluateAll(nodes => nodes.map(node => {
     const rect = node.getBoundingClientRect();
-    return rect.left + rect.width / 2;
+    const text = document.createRange();
+    text.selectNodeContents(node.querySelector('time')!);
+    const date = text.getBoundingClientRect();
+    return { top: rect.top, left: rect.left, right: rect.right, dateLeft: date.left, dateRight: date.right };
   }));
-  const marker = await boundary.evaluate(node => ({
-    left: node.getBoundingClientRect().left,
-    height: getComputedStyle(node, '::after').height,
-  }));
-  expect(marker.left).toBeCloseTo((dateCenters[0] + dateCenters[1]) / 2, 1);
-  expect(marker.height).toBe('10px');
-  await page.getByTestId('home-week').screenshot({ path: '../.tools/recent-practice-single-outline.png' });
+  expect(first.right).toBeLessThanOrEqual(second.left);
+  expect(first.top).toBe(second.top);
+  for (const card of [first, second]) {
+    expect(card.dateLeft).toBeGreaterThan(card.left);
+    expect(card.dateRight).toBeLessThan(card.right);
+  }
+  await page.getByTestId('home-week').screenshot({ path: '../.tools/recent-practice-average.png' });
+});
+
+test('one session with different distances has no misleading distance or scroll indicator', async ({ page }) => {
+  const shot = { code: '10', points: 10, point: { x: 0, y: 0 } };
+  const first = appendShot(applyConditions(emptyPractice(), { ...DEFAULT_CONDITIONS, distanceMeters: 18 }), shot);
+  const second = appendShot(applyConditions(first, { ...DEFAULT_CONDITIONS, distanceMeters: 30 }), shot);
+  const startedAt = '2026-02-14T11:00:00Z';
+  const entry = { id: 'mixed', startedAt, practice: completePractice(second, startedAt) };
+  await page.addInitScript(({ entry, preferences }) => {
+    localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries: [entry] }));
+    localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+  }, { entry, preferences: { ...DEFAULT_PREFERENCES, disabledStatistics: ['records', 'norms'], themeMode: 'dark' } });
+  await page.setViewportSize({ width: 320, height: 710 });
+  await page.goto('./');
+  const session = page.getByTestId('home-practice-session');
+  await expect(session).toHaveAccessibleName(/Разные дистанции.*20\/20/);
+  await expect(session.locator('strong')).toHaveText('10,0');
+  await expect(page.getByTestId('home-week').locator('line')).toHaveCount(0);
+  await expect(page.locator('.journal-timeline-frame')).toHaveAttribute('data-scrollable', 'false');
+  await expect(page.locator('.home-insight-symbol')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
 test('home starts the expanded practice timeline at the newest training and opens older entries', async ({ page }) => {
@@ -324,10 +338,13 @@ test('home starts the expanded practice timeline at the newest training and open
   await expect(sessions).toHaveCount(24);
   const viewport = page.getByTestId('home-practice-viewport');
   await viewport.scrollIntoViewIfNeeded();
+  await expect(page.locator('.journal-timeline-frame')).toHaveAttribute('data-scrollable', 'true');
+  await expect(page.locator('.journal-timeline-frame')).toHaveCSS('--position', '1');
   await expect.poll(() => viewport.evaluate(el => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBeLessThanOrEqual(2);
   await expect(sessions.last()).toBeInViewport({ ratio: 1 });
   await expect(sessions.first()).not.toBeInViewport();
   await viewport.evaluate(el => { el.scrollLeft = 0; });
+  await expect(page.locator('.journal-timeline-frame')).toHaveCSS('--position', '0');
   await expect(sessions.first()).toBeInViewport({ ratio: .999 });
   await sessions.first().click();
   await expect(page.getByRole('heading', { name: 'Практика 01' })).toBeVisible();
@@ -626,7 +643,7 @@ test('series notes survive reload and are searchable in history', async ({ page 
 });
 
 
-test('light home separates cards from the page and month captions from days', async ({ browser, baseURL }) => {
+test('light home groups dates and averages on a translucent chart', async ({ browser, baseURL }) => {
   const entries = [1, 2, 3].map((day, index) => {
     const localDate = `2026-0${index === 0 ? 1 : 2}-0${day}`;
     const date = localDate + 'T11:00:00Z';
@@ -645,19 +662,19 @@ test('light home separates cards from the page and month captions from days', as
       const palette = themeAccentProperties(themeAccent);
       await expect(root).toHaveAttribute('data-theme-appearance', 'light');
       const surface = page.getByTestId('home-week');
-      await expect(surface).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      await expect(surface).toHaveCSS('background-image', /^linear-gradient\(.*rgba\(255, 255, 255/);
       await expect(surface).not.toHaveCSS('box-shadow', 'none');
       await expect(root).toHaveCSS('background-color', rgbCss(palette['--app-bg-light']));
       expect(Math.max(...palette['--app-bg-light'].slice(1).match(/../g)!.map(x => parseInt(x, 16)))).toBeLessThan(242);
       await expect(page.getByTestId('home-start-training')).toHaveCSS('background-color', rgbCss(palette['--accent-light']));
       await expect(page.getByTestId('home-start-training')).toHaveCSS('color', rgbCss(palette['--on-accent-light']));
-      await expect(page.getByTestId('home-hero')).toHaveCSS('background-image', /^radial-gradient/);
+      await expect(page.locator('.journal-shell')).toHaveCSS('background-image', /^radial-gradient/);
       const geometry = await surface.evaluate(node => ({
-        monthBottom: Math.max(...Array.from(node.querySelectorAll('.journal-timeline-month > span'), n => n.getBoundingClientRect().bottom)),
-        dayTop: Math.min(...Array.from(node.querySelectorAll('.journal-timeline-point time'), n => n.getBoundingClientRect().top)),
+        dateTop: node.querySelector('time')!.getBoundingClientRect().top,
+        scoreBottom: node.querySelector('strong')!.getBoundingClientRect().bottom,
         innerOverflow: node.scrollWidth - node.clientWidth,
       }));
-      expect(geometry.monthBottom).toBeLessThanOrEqual(geometry.dayTop);
+      expect(geometry.scoreBottom).toBeLessThanOrEqual(geometry.dateTop);
       expect(geometry.innerOverflow).toBeLessThanOrEqual(1);
       if (themeAccent === ACCENT_PRESETS[2].hex) await page.screenshot({ path: '../.tools/light-home-polish.png' });
     } finally { await page.close(); }

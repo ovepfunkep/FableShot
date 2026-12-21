@@ -1,3 +1,7 @@
+.vision-round-assignment { display: flex; flex-wrap: wrap; gap: .55rem; margin: 0; padding: .6rem; border: 1px solid var(--border); border-radius: .65rem; }
+.vision-round-assignment legend, .vision-round-assignment p { margin: 0; flex-basis: 100%; }
+.vision-round-assignment label { display: inline-flex; gap: .35rem; align-items: center; padding: .4rem; }
+
 .vision-dialog {
   position: fixed; inset: 0; width: min(100%, 550px); max-width: none;
   height: calc(100 * var(--app-vh)); max-height: none; margin: auto;
@@ -11,7 +15,19 @@
 .vision-guide-body p { max-width: 360px; margin: 0; color: var(--muted); font-size: .92rem; line-height: 1.5; text-align: center; }
 .vision-guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: min(100%, 380px); }
 .vision-guide-grid .vision-guide-example { width: 100%; max-height: 28dvh; }
-.vision-score-choice { font-size: 1.65rem; min-height: 60px; }
+.vision-actions .vision-score-choice { font-size: 1.55rem; min-height: 60px; font-weight: 800; }
+.vision-dialog .arrow-number { display: none; }
+.vision-dialog .arrow-score[data-question] { font-size: 1.08rem; }
+.vision-dialog .compact .arrow-score[data-question] { font-size: .79rem; }
+.vision-round-assignment label:has(:checked) { background: var(--accent); color: var(--on-accent); border-radius: 12px; }
+.vision-round-assignment input { accent-color: var(--on-accent); }
+.vision-dialog .arrow-slot:has(.arrow-physical-number) .vision-strip-state { left: 6px; right: auto; }
+.vision-actions[data-boundary] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.vision-actions[data-boundary] > :is(.vision-single-label,.vision-decision,.vision-message) { grid-column: 1 / -1; }
+.vision-actions[data-boundary] .vision-quiet { min-height: 42px; font-weight: 650; }
+.vision-actions .vision-defer { color: var(--muted); }
+.vision-actions .physical-arrow-grid { max-height: 26dvh; }
+.vision-actions .physical-arrow-option:disabled { opacity: .35; }
 .vision-extra-score { font-size: 2rem; font-weight: 800; }
 .vision-guide-footer { flex: none; padding: 10px 16px 16px; background: var(--surface); border-top: 1px solid var(--edge); }
 .vision-guide-footer .primary { width: 100%; min-height: 52px; border-radius: 14px; }
@@ -31,7 +47,7 @@
 .vision-frame-select { color: inherit; background: var(--surface); border: 1px solid var(--edge); border-radius: 8px; max-width: 92px; min-height: 36px; font-size: .75rem; }
 .vision-workspace { flex: 1 1 0; min-height: 100px; display: flex; flex-direction: column; overflow: hidden; }
 .vision-workspace > .target-stage, .vision-workspace > .vision-frame { flex: 1 1 0; min-height: 0; }
-.vision-actions { flex: none; display: grid; gap: 8px; padding: 10px 12px 12px; background: var(--surface); border-top: 1px solid var(--edge); }
+.vision-actions { max-height: 48dvh; overflow-y: auto; flex: none; display: grid; gap: 8px; padding: 10px 12px 12px; background: var(--surface); border-top: 1px solid var(--edge); }
 .vision-actions .primary, .vision-scan .primary { min-height: 52px; width: 100%; padding: 8px 12px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: .92rem; }
 .vision-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: .82rem; }
 .vision-summary strong { color: var(--text, inherit); }
@@ -40,7 +56,7 @@
 .vision-single-info { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .vision-single-label { flex: 1; text-align: center; display: grid; gap: 4px; }
 .vision-single-label strong { font-size: 1.2rem; }
-.vision-decision { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.vision-decision { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 .vision-secondary { min-height: 52px; border: 1px solid var(--edge); border-radius: 14px; padding: 8px 10px; background: var(--raised); color: inherit; font-size: .92rem; font-weight: 650; }
 .vision-secondary:disabled { opacity: .45; }
 .vision-single-label small, .vision-message { font-size: .76rem; color: var(--muted); margin: 0; }

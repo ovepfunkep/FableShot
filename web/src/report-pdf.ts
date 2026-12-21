@@ -1,3 +1,5 @@
+import { reportArrowCount } from './report-export.ts';
+import { bestSeriesArt } from './best-series-art.ts';
 import { PDFDocument, rgb } from 'pdf-lib';
 import type { PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
@@ -19,8 +21,8 @@ import { rankDisplayLabel } from './sport-ranks.ts';
 import { distributionHeight, distributionWidth, reportDistribution } from './report-distribution.ts';
 
 const hex = (value: string) => rgb(parseInt(value.slice(1, 3), 16) / 255, parseInt(value.slice(3, 5), 16) / 255, parseInt(value.slice(5, 7), 16) / 255);
-const ink = hex('#17251c'), muted = hex('#667368'), accent = hex('#517631'), dark = hex('#15251a');
-const paper = hex('#f5f7f1'), edge = hex('#dce4d6'), lime = hex('#c6f43d');
+const ink = hex('#101b43'), muted = hex('#485779'), accent = hex('#334dc3'), dark = hex('#111632');
+const paper = hex('#f3f6ff'), edge = hex('#d8e0f6'), frost = hex('#bddaff');
 const zones = ['#455347', '#f6f5eb', '#f6f5eb', '#242b2e', '#242b2e', '#359ac3', '#359ac3', '#e94c40', '#e94c40', '#f6d544', '#f6d544'];
 const arrowColors = ['#005a9c', '#c34700', '#007c6d', '#8c3d99', '#9a6600', '#b02d50', '#445569', '#476c00'];
 
@@ -54,8 +56,8 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
     section = title; page = pdf.addPage([595, 842]);
     page.drawRectangle({ x: 0, y: 0, width: 595, height: 842, color: paper });
     page.drawRectangle({ x: 0, y: 774, width: 595, height: 68, color: dark });
-    for (const radius of [30, 52, 77]) page.drawCircle({ x: 560, y: 834, size: radius, borderColor: lime, borderWidth: .8, borderOpacity: .12 });
-    text('FABLESHOT', left, 819, 16, true, lime);
+    for (const radius of [30, 52, 77]) page.drawCircle({ x: 560, y: 834, size: radius, borderColor: frost, borderWidth: .8, borderOpacity: .12 });
+    text('FABLESHOT', left, 819, 16, true, frost);
     text(title, 205, 814, 10, false, rgb(.9, .94, .88));
     y = 752;
   }
@@ -149,7 +151,7 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
     else {
       ensure(85); box(left, y, width, 72);
       text(`Уровень по среднему · ${snapshot.trainingPaceLabel}`, left + 15, y - 12, 19, true, accent);
-      const sample = [rank.classLabel, shown('volume') && `${evaluation.entered} стрел`,
+      const sample = [rank.classLabel, shown('volume') && reportArrowCount(evaluation.entered),
         shown('average') && `средний ${decimal(evaluation.average)}`, `сетка на ${evaluation.exercise.arrows} стрел`];
       text(sample.filter(Boolean).join(' · '), left + 15, y - 38, 9, false, muted);
       const next = evaluation.next;
@@ -170,6 +172,19 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
   if (includes('records') && snapshot.records.length) {
     heading('Личные рекорды');
     snapshot.records.forEach(record => { ensure(45); text(record.label, left, y, 11, true); y -= 19; paragraph(`${record.previousValue} → ${record.value}`, 11, accent); });
+  }
+  if (includes('best_series') && snapshot.bestSeries) {
+    const best = snapshot.bestSeries;
+    heading('Лучшая серия');
+    const art = await bestSeriesArt(best, showShots);
+    if (art) {
+      ensure(125);
+      const image = await pdf.embedPng(art.toDataURL('image/png'));
+      page.drawImage(image, { x: left + width - 112, y: y - 104, width: 112, height: 112 });
+    }
+    paragraph(`Раунд ${best.roundNumber} · серия ${best.seriesNumber} · ${best.points}/${best.maximum}`, 11, accent);
+    paragraph(`Средний ${decimal(best.average)} · Топ ${best.rank} из ${best.total}`, 10);
+    if (art) y -= 85;
   }
   if (includes('achievements') && snapshot.achievements.length) {
     heading('Достижения тренировки');
@@ -202,7 +217,7 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
       heading(`Раунд ${round.number}`, firstCard + 100);
       const summary = [shown('result') && `${round.result.points}/${round.result.maximum}`,
         shown('average') && `средний ${decimal(round.result.average)}`,
-        shown('volume') && `${round.result.maximum / 10} стрел`,
+        shown('volume') && reportArrowCount(round.result.maximum / 10),
         includes('norms') && round.rank.label && `${round.rank.finalResult ? 'По очкам' : 'Темп'} · ${rankDisplayLabel(round.rank.label)}`].filter(Boolean).join(' · ');
       if (summary) paragraph(summary, 11, accent);
       seriesHeader();
@@ -224,7 +239,7 @@ export async function createReportPdf(snapshot: ReportSnapshot, fonts: { regular
           text(`Р${round.number} · Серия ${series.number}`, left + 10, y - 7, 9, true);
           if (start) text('продолжение', left + 10, y - 19, 7, false, muted);
           if (last) {
-            if (showVolume) text(`${series.shots.length} стрел`, left + 10, y - (start ? 27 : 17), 8, false, muted);
+            if (showVolume) text(reportArrowCount(series.shots.length), left + 10, y - (start ? 27 : 17), 8, false, muted);
             if (shown('result')) {
               text(`${result.points}/${result.maximum}`, left + 366, y - 7, 9, true);
               text(String(cumulative), left + 480, y - 7, 9, true, accent);

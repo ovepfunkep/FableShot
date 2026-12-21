@@ -83,7 +83,7 @@ test('PDF shows the training pace and the confirmed exercise with their own volu
   const pdf = await createReportPdf(snapshot, await fonts, { sections: ['norms'], showShots: false });
   const { pages } = await extract(pdf);
   const text = pages.join(' ');
-  assert.match(text, /Уровень по среднему · I\b.*92 стрел · средний 8,26 · сетка на 60 стрел/);
+  assert.match(text, /Уровень по среднему · I\b.*92 стрелы · средний 8,26 · сетка на 60 стрел/);
   assert.match(text, /Подтверждённое упражнение · МС · КЛб\(М\) · 540 очков · 60 стрел · раунды 1 и 2/);
   assert.doesNotMatch(text, /92 из 60 стрел/);
 });
@@ -95,7 +95,7 @@ test('long series continue across PDF cards and disabled statistics are not expo
   const snapshot = reportSnapshot(entry, 'male', false, { disabledStatistics: ['numbered_arrows', 'hit_map', 'distribution', 'mean_trend', 'norms', 'records'] });
   const { pages } = await extract(await createReportPdf(snapshot, await fonts));
   const text = pages.join(' ');
-  assert.match(text, /201 стрел/);
+  assert.match(text, /201 стрела/);
   assert.equal((text.match(/Р1 · Серия 1/g) ?? []).length, 3);
   assert.match(text, /Р2 · Серия 1/);
   for (const title of ['Сравнение попаданий', 'Карта попаданий', 'Распределение попаданий', 'Нормативы', 'Личные рекорды']) assert.equal(text.includes(title), false, title);
@@ -109,7 +109,7 @@ test('export composition keeps only selected blocks and can summarize series wit
   const snapshot = reportSnapshot(entry, 'male', false);
   const summary = await extract(await createReportPdf(snapshot, await fonts, { sections: ['series'], showShots: false }));
   const text = summary.pages.join(' ');
-  assert.match(text, /92 стрел/);
+  assert.match(text, /92 стрелы/);
   assert.equal((text.match(/Р1 · Серия 1/g) ?? []).length, 1);
   assert.doesNotMatch(text, /РЕЗУЛЬТАТ|Карта попаданий|Нормативы|Личные рекорды/);
   const distribution = await extract(await createReportPdf(snapshot, await fonts, { sections: ['distribution'], showShots: false }));

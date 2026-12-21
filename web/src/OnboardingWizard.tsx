@@ -17,30 +17,33 @@ import { AchievementNoticePreference, LensControls, PracticeSwitch, settingsPref
 import { WebThemeSettings } from './WebThemeSettings.tsx';
 import './onboarding-wizard.css';
 
-type SettingsShortcut = 'statistics' | 'notifications' | 'data';
+import { BottomSheet } from './BottomSheet.tsx';
+import { StatisticsSettings } from './StatisticsSettings.tsx';
+import { GoogleAccountButton } from './GoogleAccountButton.tsx';
+
 const lastStep = onboardingSteps.length - 1;
 const stepHints = [
-  'Выбери тему и акцент. Карточка-пример меняется вместе с оформлением.',
+  'Выбери тему и цвет акцента.',
   'Подбери удобную лупу и проверь управление на тестовой мишени.',
   'Посмотри, как приложение реагирует на попадания. Оставь только нужные эффекты.',
-  'Реши, когда приложение может отвлекать тебя от стрельбы.',
+  'Выбери, когда показывать достижения и подсказки.',
   'Выбери, как отображать результаты и кучность попаданий.',
   'Настрой поведение устройства перед тренировкой.',
 ];
 const rankOptions = [{ value: '', label: 'Выбрать позже' },
   ...Object.entries(RANK_CATEGORIES).map(([value, label]) => ({ value, label }))];
 
-export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, onSaved, backHandler }: {
+export function OnboardingWizard({ standalone, onBack, onDone, onSaved, backHandler }: {
   standalone: boolean;
   onBack: () => void;
   onDone: () => void;
-  onOpenSettings: (section: SettingsShortcut) => void;
   onSaved: (patch: Partial<TrainingPreferences>) => void;
   backHandler: RefObject<(() => void) | null>;
 }) {
   const { preferences, themeMode, previewAppearance, clearAppearancePreview, patch, readable, error } = useTrainingPreferences();
   const [initial] = useState(() => createOnboardingDraft(preferences, themeMode));
   const [draft, setDraft] = useState(initial);
+  const [graphsOpen, setGraphsOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
@@ -68,10 +71,10 @@ export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, o
     }).catch(() => { if (active) setPushError(true); });
     return () => { active = false; };
   }, [canCheckPush, pushRetry]);
-  // The root palette can be previewed, while all other controls stay local to the wizard.
+  // Preview the palette and motion without committing the wizard draft.
   useLayoutEffect(() => {
-    previewAppearance({ themeMode: draft.themeMode, themeAccent: draft.themeAccent });
-  }, [draft.themeMode, draft.themeAccent, previewAppearance]);
+    previewAppearance({ themeMode: draft.themeMode, themeAccent: draft.themeAccent, animations: draft.animations });
+  }, [draft.themeMode, draft.themeAccent, draft.animations, previewAppearance]);
   useLayoutEffect(() => clearAppearancePreview, [clearAppearancePreview]);
   useLayoutEffect(() => {
     content.current?.scrollTo(0, 0);
@@ -84,7 +87,8 @@ export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, o
   }
   function back() {
     if (inFlight.current) return;
-    if (step === 0) onBack();
+    if (graphsOpen) setGraphsOpen(false);
+    else if (step === 0) onBack();
     else move(step - 1);
   }
   useLayoutEffect(() => {
@@ -103,11 +107,12 @@ export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, o
   const editPush = pushChoice !== undefined && pushStatus?.available && pushChoice !== pushStatus.enabled;
   const editBackup = backupChoice !== undefined && driveBackupAvailable && backupChoice !== backupInitial;
 
-  function openSettings(section: SettingsShortcut) {
-    const unchanged = localPatch && !Object.keys(localPatch).length && !editPush && !editBackup;
-    if (unchanged ||
-      window.confirm('Открыть настройки и сбросить изменения в мастере?')) onOpenSettings(section);
-  }
+  useEffect(() => {
+    if (!canCheckPush) return;
+    const refresh = () => { if (!document.hidden) retryPush(value => value + 1); };
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [canCheckPush]);
 
   function skipStep() {
     setDraft(previous => resetOnboardingStep(previous, initial, step));
@@ -209,7 +214,7 @@ export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, o
           <ChoicePicker label="Категория нормативов" value={draft.rankCategory ?? ''} options={rankOptions} disabled={saving}
             onChange={value => controls.onChange({ rankCategory: value === 'male' || value === 'female' ? value : undefined })} />
         </div>
-        <button type="button" className="web-onboard-link" onClick={() => openSettings('statistics')}>Графики и порядок в настройках</button>
+        <button type="button" className="web-onboard-link" aria-haspopup="dialog" onClick={() => setGraphsOpen(true)}>Графики и порядок блоков</button>
       </>;
       break;
     default:
@@ -223,7 +228,7 @@ export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, o
           <PracticeSwitch title="Уведомления об обновлениях" checked={pushChoice ?? pushStatus.enabled}
             onChange={enabled => { setStepSkipped(false); setPushChoice(enabled); }} />
           {pushStatus.enabled && !pushStatus.allowed && <button type="button" className="web-onboard-link"
-            onClick={() => openSettings('notifications')}>Разрешение Android в настройках</button>}
+            onClick={() => void releasePush.openSystemSettings().catch(() => setPushError(true))}>Разрешение Android</button>}
         </section>}
         {pushError && <div role="status">Не удалось проверить уведомления.
           <button type="button" className="web-onboard-link" onClick={() => retryPush(count => count + 1)}>Проверить ещё раз</button>
@@ -233,7 +238,7 @@ export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, o
             onChange={enabled => { setStepSkipped(false); setBackupChoice(enabled); }} />
           {!drive.connected && <>
             <p>Копии создаются после подключения Google Диска.</p>
-            <button type="button" className="web-onboard-link" onClick={() => openSettings('data')}>Подключение в настройках</button>
+            <GoogleAccountButton className="web-onboard-link" label="Подключить Google Диск" disabled={saving} />
           </>}
         </section>}
         <p>Настройки этого мастера применяются после сохранения.</p>
@@ -255,7 +260,7 @@ export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, o
       <span aria-hidden="true">Шаг {step + 1} из {onboardingSteps.length}</span>
     </div>
     <div className="onboard-wizard-content" ref={content}>
-      <div className="web-onboard-copy"><h1 tabIndex={-1} ref={heading}>{onboardingSteps[step].title}</h1><p>{stepHints[step]}</p></div>
+      <div key={onboardingSteps[step].title} className="web-onboard-copy"><h1 tabIndex={-1} ref={heading}>{onboardingSteps[step].title}</h1><p>{stepHints[step]}</p></div>
       <fieldset key={step} disabled={saving} className="onboard-wizard-controls">
         <legend className="sr-only">{onboardingSteps[step].title}</legend>
         {stepContent}
@@ -271,5 +276,9 @@ export function OnboardingWizard({ standalone, onBack, onDone, onOpenSettings, o
         <button type="button" className="primary" data-testid="onboard-next-step" disabled={saving}
           onClick={() => move(step + 1)}>Дальше</button>}
     </footer>
+    {graphsOpen && <BottomSheet title="Графики и порядок блоков" startAtTop onClose={() => setGraphsOpen(false)}>
+      <StatisticsSettings draft={{ preferences: controls.value, update: ({ disabledStatistics, reportOrder }) =>
+        controls.onChange({ disabledStatistics, reportOrder }) }} />
+    </BottomSheet>}
   </main>;
 }

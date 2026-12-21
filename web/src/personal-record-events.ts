@@ -18,6 +18,8 @@ export type PersonalRecordEvent = {
   recordedAtMs: number;
   notifiedAtMs: number | null;
   sessionRevision?: number;
+  seriesId?: number;
+  roundId?: number;
 };
 
 export function personalRecordTitle(kind: PersonalRecordEvent['kind']) {
@@ -68,6 +70,7 @@ export function isPersonalRecordEvent(value: unknown): value is PersonalRecordEv
     typeof event.label === 'string' && event.label.trim().length > 0 && event.label.length <= 5000 &&
     score(event.previousValue) && score(event.value) && event.value > event.previousValue &&
     timestamp(event.recordedAtMs) && (event.notifiedAtMs === null || timestamp(event.notifiedAtMs)) &&
+    [event.seriesId, event.roundId].every(id => id === undefined || Number.isSafeInteger(id) && id > 0) &&
     (event.sessionRevision === undefined || Number.isSafeInteger(event.sessionRevision) && event.sessionRevision > 0);
 }
 
@@ -310,4 +313,73 @@ export function calculatePersonalRecordEvents(candidate: DiaryEntry, history: re
     if (best) improve('rank', `${classLabel} · ${exercise.distance} м · ${exercise.arrows} стрел`, points, best.points, best.entry.id);
   }
   return events;
+}
+
+/** Rebuild the progression in one pass over completed training history. This does
+ * not award achievements. Imported and older sessions contribute their original
+ * results, not the timestamp when they arrived in this diary. */
+export function rebuildPersonalRecords(entries: DiaryEntry[], category: RankCategory | null,
+  notifySessionId?: string): DiaryEntry[] {
+  const ordered = entries.filter(entry => !entry.deletedAt && entry.practice.savedAt !== null).map(entry => {
+    const saved = Date.parse(entry.practice.savedAt!);
+    const started = Date.parse(entry.startedAt);
+    const day = timelineDate(entry);
+    const at = entry.id !== notifySessionId && day && localDate.format(new Date(Number.isFinite(saved) ? saved : 0)) !== day
+      ? day === (Number.isFinite(started) ? localDate.format(new Date(started)) : null)
+        ? started : Date.parse(day + 'T12:00:00Z')
+      : saved;
+    return { entry, day, at };
+  }).sort((a, b) => compareDates(a.day, b.day) || a.at - b.at || compareText(a.entry.id, b.entry.id));
+  const baseline = new Map<string, { value: number; sessionId: string }>();
+  const rebuilt = new Map<string, PersonalRecordEvent[]>();
+  for (const { entry, at } of ordered) {
+    if (!timestamp(at)) continue;
+    const records: PersonalRecordEvent[] = [];
+    const used = new Set<string>();
+    function consider(kind: PersonalRecordEvent['kind'], key: string, label: string, value: number,
+      links: Pick<PersonalRecordEvent, 'seriesId' | 'roundId'> = {}) {
+      const bucket = kind + ':' + key;
+      const previous = baseline.get(bucket);
+      if (previous && value <= previous.value) return;
+      baseline.set(bucket, { value, sessionId: entry.id });
+      if (!previous) return; // the first result establishes a baseline, not a notification
+      const old = entry.personalRecords?.find(event => !used.has(event.id) && event.kind === kind && event.label === label &&
+        event.value === value && event.previousValue === previous.value && event.previousSessionId === previous.sessionId);
+      if (old) used.add(old.id);
+      records.push(old && (old.notifiedAtMs !== null || notifySessionId === entry.id) && old.recordedAtMs === at && old.seriesId === links.seriesId && old.roundId === links.roundId ? old : {
+        id: old?.id ?? crypto.randomUUID(), sessionId: entry.id, kind, ruleVersion: 1, label, value,
+        previousValue: previous.value, previousSessionId: previous.sessionId, recordedAtMs: at, ...links,
+        notifiedAtMs: old ? old.notifiedAtMs ?? (notifySessionId === entry.id ? null : at) : notifySessionId === entry.id ? null : at,
+      });
+    }
+    for (const record of bestSeries(fullSeries(entry))) {
+      const { conditions, arrows, targetTitle, equipmentTitle } = record;
+      consider('series', record.key, `${measure(conditions.distanceMeters)} м · ${measure(conditions.targetDiameterMm / 10)} см · ` +
+        `${arrows} в серии · ${targetTitle} · ${equipmentTitle.slice(0, 200)}`, record.points, { seriesId: record.seriesId });
+    }
+    const count = volume(entry);
+    if (count) consider('volume', 'volume', 'Стрел за тренировку', count);
+    for (const record of personalRoundRecords([entry]))
+      consider('round', record.key, `Раунд · ${record.format} · ${measure(record.conditions.distanceMeters)} м · ${record.targetTitle} · ${record.equipmentTitle}`, record.points, { roundId: record.roundId });
+    const entryCategory = entry.achievementEnrollment?.rankCategory ?? category;
+    // A session may contain multiple rounds of one ranked exercise; compare only its best.
+    const ranks = new Map<string, ReturnType<typeof confirmedExerciseRanks>[number]>();
+    for (const rank of confirmedExerciseRanks(entry.practice, entryCategory)) {
+      const id = rank.evaluation.exercise.id;
+      if ((ranks.get(id)?.evaluation.points ?? -1) < rank.evaluation.points) ranks.set(id, rank);
+    }
+    for (const { classLabel, evaluation: { exercise, points } } of ranks.values()) {
+      consider('rank', exercise.id, `${classLabel} · ${exercise.distance} м · ${exercise.arrows} стрел`, points);
+    }
+    rebuilt.set(entry.id, records);
+  }
+  let changed = false;
+  const result = entries.map(entry => {
+    const records = rebuilt.get(entry.id);
+    if (!records || (!entry.personalRecords && !records.length) ||
+      (records.length === entry.personalRecords?.length && records.every((record, i) => record === entry.personalRecords![i]))) return entry;
+    changed = true;
+    return { ...entry, personalRecords: records };
+  });
+  return changed ? result : entries;
 }

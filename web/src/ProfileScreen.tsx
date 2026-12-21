@@ -57,7 +57,7 @@ export function ProfileScreen({ entries, grants, onBack, onRanks, onAchievements
     <header className="topbar"><button type="button" className="icon-button" aria-label="Назад" onClick={onBack}><Icon name="back" /></button><h1>Профиль</h1></header>
     <div className="conditions-content profile-content">
       <section className="profile-panel profile-name">
-        <ProfileAvatar picture={account?.picture} name={displayName} size={48} />
+        <ProfileAvatar picture={account?.picture} name={displayName} size={68} />
         <div><h2>{displayName || 'Мой профиль'}</h2>{account && <small>{connected ? 'Google подключён' : 'Аккаунт Google'}</small>}</div>
         <button type="button" className="icon-button" aria-label="Изменить имя" onClick={() => { setName(displayName ?? ''); setPanel('name'); }}>{editIcon}</button>
         {driveBackupAvailable && !connected && <GoogleAccountButton className="profile-account-button" label={account ? 'Подключить Google снова' : 'Войти через Google'} />}
@@ -71,18 +71,19 @@ export function ProfileScreen({ entries, grants, onBack, onRanks, onAchievements
       </section>
       {achievementError && <p role="alert">{achievementError}</p>}
       <button type="button" className="primary profile-primary" data-testid="profile-technique" onClick={() => setPanel('technique')}><Icon name="notes" />Моя техника</button>
-      {statisticVisible(preferences, 'volume') && <div className="profile-metrics">
-        <div className="profile-panel profile-metric"><Icon name="target" /><div><strong>{arrows}</strong><span>Стрел</span></div></div>
-        <div className="profile-panel profile-metric"><Icon name="calendar" /><div><strong>{entries.length}</strong><span>Тренировок</span></div></div>
+      {(statisticVisible(preferences, 'volume') || statisticVisible(preferences, 'training_time')) && <div className="profile-metrics">
+        {statisticVisible(preferences, 'volume') && <>
+          <div className="profile-panel profile-metric"><div><strong>{arrows}</strong><span>Стрел</span></div></div>
+          <div className="profile-panel profile-metric"><div><strong>{entries.length}</strong><span>Тренировок</span></div></div>
+        </>}
+        {statisticVisible(preferences, 'training_time') && <button type="button" className="profile-panel profile-metric profile-hours"
+          aria-label="Изменить базу часов стрельбы" aria-describedby="profile-hours-total" onClick={() => {
+            setHours(String(Math.floor(base / 60))); setMinutes(String(base % 60)); setPanel('time');
+          }}>
+          <div><strong id="profile-hours-total" data-testid="shooting-hours-total">{formatMinutes(base * 60_000 + recorded)}</strong><span>Стрельба {editIcon}</span></div>
+        </button>}
       </div>}
       <div className="profile-settings-row">
-      {statisticVisible(preferences, 'training_time') && <div className="profile-panel profile-metric">
-          <Icon name="timer" />
-          <div><strong data-testid="shooting-hours-total">{formatMinutes(base * 60_000 + recorded)}</strong><span>Часы стрельбы</span></div>
-          <button type="button" className="icon-button" aria-label="Изменить базу часов стрельбы" onClick={() => {
-            setHours(String(Math.floor(base / 60))); setMinutes(String(base % 60)); setPanel('time');
-          }}>{editIcon}</button>
-      </div>}
       <div className="profile-panel profile-rank-category" ref={categoryRow} role="group" aria-label="Пол для нормативов">
         <span>Пол для нормативов</span>
         <ChoicePicker label="Пол для нормативов" value={preferences.rankCategory ?? ''}

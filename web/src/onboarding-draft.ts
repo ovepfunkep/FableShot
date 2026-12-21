@@ -8,13 +8,13 @@ export const onboardingSteps = [
   { title: 'Ввод попаданий', keys: ['aimSpeedPercent', 'lensZoomPercent', 'slowAimOnRing'] },
   { title: 'Анимации и отклик', keys: ['animations', 'scoreFlight', 'celebrationEffects', 'haptics'] },
   { title: 'Уведомления и подсказки', keys: ['noticeMode', 'fatigueWarnings'] },
-  { title: 'Статистика', keys: ['averageHundredths', 'maximumSpread', 'rankCategory'] },
+  { title: 'Статистика', keys: ['averageHundredths', 'maximumSpread', 'rankCategory', 'disabledStatistics', 'reportOrder'] },
   { title: 'Готовность устройства', keys: ['keepAwake', 'trainingOnLockScreen'] },
 ] as const;
 
 type DraftKey = (typeof onboardingSteps)[number]['keys'][number];
-export type OnboardingDraft = Required<Pick<TrainingPreferences, Exclude<DraftKey, 'noticeMode' | 'rankCategory'>>> &
-  Pick<TrainingPreferences, 'rankCategory'> & { noticeMode: AchievementNoticeMode };
+export type OnboardingDraft = Required<Pick<TrainingPreferences, Exclude<DraftKey, 'noticeMode' | 'rankCategory' | 'disabledStatistics' | 'reportOrder'>>> &
+  Pick<TrainingPreferences, 'rankCategory' | 'disabledStatistics' | 'reportOrder'> & { noticeMode: AchievementNoticeMode };
 
 export function createOnboardingDraft(preferences: TrainingPreferences, themeMode: ThemeMode): OnboardingDraft {
   return {
@@ -27,6 +27,7 @@ export function createOnboardingDraft(preferences: TrainingPreferences, themeMod
     celebrationEffects: preferences.celebrationEffects !== false, haptics: preferences.haptics,
     noticeMode: achievementNoticeMode(preferences), fatigueWarnings: preferences.fatigueWarnings !== false,
     averageHundredths: preferences.averageHundredths, maximumSpread: preferences.maximumSpread === true,
+    disabledStatistics: preferences.disabledStatistics, reportOrder: preferences.reportOrder,
     rankCategory: preferences.rankCategory, keepAwake: preferences.keepAwake,
     trainingOnLockScreen: preferences.trainingOnLockScreen !== false,
   };

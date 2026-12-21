@@ -205,8 +205,8 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
       {deleted && <button type="button" className="report-resume" onClick={async () => { if (await onTrash(false)) onBack(); }}>Восстановить тренировку</button>}
       {entry && !practice.savedAt && !entry.paused && !deleted && <button type="button" className="report-resume" data-testid="session-pause" onClick={onPause}>Приостановить тренировку</button>}
       {!hasShots && <p className="report-empty">Нет попаданий</p>}
-      {entry && onLikePhoto && galleryEnabled(preferences) && <BestSeriesCard entry={entry} entries={entries} onLike={onLikePhoto} onOpen={onSelectSeries}/>}
       <TrainingReportMetrics practice={practice} entries={entries} onRankReference={onRankReference} onRankProfile={onRankProfile} moment={moment} reportId={entryId ?? undefined}
+        bestSeries={entry && !deleted && <BestSeriesCard entry={{ ...entry, practice }} entries={entries} onLike={onLikePhoto} onOpen={onSelectSeries} showStoredPhoto={galleryEnabled(preferences)} />}
         duration={entry?.trainingTime && visible('training_time') ? <ReportDuration time={entry.trainingTime} /> : undefined} overview={{
       records: visible('records') && !!entry?.personalRecords?.length && <PersonalRecordCard records={entry.personalRecords}
         availableSessionIds={new Set(entries.filter(item => !item.deletedAt && item.practice.savedAt).map(item => item.id))}
@@ -299,7 +299,7 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
         </div>
       </form>
     </dialog>}
-    {hasShots && entry && <ReportExport entry={{ ...entry, practice }} grants={grants} open={exportOpen} onClose={() => setExportOpen(false)} onAchievement={onAchievement} />}
+    {hasShots && entry && <ReportExport entry={{ ...entry, practice }} entries={entries} grants={grants} open={exportOpen} onClose={() => setExportOpen(false)} onAchievement={onAchievement} />}
     {conditionsOpen && <BottomSheet title="Условия тренировки" onClose={() => setConditionsOpen(false)}>
       <div className="report-conditions" data-testid="report-conditions">
         {[...uniqueConditions].map(([key, conditions]) => <div key={key} className="report-condition-group">

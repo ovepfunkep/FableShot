@@ -42,7 +42,7 @@
 .technique-sheet[open] { animation: panel-arrival 150ms ease-out both; }
 @keyframes panel-arrival { from { transform: translateY(10px); opacity: .76; } }
 .journal-home-primary:active { transform: scale(.98); }
-.journal-home-primary, .preference-switch span, .journal-timeline-frame::before, .journal-timeline-frame::after {
+.journal-home-primary, .preference-switch span {
   transition: transform 120ms ease-out, opacity 160ms ease-out;
 }
 .journal-navigation { position: relative; isolation: isolate; }
@@ -100,7 +100,6 @@ html[data-motion="off"] :is(.journal-home-primary, .journal-navigation-marker, .
   .exercise-rank__table td, .exercise-rank__table th, .report-order li, .equipment-catalog-card, .equipment-card,
   .hit-map-modes button, .hit-map-spots button, .progress-timeline-metrics button, .progress-timeline-dot,
   .equipment-catalog-star svg, .equipment-chip, .journal-tab-history-card) { transition: none; }
-html[data-motion="off"] .journal-timeline-frame::before, html[data-motion="off"] .journal-timeline-frame::after { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .equipment-sheet[open] > :is(.equipment-sheet-header, .equipment-sheet-content),
   .practice-timer-sheet[open] > .practice-timer-content, .technique-sheet[open],
@@ -108,7 +107,7 @@ html[data-motion="off"] .journal-timeline-frame::before, html[data-motion="off"]
   .motion-status[data-busy], .training-series-motion[data-direction],
   .removed-shot-ghost, [data-shot-shifted] .shot-face, .hit-map-layer { animation: none; }
   .training-finish-highlight[data-celebrate="true"]::before, .motion-status[data-busy="true"]::before { display: none; }
-  .journal-home-primary, .journal-navigation-marker, .preference-switch span, .journal-timeline-frame::before, .journal-timeline-frame::after,
+  .journal-home-primary, .journal-navigation-marker, .preference-switch span,
   .practice-timer-face, .practice-timer-badge, .rank-summary-level, .exercise-rank__table td, .exercise-rank__table th,
   .report-order li, .equipment-catalog-card, .equipment-card, .hit-map-modes button,
   .hit-map-spots button, .progress-timeline-metrics button, .progress-timeline-dot,

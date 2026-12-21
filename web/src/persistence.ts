@@ -12,6 +12,8 @@ import { isDiaryNotes } from './diary-notes.ts';
 import type { DiaryNote } from './diary-notes.ts';
 import { isAchievementEnrollment, isAchievementLedger } from './achievement-ledger.ts';
 import type { AchievementEnrollment, AchievementLedger } from './achievement-ledger.ts';
+import { validVisionDrafts } from './vision/deferred.ts';
+import type { StoredVisionDraft } from './vision/deferred.ts';
 import { isPersonalRecordEvent } from './personal-record-events.ts';
 import type { PersonalRecordEvent } from './personal-record-events.ts';
 import type { Point, Shot } from './target.ts';
@@ -38,7 +40,7 @@ export type DiaryEntry = { id: string; startedAt: string; createdAt?: string; pr
   groupRoomHistory?: RoomHistory;
   source?: ImportSource; deletedAt?: string | null; trainingTime?: TrainingTime; notes?: DiaryNote[];
   achievementEnrollment?: AchievementEnrollment; nativeArchiveSession?: string; personalRecords?: PersonalRecordEvent[]; paused?: boolean;
-  galleryPhotos?: SeriesPhoto[]; galleryBestEvaluated?: true };
+  galleryPhotos?: SeriesPhoto[]; galleryBestEvaluated?: true; visionDrafts?: StoredVisionDraft[] };
 export type NativeArchiveReference = { sha256: string; bytes: number };
 export const NATIVE_ARCHIVE_BYTE_LIMIT = 64 * 1024 * 1024;
 export type TrainingSetup = { conditions: Conditions; rule: RoundRule; numberedArrows: boolean | null };
@@ -231,6 +233,7 @@ export function isDiary(value: unknown): value is Diary {
       (entry.achievementEnrollment !== undefined && (entry.source !== undefined || !isAchievementEnrollment(entry.achievementEnrollment))) ||
       (entry.localDate !== undefined && entry.localDate !== null && !isLocalDate(entry.localDate)) ||
       (entry.source !== undefined && !isImportSource(entry.source))) return false;
+    if (entry.visionDrafts !== undefined && !validVisionDrafts(entry.visionDrafts)) return false;
     if (entry.galleryBestEvaluated !== undefined && entry.galleryBestEvaluated !== true) return false;
     if (entry.galleryPhotos !== undefined && !validSeriesPhotos(entry.galleryPhotos,
       new Set(entry.practice.rounds.flatMap(round => round.series.filter(series => series.shots.length).map(series => series.id))))) return false;

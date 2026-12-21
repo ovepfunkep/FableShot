@@ -225,3 +225,19 @@ test('achievement notice modes round-trip legacy storage and defer throughout tr
     assert.equal(achievementNoticeMode(loadPreferences()), mode);
   }
 });
+
+test('Orbit lights follow the accent, including grayscale and the hue wrap', () => {
+  const tones = (color: string) => {
+    const palette = themeAccentProperties(color);
+    return ['sky', 'haze', 'daySky', 'dayHaze', 'dayAction', 'dayGlow'].map(key => palette['--orbit-' + key]);
+  };
+  assert.deepEqual(tones('#77baff'), ['#637fb5', '#5749bf', '#8dc7ff', '#aba0ff', '#215ae4', '#5c39d7']);
+  for (const gray of ['#000000', '#808080', '#ffffff']) {
+    for (const tone of tones(gray)) assert.match(tone, /^oklch\([\d.]+% 0\.0000 [\d.]+\)$/);
+  }
+  for (const color of ['#ff0000', '#ff0001', '#026853', '#43dda0', '#3344ff']) {
+    const colors = tones(color);
+    assert.equal(new Set(colors).size, colors.length);
+    for (const tone of colors) assert.match(tone, /^oklch\([\d.]+% 0\.\d+ [\d.]+\)$/);
+  }
+});

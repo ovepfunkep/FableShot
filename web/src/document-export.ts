@@ -10,7 +10,7 @@ export interface DocumentExport {
   saveOnly?: boolean;
   diagnosticArchive?: boolean;
 }
-export interface DocumentExportResult { saved: boolean; opened: boolean }
+export interface DocumentExportResult { saved: boolean; opened: boolean; saveConfirmed?: true }
 
 interface NativeDocumentExport {
   beginDiagnosticExport(options: { name: string; mimeType: string; size: number }): Promise<{ token: string }>;
@@ -64,7 +64,8 @@ export async function exportDocument(document: DocumentExport): Promise<Document
           const { dataBase64 } = documentExportPayload({ ...document, bytes: document.bytes.subarray(offset, offset + 256 * 1024) });
           await nativeDocumentExport.appendDiagnosticExport({ token, offset, dataBase64 });
         }
-        return await nativeDocumentExport.finishDiagnosticExport({ token, name: document.name, mimeType: document.mimeType, saveOnly: true });
+        const result = await nativeDocumentExport.finishDiagnosticExport({ token, name: document.name, mimeType: document.mimeType, saveOnly: true });
+        return result.saved === true ? { ...result, saveConfirmed: true } : result;
       } finally { await nativeDocumentExport.abortDiagnosticExport({ token }).catch(() => {}); }
     }
     return nativeDocumentExport.exportDocument({ ...documentExportPayload(document), share: document.share, saveOnly: document.saveOnly });

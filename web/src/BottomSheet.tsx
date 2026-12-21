@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useRef } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import './conditions.css';
 
@@ -172,4 +172,24 @@ export function BottomSheet({ title, onClose, children, tag, headerAction, heade
       {children}
     </div>
   </dialog>;
+}
+
+type Confirmation = {
+  title: string;
+  detail?: string;
+  action: string;
+  accept: () => void;
+};
+
+export function useConfirmation() {
+  const [request, ask] = useState<Confirmation | null>(null);
+  const close = () => ask(null);
+  const confirmation = request && <BottomSheet title={request.title} className="orbit-confirm" onClose={close} startAtTop>
+    {request.detail && <p>{request.detail}</p>}
+    <div className="orbit-confirm-actions">
+      <button type="button" onClick={close}>Отмена</button>
+      <button type="button" onClick={() => { close(); request.accept(); }}>{request.action}</button>
+    </div>
+  </BottomSheet>;
+  return { ask, confirmation };
 }

@@ -43,7 +43,7 @@ test('personal records filter by conditions and open the series and volume sourc
   await expect(page.getByTestId('personal-records-history')).toContainText('27 → 30');
   await page.keyboard.press('Escape');
   await cards.first().click();
-  await expect(page.getByTestId('journal-report').getByText('Лучшая серия', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('journal-report').getByRole('heading', { name: 'Лучшая серия', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await expect(gallery).toBeVisible();
   await gallery.getByTestId('records-ranks').click();

@@ -79,11 +79,13 @@ function ChangingScore({ text }: { text: string }) {
       if (/\d/.test(text[index]) && text[index] !== before[index]) {
         cell.getAnimations().forEach(animation => animation.cancel());
         cell.animate([{ opacity: .55, transform: 'translateY(32%)' }, { opacity: 1, transform: 'none' }],
-          { duration: 155, easing: 'ease-out' });
+          { duration: 380, easing: 'cubic-bezier(.15,.83,.26,1)' });
       }
     });
   }, [text, preferences.animations]);
-  return <span ref={digits} className="changing-score">{Array.from(text, (character, index) => <span key={index}>{character}</span>)}</span>;
+  const separator = text.indexOf('/');
+  return <span ref={digits} className="changing-score">{Array.from(text, (character, index) =>
+    <span key={index} className={separator >= 0 && index >= separator ? 'score-limit' : undefined}>{character}</span>)}</span>;
 }
 
 export function TrainingSummary({ roundNumber, seriesNumber, roundShots, seriesShots, onRound, onSeries, roundRank, seriesRank, roundEmphasis }: {
@@ -116,7 +118,7 @@ export function TrainingShotStrip({ shots, previousVolume, initialTargetCount, s
   feedback?: ShotMotionEvent;
   direction?: 'previous' | 'next';
   removing?: number;
-  review?: readonly { status: string; symbol: string; number?: number }[];
+  review?: readonly { id?: string; question?: string; status: string; symbol: string; number?: number }[];
 }) {
   const { preferences } = useTrainingPreferences();
   const strip = useRef<HTMLDivElement>(null);
@@ -172,23 +174,24 @@ export function TrainingShotStrip({ shots, previousVolume, initialTargetCount, s
               const index = page * capacity + slot;
               const shot = shots[index];
               const proposed = review?.[index];
+              const question = !preferences.hideScores && proposed?.question;
               const marked = !!shot || !!proposed;
               const number = shot?.physicalArrowNumber ?? proposed?.number;
               const active = index === selected || index === entering;
               const compact = capacity > 3;
-              const background = shot && !preferences.hideScores ? scoreColor(shot.points) : undefined;
-              const color = preferences.hideScores ? undefined : shot && (shot.points === 0 || (shot.points >= 3 && shot.points <= 4)) ? '#fff' : shot ? '#111811' : undefined;
+              const background = question ? 'var(--raised)' : shot && !preferences.hideScores ? scoreColor(shot.points) : undefined;
+              const color = question ? 'var(--text)' : preferences.hideScores ? undefined : shot && (shot.points === 0 || (shot.points >= 3 && shot.points <= 4)) ? '#fff' : shot ? '#111811' : undefined;
               const effect = shot && !feedback?.cleanSeries && index === feedback?.index ? feedback : undefined;
-              return <li key={index} data-shot-shifted={shot && removing !== undefined && index >= removing ? true : undefined}>
+              return <li key={proposed?.id ?? index} data-shot-shifted={shot && removing !== undefined && index >= removing ? true : undefined}>
                 <button type="button" className={`arrow-slot${compact ? ' compact' : ''}${active ? ' arrow-entering' : ''}${marked ? ' arrow-entered' : ''}`}
                   data-shot-slot={index} data-testid={`shot-${index + 1}`} data-score-ten={shot?.points === 10 && !preferences.hideScores || undefined} disabled={!marked} aria-pressed={index === selected}
-                  aria-label={`Стрела ${index + 1}: ${shot ? preferences.hideScores ? 'отмечена' : shot.code : 'не отмечена'}${number !== undefined ? `, физическая стрела №${number}` : ''}${proposed ? `, ${proposed.status}` : ''}`} onClick={() => onPick(index)}>
+                  aria-label={`Стрела ${index + 1}: ${shot ? preferences.hideScores ? 'отмечена' : question || shot.code : 'не отмечена'}${number !== undefined ? `, физическая стрела №${number}` : ''}${proposed ? `, ${proposed.status}` : ''}`} onClick={() => onPick(index)}>
                   <ShotFace key={effect?.id ?? 'static'} points={effect?.points} style={preferences.shotMotionStyle ?? DEFAULT_SHOT_MOTION_STYLE}
                     background={background} color={color}>
                     <span className="arrow-number" aria-hidden="true">{index + 1}</span>
-                    <span className="arrow-score">{shot ? preferences.hideScores ? '✓' : shot.code : '—'}</span>
+                    <span className="arrow-score" data-question={question || undefined}>{question || (shot ? preferences.hideScores ? '✓' : shot.code : '—')}</span>
                     {number !== undefined && <small className="arrow-physical-number" aria-hidden="true">№{number}</small>}
-                    {proposed && <span className="vision-strip-state" aria-hidden="true">{proposed.symbol}</span>}
+                    {proposed && !question && proposed.symbol && <span className="vision-strip-state" aria-hidden="true">{proposed.symbol}</span>}
                   </ShotFace>
                 </button>
               </li>;

@@ -9,15 +9,20 @@ test('gallery preserves selected images, shows series statistics and supports cl
   let practice=emptyPractice();
   for(let i=0;i<2;i++){
     if(i)practice=advanceSeries(practice);
-    for(let j=0;j<3;j++)practice=appendShot(practice,{code:String(8+i),points:8+i,point:{x:.16,y:.02}});
+    for(let j=0;j<3;j++)practice=appendShot(practice,{code:String(8+i),points:8+i,point:{x:[.16,-.12,.03][j],y:[.02,.08,-.16][j]}});
   }
   practice=completePractice(practice,now);
   await page.addInitScript(({practice,now})=>{
     if(localStorage.getItem('app.fableshot.practice-diary.v1'))return;
-    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
-    const ctx=canvas.getContext('2d')!;ctx.fillStyle='#edcc44';ctx.fillRect(0,0,32,32);
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=480;
+    const ctx=canvas.getContext('2d')!;
+    ctx.fillStyle='#eeeadd';ctx.fillRect(0,0,480,480);
+    for(let i=10;i>0;i--){
+      ctx.fillStyle=['#f5ce41','#d34c40','#419aca','#303337','#fff'][Math.floor((i-1)/2)];
+      ctx.beginPath();ctx.arc(240,240,i*24,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }
     const jpeg=canvas.toDataURL('image/jpeg');
-    const galleryPhotos=practice.rounds.flatMap(round=>round.series.map((series,i)=>({seriesId:series.id,capturedAt:Date.parse(now),jpeg,liked:i===1})));
+    const galleryPhotos=practice.rounds.flatMap(round=>round.series.map((series,i)=>({seriesId:series.id,capturedAt:Date.parse(now),jpeg,liked:i===1,geometry:{width:480,height:480,orientation:0,crop:{x:0,y:0,width:480,height:480},originalToPaper:[1/240,0,-1,0,1/240,-1,0,0,1]}})));
     localStorage.setItem('app.fableshot.practice-diary.v1',JSON.stringify({version:1,entries:[{id:'gallery-session',startedAt:now,practice,galleryPhotos,galleryBestEvaluated:true}]}));
     localStorage.setItem('app.fableshot.training-preferences.v1',JSON.stringify({version:1,preferences:{hideScores:false,averageHundredths:false,animations:false,haptics:false,keepAwake:false,onboardingSeen:true,galleryGuideSeen:false}}));
   },{practice,now});
@@ -32,7 +37,11 @@ test('gallery preserves selected images, shows series statistics and supports cl
   await expect(best.getByRole('img',{name:'Фотография мишени'})).toBeVisible();
   await best.getByRole('button',{name:'Мишень',exact:true}).click();
   await expect(best.getByRole('img',{name:'Мишень серии'})).toBeVisible();
-  await best.getByRole('button',{name:'Фото',exact:true}).click();
+  await best.getByRole('button',{name:'Оригинал',exact:true}).click();
+  await expect(best.getByTestId('photo-callouts')).toHaveCount(0);
+  await best.getByRole('button',{name:'Обработка',exact:true}).click();
+  await expect(best.getByTestId('photo-callouts').locator('g')).toHaveCount(3);
+  await best.screenshot({path:test.info().outputPath('best.png')});
   await best.getByRole('button',{name:'Убрать лайк'}).click();
   await expect(best.getByRole('button',{name:'Сохранить в галерею'})).toBeVisible();
   await best.getByRole('button',{name:'Сохранить в галерею'}).click();
@@ -46,6 +55,13 @@ test('gallery preserves selected images, shows series statistics and supports cl
   await expect(gallery.getByRole('img',{name:'Мишень серии'})).toHaveCount(2);
   await gallery.getByTestId('gallery-card').last().getByRole('button',{name:'Открыть серию'}).click();
   await expect(page.getByTestId('history-shot-editor')).toBeVisible();
+  const savedPhoto = page.getByTestId('saved-series-photo');
+  await expect(savedPhoto.getByTestId('photo-callouts')).toBeVisible();
+  await page.getByRole('button',{name:'Оригинал',exact:true}).click();
+  await expect(savedPhoto.getByTestId('photo-callouts')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('app.fableshot.series-photo-mode.v1'))).toBe('original');
+  await page.getByRole('button',{name:'Обработка',exact:true}).click();
+  await expect(savedPhoto.getByTestId('photo-callouts')).toBeVisible();
   await expect(page.getByRole('img',{name:'Фотография мишени'})).toBeVisible();
   await page.getByRole('button',{name:'Мишень',exact:true}).click();
   await expect(page.getByTestId('target')).toBeVisible();
@@ -136,4 +152,29 @@ for (const themeMode of ['dark','light'] as const) test(`populated gallery: expi
   await expect(gallery.getByRole('img',{name:'Мишень серии'})).toHaveCount(8);
   expect(await gallery.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({path:info.outputPath(`populated-gallery-${themeMode}-390-target.png`)});
+});
+test('active training defaults to processed photo and remembers Target on reopening', async ({page}) => {
+  const startedAt = new Date().toISOString();
+  const practice = appendShot(emptyPractice(), {code:'9', points:9, point:{x:.16,y:.02}});
+  await page.addInitScript(({practice,startedAt}) => {
+    if (localStorage.getItem('app.fableshot.practice-diary.v1')) return;
+    const c=document.createElement('canvas'); c.width=c.height=64;
+    c.getContext('2d')!.fillRect(0,0,64,64);
+    localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({version:1,entries:[{
+      id:'active-photo', startedAt, practice, galleryPhotos:[{seriesId:practice.rounds[0].series[0].id,
+        capturedAt:Date.parse(startedAt),jpeg:c.toDataURL('image/jpeg'),liked:false,
+        geometry:{width:64,height:64,orientation:0,crop:{x:0,y:0,width:64,height:64},originalToPaper:[1/32,0,-1,0,1/32,-1,0,0,1]}}]
+    }]}));
+  }, {practice,startedAt});
+  await page.goto('./');
+  await page.getByTestId('home-start-training').click();
+  const photo=page.getByTestId('saved-series-photo');
+  await expect(photo.getByTestId('photo-callouts')).toBeVisible();
+  await page.getByRole('button',{name:'Мишень',exact:true}).click();
+  await expect(page.getByTestId('target')).toBeVisible();
+  await expect(photo).toHaveCount(0);
+  await page.reload();
+  await page.getByTestId('home-start-training').click();
+  await expect(page.getByTestId('target')).toBeVisible();
+  await expect(photo).toHaveCount(0);
 });

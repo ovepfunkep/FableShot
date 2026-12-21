@@ -101,26 +101,6 @@ html[data-theme-appearance] .mytargets-import .mytargets-apply { background: var
 html[data-theme-appearance] .equipment-catalog-form-actions .primary,
 html[data-theme-appearance] .mytargets-import .mytargets-apply { border-color: var(--action); }
 
-/* Original Sport/Pop arcs and flares on the home card in both states. */
-html[data-theme-appearance] .journal-home-hero {
-  color: var(--ink);
-  background: var(--raised);
-  --home-hero-line: color-mix(in srgb, var(--accent) 15%, transparent);
-  --home-hero-wash: color-mix(in srgb, var(--accent) 6%, transparent);
-  background-image:
-    radial-gradient(ellipse 55% 115% at 100% 57%,
-      transparent calc(34% - 1px), var(--home-hero-line) 34%,
-      transparent calc(34% + 1px) calc(53% - 1px), var(--home-hero-line) 53%,
-      transparent calc(53% + 1px) calc(73% - 1px), var(--home-hero-wash) 73%,
-      transparent calc(73% + 1px)),
-    radial-gradient(ellipse at 105% -35%, color-mix(in srgb, var(--home-hero-flare) 26%, transparent), transparent 68%),
-    radial-gradient(ellipse at 16% 118%, color-mix(in srgb, var(--home-hero-secondary) 18%, transparent), transparent 72%);
-}
-@supports (color: oklch(from red l c calc(h + 65))) {
-  html[data-theme-appearance] {
-    --home-hero-hue-shift: oklch(from var(--action) l c calc(h + 65));
-  }
-}
 html[data-theme-appearance] :is(.journal-home-eyebrow, .journal-home-conditions > div) { color: var(--muted); }
 html[data-theme-appearance] .journal-home-edit { color: var(--ink); }
 html[data-theme-appearance] .journal-home-edit:active { background: var(--accent-wash); }
@@ -619,43 +599,6 @@ html[data-theme-appearance="light"] #root .journal-home > :is(.journal-home-card
 html[data-theme-appearance="light"] #root .journal-home > .journal-home-card:not(.journal-upcoming) {
   border-color: var(--home-card-edge);
   background: var(--surface);
-}
-html[data-theme-appearance="light"] #root .journal-home-hero {
-  border: 1px solid color-mix(in srgb, var(--accent) 23%, var(--surface));
-  background-color: color-mix(in srgb, var(--surface) 94%, var(--action));
-  --home-hero-line: color-mix(in srgb, var(--accent) 23%, transparent);
-  --home-hero-wash: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-html[data-theme-appearance="light"] #root .journal-home .primary.journal-home-primary {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-html[data-theme-appearance="light"] #root .journal-home-mini {
-  background: color-mix(in srgb, var(--surface) 82%, var(--action));
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--surface));
-  color: var(--accent);
-}
-html[data-theme-appearance="light"] #root .journal-home .home-insight-symbol {
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-}
-html[data-theme-appearance="light"] #root .journal-home .journal-timeline {
-  --timeline-axis: 43px;
-  height: 158px;
-}
-html[data-theme-appearance="light"] #root .journal-home .journal-timeline-single { height: 104px; }
-html[data-theme-appearance="light"] #root .journal-home .journal-timeline-point { --timeline-card-top: 55px; }
-html[data-theme-appearance="light"] #root .journal-home .journal-timeline-entry:nth-child(even) .journal-timeline-point { --timeline-card-top: 109px; }
-html[data-theme-appearance="light"] #root .journal-home .journal-timeline-point time { margin-top: 16px; }
-html[data-theme-appearance="light"] #root .journal-home .journal-timeline-month > span {
-  color: var(--muted);
-  opacity: 1;
-  font-size: 11px;
-  line-height: 14px;
-  letter-spacing: .035em;
-  font-weight: 650;
-}
-html[data-theme-appearance="light"] #root .journal-home .journal-timeline-point button {
-  background-color: color-mix(in srgb, var(--surface) 92%, var(--edge));
 }
 html[data-theme-appearance="light"] #root .demo-label {
   background: color-mix(in srgb, var(--surface) 91%, var(--accent));

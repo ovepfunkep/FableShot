@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { appendShot, advanceSeries, emptyPractice, startRound, completePractice } from '../src/practice.ts';
-import { reportCsv, reportCsvCell, reportSnapshot, REPORT_CSV_COLUMNS } from '../src/report-export.ts';
+import { reportArrowCount, reportCsv, reportCsvCell, reportSnapshot, REPORT_CSV_COLUMNS } from '../src/report-export.ts';
 import { posterCards, posterTablePages } from '../src/report-poster.ts';
 import { defaultComposition, exportSectionOptions, readReportComposition } from '../src/report-composition.ts';
 import { trainingRankPace } from '../src/exercise-rank.ts';
@@ -119,7 +119,9 @@ test('four ten-series rounds fit on a compact page and overflow keeps the same o
 
 
 test('PNG and PDF offer the same advanced sections while retaining compact PNG defaults', () => {
-  const snapshot = reportSnapshot(fixture(), null, false);
+  const entry = fixture();
+  entry.practice.savedAt = entry.practice.startedAt;
+  const snapshot = reportSnapshot(entry, null, false);
   const order = ['result', 'series', 'hit_map', 'distribution', 'mean_trend', 'general_score'] as const;
   const png = exportSectionOptions(snapshot, 'png', order);
   const pdf = exportSectionOptions(snapshot, 'pdf', order);
@@ -131,4 +133,12 @@ test('PNG and PDF offer the same advanced sections while retaining compact PNG d
   assert.ok(selected.includes('result') && selected.includes('series'));
   assert.ok(!selected.includes('hit_map') && !selected.includes('distribution') && !selected.includes('mean_trend'));
   assert.ok(defaultComposition(snapshot, 'pdf', order).sections.includes('hit_map'));
+  assert.ok(selected.includes('best_series'));
+  assert.ok(defaultComposition(snapshot, 'pdf', order).sections.includes('best_series'));
+  assert.equal(png.find(option => option.id === 'best_series')?.label, 'Лучшая серия');
+});
+
+test('report volume uses Russian singular, plural and teens', () => {
+  assert.deepEqual([1, 3, 10, 11, 14, 21, 22, 111].map(reportArrowCount),
+    ['1 стрела', '3 стрелы', '10 стрел', '11 стрел', '14 стрел', '21 стрела', '22 стрелы', '111 стрел']);
 });

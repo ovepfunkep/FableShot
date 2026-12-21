@@ -1,6 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { GalleryScreen, GallerySettings, GalleryGuide, PhotoHeart, PhotoViewSwitch } from './Gallery.tsx';
+import { GalleryScreen, GallerySettings, GalleryGuide, PhotoHeart } from './Gallery.tsx';
+import { SeriesPhotoView, SeriesPhotoSwitch, loadSeriesPhotoMode, saveSeriesPhotoMode } from './SeriesPhotoView.tsx';
 import { galleryEnabled, autoDeleteEnabled, cleanGallery, finalizeGallery, togglePhotoLike } from './gallery.ts';
 import { AndroidUpdateCard } from './AndroidUpdateCard.tsx';
 import { useAndroidUpdates } from './android-updates.ts';
@@ -47,7 +48,7 @@ import { AchievementNotice } from './AchievementNotices.tsx';
 import { PersonalRecordNotice } from './PersonalRecordCard.tsx';
 import { PersonalRecordsScreen } from './PersonalRecordsScreen.tsx';
 import { PersonalRanksScreen } from './PersonalRanksScreen.tsx';
-import { calculatePersonalRecordEvents } from './personal-record-events.ts';
+import { rebuildPersonalRecords } from './personal-record-events.ts';
 import type { PersonalRecordEvent } from './personal-record-events.ts';
 import { hasFinishedCleanSeries, trainingMoment } from './training-moments.ts';
 import type { TrainingMoment } from './training-moments.ts';
@@ -101,14 +102,18 @@ import { DEFAULT_PRACTICE_UI, practiceUiSettings, withPracticeDisplay } from './
 import type { PracticeDisplay } from './practice-ui-settings.ts';
 import type { Conditions, RoundRule } from './conditions.ts';
 import { targetSpecForConditions } from './conditions.ts';
+import { reviewShot } from './vision/review.ts';
 import { commitVisionReview, visionSnapshot } from './vision/commit.ts';
 import type { VisionSnapshot } from './vision/commit.ts';
 import { HitReview } from './vision/HitReview.tsx';
+import { commitDeferredVisionDraft, dropVisionDraft, retainVisionDraft, storeVisionDraft } from './vision/deferred.ts';
+import type { StoredVisionDraft } from './vision/deferred.ts';
 import { useVisionAccess } from './vision/useVisionAccess.ts';
 import { VisionDiagnosticsSettings } from './vision/VisionDiagnosticsSettings.tsx';
 import { confirmVisionDiagnostics, diagnosticConsent, syncVisionDiary } from './vision/diagnostics.ts';
 import './style.css';
 import './interaction-motion.css';
+import './orbit.css';
 
 type Edit = { seriesId: number; index: number; shot: Shot };
 const LocalRoomProbe = lazy(() => import('./LocalRoomProbe.tsx'));
@@ -148,7 +153,16 @@ function App() {
   const { settings: techniqueSettings } = useTechniqueSettings();
   const visionAccess = useVisionAccess();
   const [visionReview, setVisionReview] = useState<VisionSnapshot | null>(null);
-  const [photoViewKey, setPhotoViewKey] = useState<string | null>(null);
+  const [deferredVisionId, setDeferredVisionId] = useState<number | null>(null);
+  const [discardVisionId, setDiscardVisionId] = useState<number | null>(null);
+  const [visionUndo, setVisionUndo] = useState<{ before: DiaryEntry; after: DiaryEntry }>();
+  useEffect(() => {
+    if (!visionUndo) return;
+    const timer = window.setTimeout(() => setVisionUndo(undefined), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [visionUndo]);
+  const [seriesPhotoMode, setSeriesPhotoMode] = useState(loadSeriesPhotoMode);
+  const changeSeriesPhotoMode = (mode: typeof seriesPhotoMode) => { setSeriesPhotoMode(mode); saveSeriesPhotoMode(mode); };
   const googleAccount = useSyncExternalStore(subscribeDriveBackup, driveBackupState).account;
   const displayName = preferences.displayName || googleAccount?.name;
   const [state, setState] = useState(initialDiary);
@@ -181,13 +195,9 @@ function App() {
   const [achievementResetOpen, setAchievementResetOpen] = useState(false);
   const [achievementQueue, setAchievementQueue] = useState<AchievementMoment[]>(() =>
     preferences.showAchievementNotices === false ? [] : recentAchievementNotices(state.diary?.achievementLedger));
-  const [recordQueue, setRecordQueue] = useState<PersonalRecordEvent[]>(() => {
-    if (preferences.showAchievementNotices === false) return [];
-    const now = Date.now();
-    return state.diary?.entries.filter(entry => !entry.deletedAt && !entry.nativeArchiveSession).flatMap(entry =>
-      entry.personalRecords?.filter(record => record.notifiedAtMs === null &&
-        record.recordedAtMs <= now && now - record.recordedAtMs <= 10_000) ?? []) ?? [];
-  });
+  // Only a live completion can enqueue a notice. A restored diary can contain
+  // unacknowledged events from another installation, even from a few seconds ago.
+  const [recordQueue, setRecordQueue] = useState<PersonalRecordEvent[]>([]);
   const [reportBack, setReportBack] = useState<'journal' | 'training' | 'profile' | 'records' | 'best-ranks' | 'notebook' | 'tournaments'>('journal');
   const [ranksBack, setRanksBack] = useState<'records' | 'profile'>('records');
   const [reportTrail, setReportTrail] = useState<string[]>([]);
@@ -252,6 +262,13 @@ function App() {
     return () => pending.abort();
   }, []);
 
+  useEffect(() => {
+    void writeDiary(previous => {
+      const entries = rebuildPersonalRecords(previous.entries, preferences.rankCategory ?? null);
+      return entries === previous.entries ? previous : { ...previous, entries };
+    });
+  }, [preferences.rankCategory]);
+
   function writeDiary(change: (previous: Diary) => Diary, trainingId?: string, removingEvidence = false, correctingConditions = false,
     showAchievementNotices = preferences.showAchievementNotices !== false): Promise<boolean> {
     const operation = diaryWrites.current.then(() => persistDiary(change, trainingId, removingEvidence, correctingConditions, showAchievementNotices));
@@ -275,11 +292,23 @@ function App() {
         : awardRoomAchievements(awarded.diary, trainingId, now) : awarded.diary;
       let newRecords: PersonalRecordEvent[] = [];
       let moment: TrainingMoment | undefined;
+      const oldEntries = new Map(previous.entries.map(entry => [entry.id, entry]));
+      const historyChanged = previous.entries !== next.entries && (next.entries.some(entry => {
+        const old = oldEntries.get(entry.id);
+        oldEntries.delete(entry.id);
+        return (entry.practice.savedAt != null || old?.practice.savedAt != null) &&
+          (entry.practice !== old?.practice || entry.deletedAt !== old?.deletedAt || entry.startedAt !== old?.startedAt || entry.localDate !== old?.localDate);
+      }) || [...oldEntries.values()].some(entry => entry.practice.savedAt !== null));
+      const finishing = trainingId && !removingEvidence ? next.entries.find(entry => entry.id === trainingId && entry.practice.savedAt !== null &&
+        previous.entries.some(old => old.id === trainingId && old.practice.savedAt === null && old.personalRecords === undefined)) : undefined;
+      if (historyChanged) next = { ...next, entries: rebuildPersonalRecords(next.entries, preferences.rankCategory ?? null,
+        finishing && !finishing.source && !finishing.nativeArchiveSession && !finishing.practice.rounds.some(round =>
+          round.series.some(series => series.shots.some(shot => shot.imported))) && preferences.showAchievementNotices !== false ? finishing.id : undefined) };
       if (trainingId && !removingEvidence) {
         const before = previous.entries.find(entry => entry.id === trainingId);
         const current = next.entries.find(entry => entry.id === trainingId);
-        if (before && current && !before.practice.savedAt && current.practice.savedAt && current.personalRecords === undefined) {
-          newRecords = calculatePersonalRecordEvents(current, previous.entries, preferences.rankCategory ?? null, Date.parse(current.practice.savedAt));
+        if (before && current && finishing) {
+          newRecords = current.personalRecords?.filter(record => record.notifiedAtMs === null) ?? [];
           moment = trainingMoment(current, previous.entries, preferences.rankCategory ?? null, newRecords,
             preferences.showAchievementNotices === false ? [] : next.achievementLedger?.grants);
           if (preferences.showAchievementNotices === false) {
@@ -310,7 +339,7 @@ function App() {
           return remaining.length ? [{ ...pending, grants: remaining }] : [];
         }));
       }
-      if (correctingConditions) {
+      if (correctingConditions || historyChanged) {
         const records = new Set(next.entries.flatMap(entry => entry.personalRecords?.map(record => record.id) ?? []));
         setRecordQueue(queue => queue.filter(record => records.has(record.id)));
         setFinishMoment(current => current?.sessionId === trainingId ? null : current);
@@ -764,9 +793,8 @@ function App() {
   const screenError = useKeepScreenOn(!completed && !!entry && page === 'training');
   const editing = edit?.seriesId === series.id ? edit : null;
   const seriesEditor = page === 'editor';
-  const editorPhoto = showGallery && seriesEditor ? entry?.galleryPhotos?.find(photo => photo.seriesId === series.id) : undefined;
-  const editorPhotoKey = sessionId + ':' + series.id;
-  const editorShowsPhoto = !!editorPhoto && photoViewKey === editorPhotoKey && !editing;
+  const editorPhoto = showGallery && (seriesEditor || page === 'training') ? entry?.galleryPhotos?.find(photo => photo.seriesId === series.id) : undefined;
+  const editorShowsPhoto = !!editorPhoto && seriesPhotoMode !== 'target' && !editing;
   const dirty = editing !== null && JSON.stringify(editing.shot) !== JSON.stringify(series.shots[editing.index]);
   const arrowCount = series.conditions.equipment?.arrows.numberedCount ?? 0;
   const numbering = arrowCount > 0 && (practice.numberedArrows ?? true);
@@ -823,7 +851,31 @@ function App() {
     return { ...snapshot, expectedCount: Math.min(initialTargetCount, snapshot.capacity) };
   }, [visionAccess, preferences.visionExperiment, page, canAppend, editing, pendingShot, entry, state.diary,
     initialTargetCount, series.shots.length, roomJournal]);
-  const visibleVision = visionReview && visionReview.revision === visionContext?.revision ? visionReview : null;
+  const pendingVision = page === 'training' && !entry?.practice.savedAt ? (entry?.visionDrafts ?? []) : [];
+  const deferredVision: StoredVisionDraft | undefined = pendingVision.find(d => d.snapshot.seriesId === deferredVisionId);
+  const visibleVision = deferredVision?.snapshot ?? (visionReview && visionReview.revision === visionContext?.revision ? visionReview : null);
+  function closeVision() { setVisionReview(null); setDeferredVisionId(null); }
+  async function undoVisionSave() {
+    if (!visionUndo) return;
+    const { before, after } = visionUndo;
+    let applied = false;
+    const saved = await writeDiary(diary => {
+      const current = diary.entries.find(item => item.id === after.id);
+      if (!current || current.deletedAt || current.paused || current.practice !== after.practice ||
+          current.galleryPhotos !== after.galleryPhotos || current.visionDrafts !== after.visionDrafts) return diary;
+      applied = true;
+      return { ...diary, entries: diary.entries.map(item => item !== current ? item : {
+        ...item, practice: before.practice, galleryPhotos: before.galleryPhotos, visionDrafts: before.visionDrafts,
+        startedAt: before.startedAt, createdAt: before.createdAt, trainingTime: before.trainingTime,
+      }) };
+    }, after.id, true);
+    if (saved && applied) { setVisionUndo(undefined); setSelection(null); }
+    else if (saved) {
+      setVisionUndo(undefined);
+      setState(previous => ({ ...previous, error: 'Тренировка уже изменилась. Исправь серию в тренировке.' }));
+    }
+  }
+  useEffect(() => { if (!deferredVision && deferredVisionId !== null) setDeferredVisionId(null); }, [deferredVision, deferredVisionId]);
   useLayoutEffect(() => {
     if (visionReview && !visibleVision) setVisionReview(null);
   }, [visionReview, visibleVision]);
@@ -1051,7 +1103,7 @@ function App() {
     await diaryWrites.current;
     const current = diaryRef.current?.entries.find(item => item.id === sessionId)?.practice;
     if (current?.savedAt) setPage('report');
-    else if (current?.rounds.some(item => item.series.some(end => end.shots.length))) openConfirm('finish');
+    else if (pendingVision.length || current?.rounds.some(item => item.series.some(end => end.shots.length))) openConfirm('finish');
     else if (await writeDiary(previous => ({ ...previous, entries: previous.entries.filter(item => item.id !== sessionId),
       ...(previous.tournaments && sessionId ? { tournaments: unlinkTournamentSession(previous.tournaments, sessionId) } : {}),
     }))) {
@@ -1070,7 +1122,7 @@ function App() {
         if (!diaryRef.current?.entries.some(item => item.id === sessionId)) setPage('journal');
         else if (seriesEditor && series.shots.length === 1) closeSeriesEditor();
       }
-    } else if (confirm === 'finish' && await update(previous => completePractice(previous, new Date().toISOString()))) {
+    } else if (confirm === 'finish' && !pendingVision.length && await update(previous => completePractice(previous, new Date().toISOString()))) {
       setSelection(null);
       setReportTrail([]);
       setReportBack('journal');
@@ -1284,11 +1336,6 @@ function App() {
           recordServiceAchievement('APP11', undefined, (changes.showAchievementNotices ?? preferences.showAchievementNotices) !== false);
         }
       }}
-      onOpenSettings={async section => {
-        await leaveOnboarding(tutorialChapter !== 'preferences');
-        setSettingsSection(section);
-        setPage('settings');
-      }}
       onOpenTargetGuide={() => setTargetGuide('standard')}
       onClose={() => void leaveOnboarding(tutorialChapter !== 'preferences')}
       onStart={() => void startFromOnboarding()}
@@ -1334,7 +1381,7 @@ function App() {
     {tab === 'progress' && <JournalProgress entries={recent} tournaments={tournaments} onOpen={openSaved} onPractice={() => setTab('home')} view={progressView} onView={setProgressView} />}
     {tab === 'equipment' && <EquipmentCatalog history={recent} />}
     {tab === 'gallery' && showGallery && <GalleryScreen entries={entries} onLike={likePhoto}
-      onOpen={(item,id) => { setReportBack('journal'); setReportTrail([]); selectEntry(item,'report'); openSeriesEditor(id); setPhotoViewKey(item.id+':'+id); }} />}
+      onOpen={(item,id) => { setReportBack('journal'); setReportTrail([]); selectEntry(item,'report'); openSeriesEditor(id); }} />}
     {!demoMode && releaseNotes}
     {notice}
   </JournalShell>;
@@ -1702,8 +1749,11 @@ function App() {
     {lensSettingsOpen && <BottomSheet title="Лупа" onClose={() => setLensSettingsOpen(false)} tag="training-lens-settings">
       <LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} lensShaftGuide={practice.lensShaftGuide} />} />
     </BottomSheet>}
-    {editorPhoto && <div className="gallery-editor-controls"><PhotoViewSwitch photo={editorShowsPhoto} onPhoto={value => { if (!value) setPhotoViewKey(null); else void saveEdit().then(saved => { if(saved) {setEdit(null);setPhotoViewKey(editorPhotoKey);} }); }}/><PhotoHeart liked={editorPhoto.liked} onClick={() => sessionId && likePhoto(sessionId,series.id)}/></div>}
-    {editorShowsPhoto ? <img className="gallery-editor-photo" src={editorPhoto!.jpeg} alt="Фотография мишени"/> : <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
+    {editorPhoto && <div className="gallery-editor-controls"><SeriesPhotoSwitch mode={editorShowsPhoto ? seriesPhotoMode : 'target'} onMode={mode => {
+      if (mode === 'target') changeSeriesPhotoMode(mode);
+      else void saveEdit().then(saved => { if (saved) { setEdit(null); changeSeriesPhotoMode(mode); } });
+    }}/><PhotoHeart liked={editorPhoto.liked} onClick={() => sessionId && likePhoto(sessionId,series.id)}/></div>}
+    {editorShowsPhoto ? <SeriesPhotoView key={`photo-${series.id}`} photo={editorPhoto!} interactive shots={shots} view={seriesPhotoMode === 'original' ? 'original' : 'processed'} hideScores={hideInputScores} /> : <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
       onOpenLensSettings={() => setLensSettingsOpen(true)}
       realArrowDiameter={targetSpec.shaftDiameterMm} lensShaftGuide={practice.lensShaftGuide}
       zoomScope={seriesEditor ? 'editor' : 'training'}
@@ -1719,6 +1769,23 @@ function App() {
         onNote={async () => { if (await saveEdit()) { setQuickNote(true); setNotesScope({ seriesId: series.id }); } }} />}
       onBlockedTap={suggestRound ? pulseNextRound : undefined} />}
     {error}
+    {!seriesEditor && visionUndo?.after.id === entry?.id && visionUndo && <aside className="vision-saved-status">
+      <span role="status">Серия записана</span>
+      <button type="button" className="secondary" onClick={() => void undoVisionSave()}>Отменить</button>
+    </aside>}
+    {!seriesEditor && pendingVision.length > 0 && <section className="vision-deferred-list" aria-label="Серии, требующие уточнения" data-testid="vision-pending">
+      {pendingVision.map(draft => {
+        const seriesIndex = allSeries.findIndex(item => item.id === draft.snapshot.seriesId);
+        return <div key={draft.snapshot.seriesId} className="preference-row">
+          <button type="button" className="secondary" disabled={!visionAccess} onClick={() => setDeferredVisionId(draft.snapshot.seriesId)}>
+            {seriesIndex < 0 ? 'Черновик Vision' : 'Серия ' + (seriesIndex + 1)} · Требует уточнения
+            <small>{practiceUi.hideScores ? draft.marks.length + ' отметок' :
+              draft.marks.reduce((sum, mark) => sum + (reviewShot({ ...mark, state: 'confirmed' }, draft.snapshot.spec)?.points ?? 0), 0) + ' предв. очк.'}</small>
+          </button>
+          <button type="button" className="icon-button" aria-label="Удалить черновик" onClick={() => setDiscardVisionId(draft.snapshot.seriesId)}><Icon name="delete" /></button>
+        </div>;
+      })}
+    </section>}
     <TrainingFooter mainText={visionContext ? "Сканировать" : mainText} newRound={!visionContext && nextIsRound} showPrevious={!seriesEditor}
       onPrevious={!seriesEditor && !editing && !pendingShot && position > 0 ? () => showSeries(seriesIds[position - 1]) : undefined}
       mainEnabled={!!visionContext || (!!entry && !pendingShot && (seriesEditor ? dirty : editing !== null || completed || past || shots.length > 0 || roundFull))}
@@ -1731,17 +1798,46 @@ function App() {
         № {editing.shot.physicalArrowNumber ?? '—'}
       </button>}
       undoEnabled={!pendingShot && (seriesEditor ? dirty : editing !== null || (!completed && !past && shots.length > 0))} onUndo={undo} />
-    {visionAccess && visibleVision && <HitReview access={visionAccess} snapshot={visibleVision} onClose={() => setVisionReview(null)}
-      onDiscard={(marks, rejected) => { if (visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks, rejected, 'abandoned'); }}
-      onSave={async (marks, active, rejected, photo, photoFailed) => {
-        const result = await commitVisionReview(visibleVision, marks, writeDiary, () => diaryRef.current, active, showGallery && !demoMode ? photo : undefined);
+    {visionAccess && visibleVision && <HitReview key={deferredVision?.result.sessionId ?? visibleVision.revision}
+      access={visionAccess} snapshot={visibleVision} initialDraft={deferredVision} onClose={closeVision}
+      onDiscard={(marks, rejected) => { if (!deferredVision && visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks, rejected, 'abandoned'); }}
+      onDefer={visionAccess.capabilities.source !== 'camera' && !deferredVision ? undefined : async payload => {
+        const draft = await retainVisionDraft(visibleVision, payload, deferredVision?.capturedAt);
+        let stored = false;
+        const saved = await writeDiary(previous => {
+          const next = storeVisionDraft(previous, draft, !!deferredVision);
+          stored = next !== previous;
+          return next;
+        });
+        if (saved && stored) { setSelection(null); closeVision(); }
+        return saved && stored;
+      }}
+      onSave={async (marks, active, rejected, photo, photoFailed, currentRoundIds) => {
+        const savedPhoto = showGallery && !demoMode ? photo : undefined;
+        let before: DiaryEntry | undefined;
+        const writeVision = (edit: (diary: Diary) => Diary, entryId?: string) => writeDiary(diary => {
+          before = diary.entries.find(item => item.id === visibleVision.entryId);
+          return edit(diary);
+        }, entryId);
+        const result = deferredVision
+          ? await commitDeferredVisionDraft(deferredVision, marks, writeVision, () => diaryRef.current, active, savedPhoto, currentRoundIds)
+          : await commitVisionReview(visibleVision, marks, writeVision, () => diaryRef.current, active, savedPhoto, currentRoundIds);
         if (result === 'saved') {
+          const after = diaryRef.current?.entries.find(item => item.id === visibleVision.entryId);
+          if (before && after) setVisionUndo({ before, after });
           if (visionAccess.capabilities.source === 'camera') void confirmVisionDiagnostics(visibleVision, marks, rejected);
           if (preferences.haptics) performTrainingHaptic();
           if (photoFailed) setState(previous => ({...previous,error:'Попадания записаны, но фото сохранить не удалось.'}));
         }
         return result;
       }} />}
+    {discardVisionId !== null && <div role="dialog" aria-modal="true" aria-label="Удалить черновик Vision?" className="vision-draft-confirm">
+      <p>Удалить черновик и его фото? Записанные попадания не изменятся.</p>
+      <button type="button" className="secondary" onClick={() => setDiscardVisionId(null)}>Отмена</button>
+      <button type="button" className="primary" onClick={async () => {
+        if (entry && await writeDiary(previous => dropVisionDraft(previous, entry.id, discardVisionId))) setDiscardVisionId(null);
+      }}>Удалить черновик</button>
+    </div>}
     {numberTarget && <PhysicalArrowPicker count={arrowCount} selected={numberTarget.shot.physicalArrowNumber}
       used={usedArrowNumbers(shots, numberTarget.index)} error={numberSaveError}
       onChoose={chooseArrowNumber} onClose={closeNumberPicker} />}
@@ -1769,9 +1865,11 @@ function App() {
         <div className={`confirm-actions${confirm === 'finish' ? ' confirm-actions-stacked' : ''}`}>
           <button type="submit" autoFocus>Отмена</button>
           {confirm === 'finish' && <button type="submit" onClick={() => { setTab('home'); setPage('journal'); }}>На главную</button>}
+          {confirm === 'finish' && pendingVision.length > 0 ? <button type="submit" className="primary" disabled={!visionAccess}
+            onClick={() => setDeferredVisionId(pendingVision[0].snapshot.seriesId)}>Уточнить серии ({pendingVision.length})</button> :
           <button type="submit" className="primary" data-testid="training-confirm" onClick={confirmAction}>
             {confirm === 'discard' ? 'Отменить правки' : confirm === 'delete' ? 'Удалить' : 'Завершить'}
-          </button>
+          </button> }
         </div>
       </form>
     </dialog>

@@ -1,15 +1,17 @@
+import { reviewFlow } from './review-flow.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PhotoHeart } from '../Gallery.tsx';
 import { captureSeriesPhoto, galleryEnabled } from '../gallery.ts';
 import type { SeriesPhoto } from '../gallery.ts';
 import { PhysicalArrowPicker } from '../PhysicalArrowPicker.tsx';
+import { scoreColor } from '../score-appearance.ts';
 import { TargetBoard } from '../TargetBoard.tsx';
 import { Icon, TrainingShotStrip } from '../TrainingChrome.tsx';
 import { useTrainingPreferences } from '../TrainingPreferences.tsx';
 import { getTargetProfile, isOnFace, isOnTargetInput, spotPoint, summarize } from '../target.ts';
 import type { Point } from '../target.ts';
 import type { VisionCommit, VisionSnapshot } from './commit.ts';
-import type { Cam05ScoreRange } from './contracts.ts';
+import type { Cam05ScoreRange, VisionResult } from './contracts.ts';
 import { CalibratedFrame } from './ReviewFrame.tsx';
 import { createDraft, draftMarks, editDraft, localPoint, mergeScan, needsReview, paperScoreRange, rejectedPredictions, reviewShot, sameFrame } from './review.ts';
 import type { DraftMark, FrameReference, RejectedPrediction, ReviewAction, ReviewDraft } from './review.ts';
@@ -17,11 +19,15 @@ import type { VisionAccess } from './useVisionAccess.ts';
 import { NATIVE_REVIEW_SESSIONS, useVisionScan } from './useVisionScan.ts';
 import './vision.css';
 
+export type VisionDeferredPayload = { result: VisionResult; marks: DraftMark[]; rejected: RejectedPrediction[]; roundMarkIds?: string[]; skippedNumberIds?: string[] };
+
 type Props = {
   access: VisionAccess;
   snapshot: VisionSnapshot;
   onClose: () => void;
-  onSave: (marks: readonly DraftMark[], active: () => boolean, rejected: readonly RejectedPrediction[], photo?: SeriesPhoto, photoFailed?: boolean) => Promise<VisionCommit>;
+  onSave: (marks: readonly DraftMark[], active: () => boolean, rejected: readonly RejectedPrediction[], photo?: SeriesPhoto, photoFailed?: boolean, currentRoundIds?: ReadonlySet<string>) => Promise<VisionCommit>;
+  initialDraft?: VisionDeferredPayload;
+  onDefer?: (payload: VisionDeferredPayload) => Promise<boolean>;
   onDiscard?: (marks: readonly DraftMark[], rejected: readonly RejectedPrediction[]) => void;
 };
 
@@ -30,6 +36,17 @@ const commitError: Record<Exclude<VisionCommit, 'saved'>, string> = {
   invalid: 'Проверь количество попаданий и номера стрел.',
   failed: 'Дневник не подтвердил запись. Черновик открыт.',
 };
+
+function reviewQuestion(mark: DraftMark) {
+  if (mark.state === 'confirmed' || !mark.scoreRange) return undefined;
+  if (mark.checkX) return '10/X';
+  return mark.additional || mark.scoreRange[0] === mark.scoreRange[1] ? '?' : mark.scoreRange.join('–');
+}
+
+function scoreSorted(marks: readonly DraftMark[], spec: VisionSnapshot['spec']) {
+  const score = (mark: DraftMark) => reviewShot({ ...mark, state: 'confirmed' }, spec)?.points ?? mark.scoreRange?.[1] ?? -1;
+  return marks.map(mark => ({ mark, score: score(mark) })).sort((a, b) => b.score - a.score).map(row => row.mark);
+}
 
 function arrowCount(count: number) {
   return `${count} ${count === 1 ? 'стрелу' : count >= 2 && count <= 4 ? 'стрелы' : 'стрел'}`;
@@ -127,15 +144,20 @@ function CaptureGuide({ onClose, onContinue }: { onClose: () => void; onContinue
 }
 
 export function HitReview(props: Props) {
-  const [guide, setGuide] = useState(() => props.access.capabilities.source === 'camera' && !hasSeenCaptureGuide());
+  const [guide, setGuide] = useState(() => !props.initialDraft && props.access.capabilities.source === 'camera' && !hasSeenCaptureGuide());
   return guide ? <CaptureGuide onClose={props.onClose} onContinue={() => { rememberCaptureGuide(); setGuide(false); }}/>
     : <HitReviewContent {...props}/>;
 }
 
-function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Props) {
+function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard, initialDraft, onDefer }: Props) {
   const { preferences } = useTrainingPreferences();
-  const [draft, setDraft] = useState<ReviewDraft | null>(null);
-  const [view, setView] = useState<'target' | 'photo'>('target');
+  const [draft, setDraft] = useState<ReviewDraft | null>(() => {
+    if (!initialDraft) return null;
+    const base = createDraft(initialDraft.result, snapshot.spec);
+    return { ...base, proposals: new Map(initialDraft.marks.map(mark => [mark.id, mark])),
+      order: initialDraft.marks.map(mark => mark.id), nextId: 1 + Math.max(0, ...initialDraft.marks.map(mark => Number(mark.id.split(':').at(-1)) || 0)) };
+  });
+  const [view, setView] = useState<'target' | 'photo'>(() => initialDraft?.result.frames.length ? 'photo' : 'target');
   const [mode, setMode] = useState<'overview' | 'single' | 'add'>('overview');
   const [correcting, setCorrecting] = useState(false);
   const [alternate, setAlternate] = useState<FrameReference | null>(null);
@@ -148,15 +170,23 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
   const dialog = useRef<HTMLDialogElement>(null);
   const mounted = useRef(false);
   const locked = useRef(false);
+  const pendingResult = useRef<VisionResult | undefined>(initialDraft?.result);
+  const [roundSelection, setRoundSelection] = useState<ReadonlySet<string>>(() => new Set(initialDraft?.roundMarkIds));
+  const autoAttempt = useRef<string | null>(null);
+  const [acceptedCount, setAcceptedCount] = useState<string>();
+  const olderRejections = useRef(initialDraft?.rejected ?? []);
+  const [unidentified, setUnidentified] = useState<ReadonlySet<string>>(() => new Set(initialDraft?.skippedNumberIds));
   const { spec, numberedCount, capacity } = snapshot;
   const replay = access.capabilities.source === 'replay';
   const scan = useVisionScan(access, snapshot, (result, id) => {
     // Keep the reviewed photo intact if a retake is cancelled. Only a completed
     // Score06 capture replaces it, with no marks or evidence from the old frame.
+    pendingResult.current = result;
+    setRoundSelection(new Set());
     const newPaper = !!result.observations[0]?.score06;
     const next = draft && !newPaper ? mergeScan(draft, result, id, spec, replay ? Infinity : NATIVE_REVIEW_SESSIONS - 1) : createDraft(result, spec);
-    if (newPaper) setLiked(false);
-    const first = draftMarks(next).find(mark => mark.state !== 'confirmed');
+    if (newPaper) { setLiked(false); setUnidentified(new Set()); setAcceptedCount(undefined); olderRejections.current = []; }
+    const first = (newPaper ? scoreSorted(draftMarks(next), spec) : draftMarks(next)).find(mark => mark.state !== 'confirmed');
     const frame = first?.frame && next.frames.find(item => sameFrame(item, first.frame!));
     setDraft(first ? editDraft(next, { type: 'select', id: first.id }, spec) : next);
     setMode(first ? 'single' : 'overview');
@@ -166,7 +196,7 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
     setZoomed(!!frame && !!first?.point);
     setMenu(false);
     setError('');
-  });
+  }, !!initialDraft);
   useEffect(() => { if (scan.closed && !draft) onClose(); }, [scan.closed, draft, onClose]);
   const preview = useMemo(() => access.preview?.({
     schemaVersion: 1, sessionId: 'replay-preview', spec, expectedCount: scan.expected, capacity, numberedCount,
@@ -178,7 +208,7 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
     return () => { mounted.current = false; panel.close(); };
   }, []);
 
-  const marks = draft ? draftMarks(draft) : [];
+  const marks = draft ? draft.frames.some(frame => frame.observation.score06) ? scoreSorted(draftMarks(draft), spec) : draftMarks(draft) : [];
   const index = marks.findIndex(mark => mark.id === draft?.selected);
   const selected = marks[index];
   // Display the proposal, without confirming it in the draft.
@@ -222,14 +252,35 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
   const short = marks.length < scan.expected;
   const extra = marks.length > scan.expected;
   const verifyExtra = !paper && extra && checked < marks.length;
+  const splitCount = snapshot.roundSplitSlotCount;
+  const split = !!splitCount && marks.length > splitCount && marks.length - splitCount <= (snapshot.nextRoundCapacity ?? 0);
+  const selectedRoundIds = new Set(marks.filter(mark => roundSelection.has(mark.id)).map(mark => mark.id));
+  const splitReady = split && selectedRoundIds.size === splitCount;
+  function toggleRound(id: string) {
+    if (locked.current || !splitCount || !marks.some(mark => mark.id === id)) return;
+    setRoundSelection(previous => {
+      const next = new Set([...previous].filter(key => marks.some(mark => mark.id === key)));
+      if (next.has(id)) next.delete(id);
+      else if (next.size < splitCount) next.add(id);
+      return next;
+    });
+  }
   const canAdd = marks.length < capacity;
-  const canSave = !cam05?.test && !saving && marks.length > 0 && marks.length <= capacity && checked === marks.length && !conflicts;
-  const usedNumbers = new Set(marks.flatMap(mark => mark !== selected && mark.number !== undefined ? [mark.number] : []));
+  const rejected = () => [...olderRejections.current, ...(draft ? rejectedPredictions(draft) : [])];
+  const countKey = JSON.stringify([draft?.sessionId, [...marks].map(mark => mark.id).sort()]);
+  const countAgreed = !short && !extra || countKey === acceptedCount;
+  const flow = reviewFlow(marks, {
+    paper: !!paper, numberedCount, split, splitReady, countAgreed, unidentified, current: selectedRoundIds,
+  });
+  const numberTarget = flow.step === 'number' ? flow.mark : undefined;
+  const canSave = (!split || splitReady) && !numberTarget && !cam05?.test && !saving && marks.length > 0 && (marks.length <= capacity || splitReady) && checked === marks.length && !conflicts;
+  const group = selected && splitReady ? new Set(marks.filter(mark => roundSelection.has(mark.id) === roundSelection.has(selected.id)).map(mark => mark.id)) : undefined;
+  const usedNumbers = new Set(marks.flatMap(mark => mark !== selected && (!group || group.has(mark.id)) && mark.number !== undefined ? [mark.number] : []));
   const single = mode === 'single' && !!selected;
   const editing = saving ? 'view' : mode === 'add' ? 'add' : single && correcting ? 'move' : 'view';
 
   function overview() {
-    setMode('overview'); setCorrecting(false); setView('target'); setZoomed(false); setAlternate(null); setMenu(false);
+    setMode('overview'); setCorrecting(false); setView(paper && currentFrames.length ? 'photo' : 'target'); setZoomed(false); setAlternate(null); setMenu(false);
   }
   function change(action: ReviewAction) {
     if (locked.current) return;
@@ -252,7 +303,7 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
     const next = editDraft(draft, action, spec);
     if (next === draft) return;
     setDraft(next); setCorrecting(false); setError(''); setMenu(false); setAlternate(null);
-    const remaining = draftMarks(next).filter(mark => mark.state !== 'confirmed');
+    const remaining = (paper ? scoreSorted(draftMarks(next), spec) : draftMarks(next)).filter(mark => mark.state !== 'confirmed');
     if (!remaining.length) { overview(); return; }
     const nextMark = remaining.find(mark => mark.id === next.selected) ?? remaining[0];
     setDraft(editDraft(next, { type: 'select', id: nextMark.id }, spec));
@@ -283,7 +334,7 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
   }
   function close() {
     if (locked.current) return;
-    if (draft && !cam05?.test) onDiscard?.(marks.filter(mark => mark.state === 'confirmed'), rejectedPredictions(draft));
+    if (draft && !cam05?.test) onDiscard?.(marks.filter(mark => mark.state === 'confirmed'), rejected());
     onClose();
   }
   async function save(allowShort = false) {
@@ -293,14 +344,23 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
       let savedPhoto: SeriesPhoto | undefined, photoFailed = false;
       const frame = currentFrames.find(item => item.observation.calibration.quality === 'usable') ?? currentFrames[0];
       if (!replay && access.capabilities.source === 'camera' && !cam05?.test && galleryEnabled(preferences) && frame) {
-        try { savedPhoto = await captureSeriesPhoto(frame.url, snapshot.seriesId, liked); }
+        try { savedPhoto = await captureSeriesPhoto(frame.url, snapshot.seriesId, liked, frame.observation.image); }
         catch { photoFailed = true; }
       }
       if (!mounted.current) return;
-      const result = await onSave(marks, () => mounted.current && locked.current, draft ? rejectedPredictions(draft) : [], savedPhoto, photoFailed);
+      const result = await onSave(draft ? draftMarks(draft) : marks, () => mounted.current && locked.current, rejected(), savedPhoto, photoFailed, splitReady ? selectedRoundIds : undefined);
       if (!mounted.current) return;
       if (result === 'saved') onClose(); else setError(commitError[result]);
     } catch { if (mounted.current) setError(commitError.failed); }
+    finally { locked.current = false; if (mounted.current) setSaving(false); }
+  }
+  async function defer() {
+    if (!onDefer || !pendingResult.current || locked.current) return;
+    locked.current = true; setSaving(true); setError('');
+    try {
+      if (await onDefer({ result: pendingResult.current, marks: draft ? draftMarks(draft) : marks, rejected: rejected(), roundMarkIds: [...selectedRoundIds], skippedNumberIds: [...unidentified] })) onClose();
+      else if (mounted.current) setError('Не удалось отложить проверку. Результат остался открыт.');
+    } catch { if (mounted.current) setError('Не удалось отложить проверку. Результат остался открыт.'); }
     finally { locked.current = false; if (mounted.current) setSaving(false); }
   }
   function rescan() {
@@ -309,6 +369,22 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
     scan.begin(scan.expected, draft?.sessionId);
   }
   const showReview = draft && (scan.phase === 'review' || scan.phase === 'failed');
+  useEffect(() => {
+    if (!showReview || saving || correcting || menu || numberOpen || mode === 'add') return;
+    if (numberTarget) {
+      if (mode !== 'single' || selected?.id !== numberTarget.id) select(marks.indexOf(numberTarget));
+      return;
+    }
+    if (flow.step !== 'ready') return;
+    if (!draft || scan.phase !== 'review' || replay || access.capabilities.source !== 'camera' ||
+        !canSave ||
+        paper?.status !== 'ok' || paper.pending.length > 0 || observation?.calibration.quality !== 'usable' || autoAttempt.current === draft.sessionId) return;
+    autoAttempt.current = draft.sessionId;
+    void save();
+  });
+  const focused = !!paper && single && selected.state !== 'confirmed';
+  const numbering = single && selected.id === numberTarget?.id;
+  const visibleMarks = focused || numbering ? [selected] : marks;
   const progress = scan.progress.progress;
   const stable = progress?.stable ?? 0;
   const previewObservation = preview?.observations[(progress?.sequence ?? 0) >= 3 ? 1 : 0];
@@ -321,11 +397,11 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
     aria-labelledby="vision-title" onCancel={event => {
       if (event.currentTarget !== event.target) return;
       event.preventDefault();
-      if (menu) setMenu(false); else if (showReview && mode !== 'overview') overview(); else close();
+      if (menu) setMenu(false); else if (numberTarget) close(); else if (showReview && mode !== 'overview') overview(); else close();
     }}>
     <header className="topbar vision-header">
-      <button type="button" className="icon-button" disabled={saving} onClick={showReview && mode !== 'overview' ? overview : close}
-        aria-label={showReview && mode !== 'overview' ? 'К обзору серии' : 'Вернуться к тренировке'}><Icon name={showReview ? 'back' : 'close'} /></button>
+      <button type="button" className="icon-button" disabled={saving} onClick={showReview && !numberTarget && mode !== 'overview' ? overview : close}
+        aria-label={showReview && !numberTarget && mode !== 'overview' ? 'К обзору серии' : 'Вернуться к тренировке'}><Icon name={showReview ? 'back' : 'close'} /></button>
       <div className="vision-heading">
         <h1 id="vision-title">{showReview ? single ? `Стрела ${index+1} из ${marks.length}` : mode === 'add' ? 'Добавить попадание' : 'Проверка попаданий' : 'Сканирование'}</h1>
         {showReview && marks.length > 0 && <small>{checked} из {marks.length} проверено</small>}
@@ -368,9 +444,12 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
       </div>
     </div> : <>
       <TrainingShotStrip shots={shots} previousVolume={marks.length <= 3 ? 3 : 6} selected={single ? index : null} entering={null}
-        onPick={select} review={marks.map((mark, position) => ({
-          status: mark.state === 'confirmed' ? 'проверена' : requiresReview[position] ? 'спорная' : 'предложена',
-          symbol: mark.state === 'confirmed' ? '✓' : requiresReview[position] ? '!' : '○', number: mark.number,
+        onPick={i => {
+          select(i);
+          if (numberTarget && marks[i] && marks[i] !== numberTarget && !marks[i].miss) setNumberOpen(true);
+        }} review={marks.map((mark, position) => ({
+          id: mark.id, question: reviewQuestion(mark), status: mark.state === 'confirmed' ? 'проверена' : requiresReview[position] ? 'спорная' : 'предложена',
+          symbol: mark.state === 'confirmed' ? paper ? '' : '✓' : requiresReview[position] ? '!' : '○', number: mark.number,
         }))} />
       <div className="vision-views">
         <div className="vision-segment" role="group" aria-label="Вид попаданий">
@@ -386,14 +465,35 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
       </div>
       <div className="vision-workspace">
         {view === 'photo' && photo ? <CalibratedFrame key={JSON.stringify([photo.sessionId, photo.frameId, selected?.id, zoomed])}
-          frame={photo} marks={marks} selected={single ? selected : undefined} editing={editing} zoomed={zoomed} onPoint={point => pointAt(point, true)}
-          onSelect={correcting ? undefined : id => select(marks.findIndex(mark=>mark.id===id))} />
-          : <TargetBoard shots={shots} spec={spec} realArrowDiameter={preferences.realArrowDiameter ? spec.shaftDiameterMm : 0}
+          frame={photo} currentRound={split && !single ? selectedRoundIds : undefined} marks={visibleMarks} hideScores={preferences.hideScores} onlySelected={focused || numbering}
+          scoreFor={mark => reviewQuestion(mark) ?? reviewShot({ ...mark, state: 'confirmed' }, spec)?.code ?? null} selected={single ? selected : undefined} editing={editing} zoomed={zoomed} onPoint={point => pointAt(point, true)}
+          onSelect={correcting ? undefined : split && !single ? toggleRound : id => select(marks.findIndex(mark=>mark.id===id))} />
+          : <TargetBoard shots={focused || numbering ? shots.map((shot, i) => i === index ? shot : null) : shots} spec={spec} realArrowDiameter={preferences.realArrowDiameter ? spec.shaftDiameterMm : 0}
             selectedIndex={single ? index : null} inputEnabled={!saving && (!single || correcting)} showZoom={false}
             onShot={shot => { const point = shot.point ?? shot.missPoint; if (point) pointAt(spotPoint(point, shot.spot), false); }} />}
       </div>
-      <footer className="vision-actions">
-        {paper && single && !correcting ? <>
+      <footer className="vision-actions" data-boundary={focused && !correcting && choices.length > 1 && !preferences.hideScores && !selected.additional || undefined}>
+        {paper && split && mode === 'overview' && <fieldset className="vision-round-assignment">
+          <legend>Распредели попадания по раундам</legend>
+          <p>Текущий раунд · {selectedRoundIds.size} из {splitCount}. В следующий · {marks.length - selectedRoundIds.size}.</p>
+          {marks.map((mark, i) => <label key={mark.id}>
+            <input type="checkbox" checked={roundSelection.has(mark.id)} disabled={saving || (!roundSelection.has(mark.id) && selectedRoundIds.size === splitCount)}
+              onChange={() => toggleRound(mark.id)}/>{preferences.hideScores ? `Стрела ${i + 1}` : `${i + 1} · ${shots[i]?.code ?? 'Уточнить'}`}
+          </label>)}
+        </fieldset>}
+        {numbering ? <>
+          <div className="vision-single-label"><strong>Какой номер у этой стрелы?</strong>
+            {splitReady && <small>{selectedRoundIds.has(selected.id) ? 'Текущий раунд' : 'Следующий раунд'}</small>}</div>
+          <div className="physical-arrow-grid" aria-label="Доступные номера стрел">
+            {Array.from({ length: numberedCount }, (_, i) => i + 1).map(value =>
+              <button type="button" className="physical-arrow-option" key={value} disabled={usedNumbers.has(value) || saving}
+                onClick={() => advance({ type: 'number', id: selected.id, value, uniqueWithin: group })}>{value}</button>)}
+          </div>
+          <button type="button" className="vision-quiet" disabled={saving} onClick={() => {
+            if (selected.number !== undefined) change({ type: 'number', id: selected.id, value: undefined });
+            setUnidentified(previous => new Set([...previous, selected.id])); overview();
+          }}>Не знаю номер</button>
+        </> : paper && single && !correcting ? <>
           {selected.state !== 'confirmed' && selected.additional ? <>
             <div className="vision-single-label"><strong>Это ещё одно попадание?</strong>
               {!preferences.hideScores && <span className="vision-extra-score">{selected.scoreRange?.[0]}</span>}</div>
@@ -402,13 +502,14 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
               <button type="button" className="primary" disabled={saving || !selected.point} onClick={() => advance({ type: 'confirm', id: selected.id })}>Подтвердить</button>
             </div>
           </> : selected.state !== 'confirmed' && choices.length > 1 && !preferences.hideScores && selected.point ? <>
-            <div className="vision-single-label"><strong>Уточни габарит: {choices.join(' или ')}?</strong>
+            <div className="vision-single-label"><strong>Уточни габарит</strong>
               {selected.positionUncertain && <small>Проверь место входа</small>}</div>
             <div className="vision-decision">
               {choices.map(code => {
                 const score = code === 'X' ? 10 : code === 'Мимо' ? 0 : Number(code);
                 return <button key={code} type="button" className="vision-secondary vision-score-choice"
                   data-testid={`vision-choose-${code === 'X' ? code : score}`} disabled={saving}
+                  style={{ backgroundColor: scoreColor(score), color: [0, 3, 4].includes(score) ? '#fff' : '#111811' }}
                   onClick={() => {
                     // Diary coordinates for a scored hit must lie on its face.
                     // Ask for the corrected contact instead of moving it silently.
@@ -460,10 +561,13 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
           <div className="vision-summary"><strong>{marks.length} из {scan.expected} стрел</strong></div>
           {registrationHint && <p className="vision-message" role="status">{registrationHint}</p>}
           {!registrationHint && !marks.length && <p className="vision-message">Попадания не распознаны. Пересними кадр или вернись к тренировке.</p>}
-          {extra && <p className="vision-message">Найдено больше стрел, чем ожидалось. Выбери лишние попадания или запиши все.</p>}
+          {extra && !split && <p className="vision-message">Найдено больше стрел, чем ожидалось. Выбери лишние попадания или запиши все.</p>}
           {short && marks.length > 0 && <p className="vision-message">Оставшиеся стрелы можно отметить на тренировке.</p>}
           {checked < marks.length && <button type="button" className="primary" onClick={() => select(marks.findIndex(mark => mark.state !== 'confirmed'))}>Уточнить попадания</button>}
-          {checked === marks.length && marks.length > 0 && <button type="button" className="primary" data-testid="vision-save" disabled={!canSave} onClick={() => void save()}>{saving ? 'Записываем…' : 'Записать серию'}</button>}
+          {checked === marks.length && marks.length > 0 && <button type="button" className="primary" data-testid="vision-save" disabled={!canSave} onClick={() => {
+            if (numberedCount > 0 && !countAgreed && !splitReady && marks.some(mark => !mark.miss && !mark.number && !unidentified.has(mark.id))) setAcceptedCount(countKey);
+            else void save();
+          }}>{saving ? 'Записываем…' : 'Записать серию'}</button>}
           <button type="button" className={marks.length ? 'vision-quiet' : 'primary'} disabled={saving} onClick={rescan}>Переснять</button>
           {!marks.length && <button type="button" className="vision-quiet" onClick={close}>Вернуться к тренировке</button>}
         </> : <>
@@ -486,7 +590,10 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
           {short && marks.length>0 && <button type="button" className="vision-quiet" data-testid="vision-save" disabled={!canSave} onClick={()=>setMenu(true)}>Короткая серия…</button>}
           {!replay && <button type="button" className="vision-quiet vision-rescan" disabled={saving} onClick={rescan}>Переснять</button>}
         </>}
-        {(error || scan.error || marks.length>capacity || verifyExtra) && <p className="vision-message" role="alert">{error || scan.error || (marks.length>capacity ? `В раунде можно записать ${arrowCount(capacity)}.` : 'Найдено больше стрел, чем ожидалось. Проверь лишние.')}</p>}
+        {paper && single && !correcting && numberedCount > 0 && !numbering && selected.state === 'confirmed' &&
+          <button type="button" className="vision-quiet" disabled={saving} onClick={() => setNumberOpen(true)}>Номер стрелы · {selected.number ?? '—'}</button>}
+        {paper && onDefer && !saving && (marks.length > 0) && <button type="button" className="vision-quiet vision-defer" onClick={() => void defer()}>Уточнить позже</button>}
+        {(error || scan.error || (marks.length>capacity && !split) || verifyExtra) && <p className="vision-message" role="alert">{error || scan.error || (marks.length>capacity ? `В раунде можно записать ${arrowCount(capacity)}.` : 'Найдено больше стрел, чем ожидалось. Проверь лишние.')}</p>}
       </footer>
       {menu && <div className="vision-menu-backdrop" onClick={()=>setMenu(false)}>
         <section className="vision-menu" role="dialog" aria-label="Действия серии" onClick={event=>event.stopPropagation()}>
@@ -502,7 +609,7 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard }: Prop
         </section>
       </div>}
       {numberOpen && selected && <PhysicalArrowPicker count={numberedCount} selected={selected.number} error={false} used={usedNumbers}
-        onChoose={value=>{change({type:'number',id:selected.id,value});setNumberOpen(false);}} onClose={()=>setNumberOpen(false)}/>}
+        onChoose={value=>{change({type:'number',id:selected.id,value,uniqueWithin:group});setNumberOpen(false);}} onClose={()=>setNumberOpen(false)}/>}
     </>}
   </dialog>;
 }

@@ -1,0 +1,583 @@
+/* Orbit Sport. Opaque surfaces stay available for popovers, inputs and nested panels. */
+html[data-theme-appearance] {
+  --ink: light-dark(var(--orbit-dayInk), #f7f9ff);
+  --muted: light-dark(var(--orbit-daySub), #cfdaef);
+  --orbit-on: light-dark(white, var(--orbit-deep));
+  --orbit-base: light-dark(var(--orbit-dayBase),var(--orbit-deep));
+  --orbit-field: radial-gradient(ellipse 81% 58% at 101% 8%, light-dark(var(--orbit-daySky),color-mix(in srgb,var(--orbit-sky) 79%,var(--orbit-deep))),transparent 97%),
+    radial-gradient(ellipse 99% 54% at -6% 40%, light-dark(var(--orbit-dayHaze),var(--orbit-haze)), transparent 94%),var(--orbit-base);
+  --orbit-glass: linear-gradient(137deg, light-dark(#ffffffcf,#ffffff16),light-dark(#ffffff91,#ffffff04)),light-dark(#ffffff08,#060c2733);
+  --orbit-overlay: linear-gradient(140deg, light-dark(#ffffffd1,#ffffff14), transparent),
+    color-mix(in srgb, var(--orbit-base) 70%, light-dark(var(--orbit-daySky), var(--orbit-sky)));
+  --orbit-inset: light-dark(#ffffff80, #ffffff10);
+  --orbit-border: light-dark(#ffffffbf,#ffffff26);
+  --orbit-shadow: 0 6px 20px light-dark(#283d9210,#05081714), inset 0 1px #ffffff12;
+  --orbit-fill: linear-gradient(116deg,light-dark(var(--orbit-dayAction),white),light-dark(var(--orbit-dayGlow),var(--orbit-frost)));
+  --card-radius: 24px;
+  --sheet-radius: 30px;
+  --control-radius: 17px;
+  letter-spacing: -.018em;
+}
+html[data-theme-appearance] #root {
+  background: var(--orbit-field);
+  min-height: calc(100 * var(--app-vh));
+  color: var(--ink);
+}
+#root :is(.journal-shell,.conditions-page,.practice,.technique-window,.room-fullscreen,.arena,.web-onboard,.onboarding-wizard,.report-page,.vision-dialog) {
+  background: var(--orbit-field);
+  color: var(--ink);
+}
+#root :is(h1,h2,h3,.tile-score,.journal-tab-card-result strong,.report-metrics-score strong) {
+  letter-spacing: -.045em;
+  font-weight: 750;
+}
+#root :is(.topbar,.journal-topbar) { background: transparent; border: 0; }
+#root .journal-topbar { gap: 7px; min-height: 72px; }
+.orbit-mark { width: 26px; height: 26px; color: var(--accent); flex: none; }
+#root .journal-topbar h1 { font-size: 22px; }
+#root .journal-topbar .profile-avatar { border: 1px solid var(--orbit-border); background: #ffffff25; color: var(--ink); }
+#root .journal-navigation, #root .technique-footer, html[data-theme-appearance] #root .training-controls {
+  background: var(--orbit-glass);
+  border-top: 1px solid var(--orbit-border);
+}
+#root .journal-navigation button { font-size: clamp(9px,2.7vw,11px); letter-spacing: -.025em; }
+#root .journal-navigation [aria-current] { color: var(--accent); }
+#root .journal-navigation-icon { width: min(54px,90%); }
+#root .journal-navigation-marker, #root .journal-navigation:not([data-marker-ready=true]) [aria-current] .journal-navigation-icon,
+html[data-theme-appearance] #root .primary:not(.danger), html[data-theme-appearance] #root .journal-home .primary.journal-home-primary,
+#root :is(.gallery-segments,.design-segments) button[aria-pressed=true], #root [data-testid=settings-share-app] {
+  background-color: light-dark(var(--accent-light),var(--action));
+  background-image: var(--orbit-fill);
+  color: var(--orbit-on);
+  border-color: transparent;
+  border-radius: 999px;
+  box-shadow: 0 5px 13px light-dark(#283e921c,#080b281f);
+  letter-spacing: -.022em;
+}
+html[data-theme-appearance] #root :is(.journal-home-card:not(.journal-upcoming), .journal-tab-panel,
+  .journal-tab-history-card:not(.is-deleted), .gallery-card, .progress-aggregate-card, .archive-panel, .equipment-catalog-card,
+  .profile-panel:not(.profile-name):not(.profile-metrics > *), .settings-panel,.statistics-settings-section,.report-metrics-card,.training-hit-map,.training-mean,
+  .technique-card,.technique-library-card,.numbered-arrow-analysis,.personal-records-card,.achievement-card,
+  .diary-note-item,.exercise-rank,.gallery-settings,.about-brand,.lens-settings-preview,.journal-home-activity,
+  .notebook-list > li,.personal-records-entry,.cg3-card,.mytargets-result,.mytargets-formats,.mytargets-receipt,
+  .about-credits,.web-release-entry,.room-standing-cards li,.room-board-empty,.room-help details,
+  .arena-event-row,.arena-form-section,.arena-advanced,.arena-audit,.arena-round-card,.arena-roster-list,
+  .arena-scoreboard,.arena-match,.arena-preview,.arena-aggregate,.arena-timer,.arena-scorecard,.arena-place,.arena-places li,
+  .onboard-training-card,.arena-section,.arena-row,.stage-summary .stage-tile,.settings-entries .settings-entry) {
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-glass);
+  border-radius: var(--card-radius);
+  box-shadow: var(--orbit-shadow);
+}
+/* Inset controls let the surrounding field through. Floating menus, camera and sticky layers stay opaque. */
+html[data-theme-appearance] #root :is(.journal-home-quick-choices button,.history-rank,.history-filter-chip,
+  .progress-timeline-conditions,.progress-filters-open,.progress-summary-row,.personal-record-values div,
+  .personal-records-tabs button:not([aria-pressed=true]),.personal-records-help,.journal-tab-manage,
+  .session-achievements-action > button strong,.report-resume,.report-scope-select,.room-pill,.room-status-pill,
+  .room-help-button,.room-filter-button,.room-scope,.room-ordinal,.room-viewer-pager button,.room-filter-options button,
+  .rank-next,.rank-filters button:not([aria-pressed=true]),.rank-detail-actions > button,.stage-picker__card:not(.stage-picker__card--selected),
+  .condition-row,.conditions-advanced > summary,.technique-tree-move-actions button,.vision-saved-status,
+  .tournament-start,.web-release-version,.lens-guide-modes button:not([aria-pressed=true]),
+  .archive-action,.progress-insight,.progress-timeline-selected:not([data-tournament]),.hit-map-summary,
+  .report-zone-shares button,.shot-distribution-views,.report-series,.report-scoped-geometry,
+  .personal-records-scope,.personal-records-history button,.personal-records-history-open,.gallery-picture,
+  .technique-outline-step,.technique-subpoint,.technique-tree-row:not([data-nest-target]),.technique-change-row,
+  .technique-selected-focus,.technique-focus-option,.technique-condition-link,.note-impact-chart svg,
+  .room-entry-flow button,.room-nav-arrow,.arena-side,.arena-pair-preview,.arena-rank,.arena-presets button,
+  .arena-shot-chips > span,.arena-place > b,.arena-mode-switch,.onboard-device-state,.onboard-banner-example,
+  .training-title-suggestions button,.physical-arrow-option,.vision-deferred-list .preference-row,
+  .achievement-filters button:not([aria-pressed=true]),.achievement-next,.achievement-stack-leading,.arrow-slot) {
+  background: var(--orbit-inset);
+}
+html[data-theme-appearance] #root :is(.condition-chip,.equipment-chip,.technique-chip,.technique-version-chip,
+  .history-period-options button,.condition-number-choices button,.progress-filter-periods button,
+  .equipment-catalog-tabs button,.equipment-catalog-archive-filter,.notebook-filters button):not([aria-pressed=true]),
+#root :is(.choice-picker-trigger:not([data-variant=ghost]),.notebook-search input,.profile-form input,
+  .equipment-catalog-form input,.equipment-catalog-form select,.equipment-field textarea,.report-rename input,
+  .personal-records-search input,.diary-notes-grid input:not([type=checkbox]),.diary-notes-grid textarea,
+  .assigned-ranks-form input:not([type=checkbox]),.assigned-ranks-form select,.assigned-ranks-form textarea,
+  .arena input:not([type=checkbox]):not([type=radio]),.arena textarea,.room-probe input,.room-probe select,
+  .tournament-form input:not([type=checkbox]),.tournament-form textarea,.lens-guide-fields input,.lens-shaft-guide input.lens-guide-percent,
+  .training-title-field input,.history-filter-fields select,.history-filter-fields input:not([type=checkbox]),
+  .mytargets-search input,.mytargets-mapping input,.mytargets-mapping select,.progress-filter-dates input,
+  .room-leaderboard-filters select,.numbered-arrow-analysis > select,.cg3-card select,.technique-selector) {
+  background: var(--orbit-inset);
+  border-color: var(--orbit-border);
+}
+#root :is(.journal-upcoming, .tournament-card,.progress-training-row[data-tournament],.progress-timeline-selected[data-tournament]) {
+  background: linear-gradient(125deg,color-mix(in srgb,var(--tournament-gold) 12%,transparent),transparent),var(--orbit-glass);
+}
+#root .arrow-slot .shot-face { background: transparent; }
+#root .hit-map-simulation-toggle[aria-checked=false] .hit-map-switch-track {
+  background: color-mix(in srgb,var(--ink) 15%,transparent);
+}
+#root :is(.vision-guide-footer,.vision-actions,.vision-scan-bottom) { background: var(--orbit-glass); }
+#root :is(.vision-segment,.vision-frame-select,.vision-secondary) { background: var(--orbit-inset); }
+#root .vision-segment button[aria-pressed=true] { background: var(--orbit-fill); color: var(--orbit-on); }
+#root .vision-scan { background: transparent; color: var(--ink); }
+#root .vision-scan :is(.vision-found,.vision-quiet) { color: var(--accent); }
+#root .vision-scan .vision-found span { color: var(--muted); }
+#root .vision-progress-steps span { background: var(--orbit-border); }
+#root .vision-progress-steps span[data-found] { background: var(--accent); }
+#root .vision-menu { background: var(--orbit-overlay); color: var(--ink); }
+#root .vision-count-pill { color: #eef4e9; }
+#root .journal-shell { --journal-home-gutter: clamp(12px,4vw,18px); }
+#root .journal-home { gap: 14px; padding-top: 12px; }
+html[data-theme-appearance] #root .journal-home > .journal-home-hero {
+  color: var(--ink);
+  isolation: isolate;
+  position: relative;
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+  gap: 14px;
+}
+.orbit-ribbon {
+  position: absolute;
+  width: calc(100% + 2 * var(--journal-home-gutter));
+  height: 124%;
+  top: -18%;
+  left: calc(-1 * var(--journal-home-gutter));
+  pointer-events: none;
+  z-index: -1;
+}
+#root .journal-home-hero h2 {
+  max-width: 8em;
+  padding-left: 5px;
+  font-size: clamp(30px,9.3vw,42px);
+  letter-spacing: -.059em;
+  line-height: 1.06;
+}
+#root .journal-home-conditions { margin: 3px 5px 8px; gap: 9px; }
+#root .journal-home-conditions > div { color: var(--ink); }
+#root .journal-home-conditions dd { font-size: clamp(12px,3.55vw,14px); font-weight: 600; }
+#root .journal-home-conditions dt svg { color: var(--accent); }
+#root .journal-home-training-actions, #root :is(.design-segments,.gallery-segments,.zoom) {
+  border-radius: 999px;
+  background: light-dark(#ffffff82,#ffffff1a);
+  border: 1px solid var(--orbit-border);
+  padding: 5px;
+}
+#root .journal-home-training-actions { margin-top: 4px; }
+html[data-theme-appearance] #root .journal-home .journal-home-mini {
+  width: clamp(44px,13vw,52px);
+  height: clamp(44px,13vw,52px);
+  border-radius: 50%;
+  background: light-dark(#ffffff8c,#070b2740);
+  border: none;
+  color: var(--ink);
+}
+#root .journal-home .journal-home-primary { min-height: clamp(44px,13vw,52px); padding: 5px 9px; line-height: 1.15; }
+#root .journal-home-insight[data-kind=record] { grid-template-columns: minmax(0,1fr) auto; align-items: start; padding: 15px 19px; }
+#root .journal-home-insight[data-kind=record] > svg { align-self: start; color: var(--accent); }
+#root [data-kind=record] .home-insight-copy { gap: 4px; }
+#root [data-kind=record] .home-insight-measure { order: -1; align-items: center; margin: 0 -18px 0 0; }
+#root [data-kind=record] .home-insight-copy > strong { order: -2; font-size: 18px; letter-spacing: -.035em; }
+#root [data-kind=record] .home-insight-measure strong { font-size: 35px; letter-spacing: -.05em; color: var(--ink); }
+#root [data-kind=record] .home-insight-measure > b { padding: 6px 10px; font-size: 13px; border-radius: 99px; background: var(--accent-wash); color: var(--accent); }
+
+
+/* Journal and analysis */
+#root [data-kind=record] .home-insight-measure { padding: 0; border: 0; }
+#root .journal-home-training-actions button.journal-home-mini { background-color: light-dark(#ffffff84,#060b274d); }
+#root [data-testid=history-screen] { padding: 6px var(--journal-home-gutter) 24px; }
+#root .journal-tab-card-result > span:first-child strong { font-size: 1.65rem; }
+#root .journal-tab-day { background: light-dark(#ffffffbc,#ffffff1b); border-color: var(--orbit-border); color: var(--accent); }
+#root .history-tools .icon-button, #root .history-tools input, #root .equipment-catalog-search input {
+  border-radius: 99px;
+  background: light-dark(#ffffffaa,#ffffff13);
+  border: 1px solid var(--orbit-border);
+  color: var(--ink);
+}
+#root .history-tools input { padding-inline: 18px; }
+#root input::placeholder, #root textarea::placeholder { opacity: .85; color: var(--muted); }
+#root .progress-selection {
+  padding: 5px;
+  background: light-dark(#ffffff9e,#10153278);
+  backdrop-filter: blur(26px);
+  border: 1px solid var(--orbit-border);
+  border-radius: 24px;
+}
+#root .progress-selection .choice-picker-trigger { background: transparent; border: none; }
+#root .progress-selection > .choice-picker-trigger { background: var(--accent-wash); border-radius: 20px; }
+#root .report-result-label { text-transform: none; font-size: 1rem; letter-spacing: -.025em; color: var(--ink); }
+#root .report-metrics-score strong { font-size: clamp(29px,9vw,40px); }
+#root .report-page .report-header .report-bar,
+#root .report-page[data-tournament] .report-header, #root .report-start { background: transparent; }
+#root .report-page .report-header .report-bar { border-bottom: 0; }
+#root .report-start { padding-block: 0 3px; }
+#root :is(.report-neighbors button,.technique-quick-note,.technique-target-focus,.technique-menu,
+  .physical-arrow-edit,.report-menu,.confirm,.preferences-help-dialog,.practice-timer-confirm,
+  .reflection-dialog,.personal-record-notice,.technique-drag-card) {
+  background: var(--orbit-overlay); border-color: var(--orbit-border);
+}
+#root .progress-timeline-dot:not(.selected) { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
+#root .progress-timeline-dot.selected { fill: var(--accent); stroke: var(--surface); }
+html[data-theme-appearance] #root .design-segments {
+  border-radius: 99px;
+  background: light-dark(#ffffff75,#090e2933);
+  border-color: var(--orbit-border);
+}
+#root .design-segments::before { border: 0; background: var(--orbit-fill); border-radius: 99px; }
+html[data-theme-appearance] #root .design-segments > :is(button[aria-pressed=true],label:has(:checked)) {
+  color: var(--orbit-on);
+  background: transparent;
+  box-shadow: none;
+}
+#root .equipment-catalog-add, #root .equipment-catalog-tabs button[aria-pressed=true] {
+  border-radius: 99px; background: var(--orbit-fill); color: var(--orbit-on);
+}
+#root .gallery-heart[aria-pressed=true] > svg { color: light-dark(#df1c5e,#ff6998); }
+#root .gallery-result strong small { font-size: .54em; color: var(--muted); }
+#root .gallery-picture { border-radius: 16px; }
+#root .gallery-result strong { font-size: 1.9rem; letter-spacing: -.05em; }
+#root .gallery-result span { background: var(--accent-wash); padding: 6px 10px; border-radius: 99px; color: var(--accent); }
+
+/* Settings and profile */
+#root .settings-entries { gap: 0; }
+#root .settings-entries .settings-entry .settings-glyph { width: 26px; background: none; }
+html[data-theme-appearance] #root .settings-entries .settings-entry:nth-child(n) {
+  border-radius: 0;
+  border-block: 0;
+  box-shadow: none;
+  min-height: clamp(58px,8vh,76px);
+  background: light-dark(#ffffffae,#1117314a);
+}
+html[data-theme-appearance] #root .settings-entries .settings-entry:nth-child(3n+1) {
+  border-radius: var(--card-radius) var(--card-radius) 0 0;
+  border-top: 1px solid var(--orbit-border);
+}
+html[data-theme-appearance] #root .settings-entries .settings-entry:is(:nth-child(3n),:last-child) {
+  border-radius: 0 0 var(--card-radius) var(--card-radius);
+  border-bottom: 1px solid var(--orbit-border);
+  margin-bottom: 14px;
+}
+#root .settings-entries .settings-entry:not(:nth-child(3n+1))::before {
+  content: ''; position: absolute; inset: 0 16px auto; height: 1px; background: var(--edge);
+}
+#root .settings-entries .settings-entry { position: relative; }
+#root [data-testid=settings-share-app] { display: flex; justify-content: center; gap: 6px; min-height: 52px; text-align: center; }
+#root [data-testid=settings-share-app] .settings-glyph { color: inherit; background: none; height: auto; width: auto; }
+#root [data-testid=settings-share-app] > svg { display: none; }
+#root .profile-content { gap: 12px; }
+html[data-theme-appearance] #root .profile-content .profile-name { box-shadow: none; padding: 10px 0; border: none; background: none; }
+#root .profile-name .profile-avatar { color: var(--orbit-on); background: var(--orbit-fill); border: 3px solid var(--orbit-border); }
+#root .profile-name h2 { font-size: 1.5rem; }
+#root .profile-metrics { gap: 0; background: var(--orbit-glass); border: 1px solid var(--orbit-border); border-radius: var(--card-radius); }
+html[data-theme-appearance] #root .profile-metrics .profile-metric {
+  display: flex; justify-content: center; text-align: center; background: transparent; box-shadow: none; border: none; padding: 10px 4px;
+}
+#root .profile-metrics .profile-metric > svg { display: none; }
+#root .profile-metrics .profile-metric > div { display: flex; flex-direction: column-reverse; gap: 5px; }
+#root .profile-metrics .profile-metric + .profile-metric > div { border-left: 1px solid var(--edge); width: 100%; }
+#root .profile-metrics { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
+#root .profile-metrics .profile-metric strong { font-size: clamp(17px,5.3vw,23px); overflow-wrap: anywhere; }
+#root .profile-metrics .profile-metric span { font-size: clamp(11px,3vw,14px); }
+#root .profile-metrics .profile-hours span { display: flex; align-items: center; justify-content: center; gap: 4px; }
+#root .profile-metrics .profile-hours svg { width: 14px; height: 14px; }
+#root .profile-content .profile-rank-category { grid-template-columns: minmax(0,1fr) minmax(120px,43%); align-items: center; padding-inline: 14px; }
+#root .profile-rank-category .choice-picker-trigger {
+  background: transparent;
+  border-color: var(--edge);
+  font-size: .875rem;
+  padding-inline: 8px;
+  gap: 4px;
+}
+#root .profile-rank-category .choice-picker-trigger > span:first-child { white-space: normal; }
+
+/* Input surfaces and session */
+#root .training-actions { background: none; border: 0; }
+#root .tile-heading { color: var(--accent); }
+#root .stage-tile .tile-score { font-size: clamp(19px,6vw,24px); }
+#root .tile-score .score-limit { font-size: .68em; font-weight: 550; color: var(--muted); }
+
+#root .technique-target-focus { border-radius: 19px; }
+#root :is(.condition-sheet,.equipment-sheet,.practice-timer-sheet,.technique-sheet,.stage-picker,.rank-dialog) {
+  background: linear-gradient(147deg,var(--raised),var(--surface) 44%);
+  border: 1px solid var(--orbit-border);
+  box-shadow: 0 -12px 52px #050a2326;
+  color: var(--ink);
+}
+#root :is(.condition-sheet,.equipment-sheet,.practice-timer-sheet,.technique-sheet,.stage-picker,.rank-dialog)::backdrop {
+  background: #070e295c;
+  backdrop-filter: blur(5px);
+}
+#root .sheet-handle { border-radius: 99px; opacity: .6; }
+#root .choice-picker-trigger { border-radius: var(--control-radius); }
+#root :is(.preference-row,.settings-entry,.journal-tab-history-card,.gallery-picture):active { filter: brightness(.9); }
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion=on] #root .journal-navigation-marker { transition: transform 490ms cubic-bezier(.18,.83,.21,1.08); }
+  html[data-motion=on] #root .design-segments::before { transition: translate 420ms cubic-bezier(.16,.88,.24,1.08); }
+  html[data-motion=on] #root .orbit-ribbon path { animation: orbit-draw 1550ms cubic-bezier(.21,.64,.19,1); stroke-dasharray: 1; }
+  html[data-motion=on] #root :is(.journal-home-hero h2,.journal-home-conditions,.journal-home-training-actions,
+    .journal-home-card,.journal-home-practice,.journal-tab-month,.progress-period-result,.progress-timeline,.gallery-card,.profile-name,
+    .profile-metrics,.settings-entries .settings-entry,.equipment-catalog-card,.report-metrics-result,.stage-tile) {
+    animation: orbit-rise 660ms cubic-bezier(.18,.86,.27,1) backwards;
+  }
+  html[data-motion=on] #root :is(.journal-home-conditions,.progress-timeline,.profile-metrics,.stage-tile + .stage-tile,.settings-entry:nth-child(n+3)) { animation-delay: 80ms; }
+  html[data-motion=on] #root :is(.journal-home-training-actions,.settings-entry:nth-child(n+5)) { animation-delay: 130ms; }
+  html[data-motion=on] #root :is(.journal-home-insight,.settings-entry:nth-child(n+7)) { animation-delay: 190ms; }
+  html[data-motion=on] #root .journal-home-practice { animation-delay: 250ms; }
+  html[data-motion=on] #root .progress-timeline-line { stroke-dasharray: 1; animation: orbit-draw 1200ms ease-out; }
+  html[data-motion=on] #root .training-series-motion[data-direction] { animation-duration: 360ms; }
+  html[data-motion=on] #root .shot-face[data-shot-motion=cards][data-shot-tier=base] { animation-duration: 320ms; }
+}
+@keyframes orbit-rise { from { opacity: .28; translate: 0 15px; } }
+@keyframes orbit-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+
+/* The drag anchor is measured from the panel edge. A real border offsets it. */
+#root .zoom.zoom-movable { border: 0; padding: 0; box-shadow: inset 0 0 0 1px var(--orbit-border); }
+#root .training-actions > .primary { padding-inline: 8px; }
+#root .training-action-label { text-wrap: balance; }
+#root .journal-tab-conditions .journal-tab-icon-value:not(:has(span)) { flex-shrink: 0; }
+#root .journal-tab-conditions { gap: 5px 7px; }
+#root .journal-tab-conditions .journal-tab-icon-value { gap: 3px; }
+#root .journal-tab-conditions .journal-tab-icon-value svg { width: 14px; }
+#root .journal-tab-history-card.is-tournament { border-color: var(--tournament-border); }
+#root .journal-home-conditions .home-kit-info { display: grid; grid-template-columns: minmax(0,1fr) calc((100% + 17px) / 2.55); flex: 1; gap: 8px; }
+#root .home-arrow-diameter { justify-self: start; }
+#root .journal-home-conditions dd.home-kit-info:not(:has(.home-arrow-diameter)) { grid-template-columns: 1fr; }
+#root :is(.onboard-preview,.conditions-advanced-group,.journal-tab-empty,.web-onboard-outline) {
+  background: var(--orbit-glass); border: 1px solid var(--orbit-border); border-radius: var(--control-radius);
+}
+#root .condition-chip { border-radius: 50px; }
+#root .condition-chip[aria-pressed=true] { background: var(--orbit-fill); color: var(--orbit-on); }
+@media (max-width: 360px) {
+  #root .training-actions > .primary { padding-inline: 4px; font-size: 13px; }
+  #root .journal-tab-conditions { font-size: 11px; gap: 4px; }
+  html[data-theme-appearance] #root .journal-home > .journal-home-hero { row-gap: 10px; }
+  #root .profile-name h2 { font-size: 1.2rem; }
+  #root .journal-home-conditions { margin-block: 0; }
+  #root .journal-home .journal-home-primary { font-size: 14px; }
+}
+@media (max-height: 740px) {
+  #root .journal-topbar { min-height: 60px; }
+  #root .journal-home { padding-top: 6px; gap: 10px; }
+  #root .journal-home-insight[data-kind=record] { padding-block: 10px; }
+  #root .journal-home-practice { padding-top: 4px; }
+}
+
+
+/* First launch, preference controls and examples */
+#root .web-onboard-brand { gap: 7px; letter-spacing: -.05em; font-size: 1.28rem; }
+#root .web-onboard-intro h1 { font-size: clamp(29px, 8.6vw, 42px); line-height: 1.05; text-wrap: balance; }
+#root .web-onboard-kicker { text-transform: uppercase; letter-spacing: .12em; font-size: .66rem; }
+#root .web-onboard-intro p { text-wrap: pretty; }
+#root .web-onboard-welcome .web-onboard-scene,
+#root :is(.web-onboard-utility,.onboard-preview,.web-theme-controls,.onboard-rank-choice),
+#root .onboard-wizard-controls > .training-preferences {
+  background: var(--orbit-glass);
+  border: 1px solid var(--orbit-border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--orbit-shadow);
+}
+#root .web-onboard-welcome .web-onboard-scene {
+  position: relative; overflow: hidden; isolation: isolate;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.08fr);
+}
+#root .web-onboard-scene::before {
+  content: ''; pointer-events: none; position: absolute; inset: 0; z-index: -1;
+  background: repeating-radial-gradient(circle at 73% 50%,transparent 0 15px,var(--orbit-border) 16px,transparent 17px 24px);
+  mask-image: linear-gradient(90deg, transparent 20%, #0008);
+}
+#root .web-onboard-scene-copy { gap: 7px; }
+#root .web-onboard-result strong { font-size: clamp(36px,11vw,56px); letter-spacing: -.055em; }
+#root .web-onboard-example-scores > span { border-radius: 50%; min-width: 27px; }
+#root .web-onboard-scene .onboard-face-illustration { filter: drop-shadow(0 6px 12px #0f173633); }
+html[data-theme-appearance] #root .web-onboard-main-actions .web-onboard-outline {
+  border-radius: 99px; background: transparent; color: var(--ink); border-color: var(--orbit-border);
+}
+#root .web-onboard-utility { padding-inline: 16px; }
+#root .web-onboard-storage { text-align: center; text-wrap: balance; }
+#root .onboard-wizard-progress { font-size: .74rem; }
+#root .onboard-wizard-segments i { height: 5px; background: color-mix(in srgb,var(--ink) 16%, transparent); }
+#root .onboard-wizard-segments i[data-complete=true] { background: var(--orbit-fill); }
+#root .onboard-wizard-content .web-onboard-copy { gap: 8px; }
+#root .onboard-wizard-content h1 { text-wrap: balance; font-size: clamp(23px,6.6vw,31px); line-height: 1.09; }
+#root .onboard-wizard-controls { margin-top: 18px; }
+#root .onboard-wizard-footer { border: none; }
+#root .onboard-rank-choice { padding: 8px 12px; }
+#root .onboard-preview { padding: 14px; gap: 12px; }
+#root .onboard-banner-example {
+  position: relative; background: light-dark(#ffffff82,#060d2347); padding: 12px 14px;
+  border: 1px solid var(--orbit-border); border-radius: 16px; gap: 4px;
+}
+#root .onboard-banner-example[data-mode]:not([data-mode=off]) { padding-inline-start: 52px; }
+#root .onboard-banner-example[data-mode]:not([data-mode=off])::before {
+  content: '✦'; position: absolute; left: 12px; top: 14px;
+  width: 30px; height: 30px; display: grid; place-items: center;
+  font-size: 21px; background: var(--orbit-fill); color: var(--orbit-on); border-radius: 50%;
+}
+#root .onboard-banner-example[data-mode]:not([data-mode=off]) strong {
+  font-size: .69rem; letter-spacing: .055em; text-transform: uppercase; color: var(--accent);
+}
+#root .onboard-notice-example-name { font-size: 1.12rem; font-weight: 750; letter-spacing: -.03em; }
+#root .onboard-fatigue-groups > div { gap: 0; }
+#root .onboard-group-plot { width: min(100%,119px); }
+#root .spread-value { white-space: nowrap; }
+#root .web-theme-settings .web-theme-controls { border-radius: 20px; }
+#root .web-theme-controls .web-theme-row { min-height: 56px; padding-inline: 14px; }
+#root .onboard-wizard-controls .settings-notice-choice { margin-bottom: 0; }
+#root .web-onboard-welcome .web-onboard-intro h1 { font-size: clamp(24px,7.9vw,40px); }
+#root .onboard-wizard-content .web-onboard-copy p { text-wrap: pretty; }
+#root .condition-sheet .settings-statistics-heading > div { display: none; }
+#root .condition-sheet .settings-statistics-heading:has(button:disabled) { display: none; }
+#root .condition-sheet .report-order > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; }
+#root .condition-sheet .report-order > summary::after { content: '⌄'; font-size: 19px; }
+#root .condition-sheet .report-order[open] > summary::after { transform: rotate(180deg); }
+#root .onboard-group-ring { stroke: color-mix(in srgb,var(--ink) 39%,transparent); stroke-width: .8; }
+#root .onboard-group-hit { fill: var(--accent); stroke: var(--orbit-base); stroke-width: .9; }
+#root .onboard-fatigue-groups .onboard-group-hit { r: 3px; }
+#root .onboard-fatigue-groups + p { color: var(--ink); text-align: center; text-wrap: balance; font-weight: 550; }
+#root .onboard-wizard-controls .preference-row--with-help { min-height: 50px; }
+#root :is(.settings-notice-choice,.onboard-rank-choice,.condition-sheet,.conditions-content) .choice-picker-trigger:not([data-variant=ghost]) {
+  background: light-dark(#ffffff82,#07112c36); border-color: var(--orbit-border); color: var(--ink);
+}
+#root .settings-notice-choice .choice-picker-trigger { min-height: 50px; padding-inline: 15px; }
+#root .choice-picker-options button { background: transparent; border-color: transparent; border-radius: 17px; }
+#root .choice-picker-options button[aria-pressed=true] { background: var(--accent-wash); border-color: var(--accent-line); }
+html[data-theme-appearance] #root .preference-switch { background: color-mix(in srgb,var(--ink) 15%,transparent); border-color: var(--edge); }
+html[data-theme-appearance] #root :is(.preference-switch[aria-checked=true],[role=switch][aria-checked=true] .preference-switch) {
+  background: var(--orbit-fill); border-color: transparent;
+}
+html[data-theme-appearance] #root :is(.preference-switch[aria-checked=true],[role=switch][aria-checked=true] .preference-switch) > span {
+  background: var(--orbit-on); box-shadow: 0 2px 6px #05092030;
+}
+#root .condition-sheet-body > header:not(.sheet-header-handle-only) { padding-block: 4px 12px; }
+#root .condition-sheet-body > header:not(.sheet-header-handle-only) .sheet-handle { margin-bottom: 12px; width: 42px; }
+#root .condition-sheet-body > header h2 { font-size: 1.32rem; line-height: 1.2; text-wrap: balance; }
+#root .condition-sheet .statistics-settings-section { padding: 14px; }
+#root .condition-sheet .statistics-settings { display: grid; gap: 12px; }
+#root .condition-sheet .statistics-settings .preference-row { min-height: 52px; }
+#root .orbit-confirm p { color: var(--muted); line-height: 1.5; margin: 0 0 16px; }
+.orbit-confirm-actions { display: flex; gap: 10px; }
+.orbit-confirm-actions button { min-height: 48px; flex: 1; border-radius: 99px; background: var(--orbit-fill); color: var(--orbit-on); border: none; font-weight: 700; }
+.orbit-confirm-actions button + button { color: var(--danger); background: var(--danger-wash); }
+
+/* The long list scrolls under a persistent action, also on short displays. */
+#root .export-sheet { background: var(--orbit-base); scroll-padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
+#root .export-sheet .condition-sheet-body { padding: 8px clamp(12px,4vw,20px) 0; }
+#root .export-sheet .design-segments { margin-bottom: 12px; }
+#root .report-export-composition {
+  background: var(--orbit-glass); border: 1px solid var(--orbit-border); box-shadow: var(--orbit-shadow);
+  padding: 0 14px; border-radius: var(--card-radius); margin-bottom: 12px;
+}
+#root .report-export-composition summary, #root .report-export-data summary {
+  display: flex; align-items: center; list-style: none; min-height: 44px; padding: 0; gap: 9px;
+}
+#root .export-sheet summary::-webkit-details-marker { display: none; }
+#root .export-sheet summary::after {
+  content: ''; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg); margin: 0 4px 4px auto;
+}
+#root .export-sheet details[open] > summary::after { transform: rotate(225deg); margin-block: 4px 0; }
+#root .report-export-composition > summary { min-height: 50px; }
+#root .report-export-composition > summary span { color: var(--accent); background: var(--accent-wash); border-radius: 30px; padding: 4px 9px; font-size: .75rem; }
+#root .report-export-composition .report-export-actions { display: flex; gap: 14px; border-top: 1px solid var(--edge); margin: 0; }
+#root .report-export-composition .report-export-actions button { padding: 0; background: transparent; border: none; min-height: 44px; }
+#root .report-export-sections { padding: 0; gap: 0 10px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+#root .report-export-sections label, #root .report-export-show-shots {
+  min-height: 46px; gap: 9px; display: flex; padding: 5px 0; align-items: center; cursor: pointer; font-size: .83rem; font-weight: 550; overflow-wrap: anywhere;
+}
+#root .report-export-show-shots { border-top: 1px solid var(--edge); padding-block: 12px; flex-direction: row-reverse; justify-content: space-between; }
+#root .report-export-show-shots small { display: block; font-size: .75rem; color: var(--muted); font-weight: 400; margin-top: 3px; }
+#root .report-unavailable { color: var(--muted); font-size: .78rem; }
+#root .report-unavailable p { margin: 0 0 12px; line-height: 1.6; }
+#root .report-export-data { margin: 4px 0 0; }
+#root .report-export-data button { width: 100%; }
+#root .export-footer {
+  position: sticky; bottom: 0; z-index: 1;
+  background: linear-gradient(transparent,var(--orbit-base) 12px);
+  padding: 14px 0 max(12px,env(safe-area-inset-bottom));
+}
+#root .report-export-share { background: var(--orbit-fill); color: var(--orbit-on); margin: 0; border-radius: 99px; min-height: 52px; font-size: 1rem; }
+#root .report-export-previews img { border-radius: 18px; box-shadow: var(--orbit-shadow); border: 1px solid var(--orbit-border); }
+#root .report-export-example.png { background: var(--orbit-field); color: var(--ink); border-color: var(--orbit-border); }
+#root .report-export-example.png :is(strong,small,span) { color: inherit; }
+@media (forced-colors: none) {
+  #root input[type=checkbox]:not([role=switch]) {
+    appearance: none; flex: none; display: grid; place-content: center; margin: 0; width: 21px; height: 21px;
+    background: var(--accent-wash); border: 1.5px solid var(--accent-line); border-radius: 7px;
+  }
+  #root input[type=checkbox]:not([role=switch]):checked { background: var(--orbit-fill); border-color: transparent; }
+  #root input[type=checkbox]:not([role=switch]):checked::before {
+    content: ''; width: 5px; height: 10px; border: solid var(--orbit-on); border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  #root input[type=checkbox]:not([role=switch]):disabled { opacity: .5; }
+  #root .report-export-show-shots input[type=checkbox]:not([role=switch]) { width: 46px; height: 28px; border-radius: 30px; }
+  #root .report-export-show-shots input[type=checkbox]:not([role=switch])::before {
+    content: ''; width: 20px; height: 20px; border: 0; border-radius: 50%; transform: translateX(-9px); background: var(--muted);
+  }
+  #root .report-export-show-shots input[type=checkbox]:not([role=switch]):checked::before { transform: translateX(9px); background: var(--orbit-on); }
+}
+@media (max-width: 355px) {
+  #root .report-export-sections { gap: 0 7px; }
+  #root .report-export-sections label { font-size: .76rem; gap: 6px; }
+  #root .web-onboard-intro h1 { font-size: 27px; }
+  #root .onboard-preview { padding: 10px; gap: 8px; }
+  #root .onboard-wizard-controls { gap: 9px; margin-top: 12px; }
+  #root .onboard-group-plot { width: min(100%,94px); }
+}
+
+
+/* Animate the content independently of the sheet drag transform. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion=on] #root {
+    --orbit-ease: cubic-bezier(.16,.8,.24,1);
+    --orbit-spring: cubic-bezier(.18,.88,.25,1.22);
+  }
+  html[data-motion=on] #root .web-onboard-intro,
+  html[data-motion=on] #root .onboard-wizard-content .web-onboard-copy {
+    animation: orbit-title 620ms var(--orbit-ease);
+  }
+  html[data-motion=on] #root .web-onboard-welcome .web-onboard-scene { animation: orbit-rise 720ms 60ms var(--orbit-ease) backwards; }
+  html[data-motion=on] #root .web-onboard-main-actions { animation: orbit-rise 640ms 140ms var(--orbit-ease) backwards; }
+  html[data-motion=on] #root .web-onboard-utility { animation: orbit-rise 680ms 200ms var(--orbit-ease) backwards; }
+  html[data-motion=on] #root .web-onboard-scene .onboard-face-illustration { animation: orbit-target 980ms var(--orbit-ease); }
+  html[data-motion=on] #root .web-onboard-scene .onboard-face-illustration circle:nth-last-child(-n+3),
+  html[data-motion=on] #root .web-onboard-example-scores > span {
+    animation: orbit-impact 520ms 450ms var(--orbit-spring) backwards;
+    transform-box: fill-box; transform-origin: center;
+  }
+  html[data-motion=on] #root .web-onboard-scene .onboard-face-illustration circle:nth-last-child(2),
+  html[data-motion=on] #root .web-onboard-example-scores > span:nth-child(2) { animation-delay: 730ms; }
+  html[data-motion=on] #root .web-onboard-scene .onboard-face-illustration circle:last-child,
+  html[data-motion=on] #root .web-onboard-example-scores > span:last-child { animation-delay: 1010ms; }
+  html[data-motion=on] #root .onboard-wizard-segments i[data-complete=true] { animation: orbit-track 490ms var(--orbit-ease); transform-origin: left; }
+  html[data-motion=on] #root .onboard-wizard-controls > :not(dialog) { animation: orbit-rise 570ms 65ms var(--orbit-ease) backwards; }
+  html[data-motion=on] #root .onboard-wizard-controls > :nth-child(n+3):not(dialog) { animation-delay: 125ms; }
+  html[data-motion=on] #root .onboard-motion-demo[data-celebration=true] .onboard-motion-cells { animation: none; }
+  html[data-motion=on] #root .onboard-motion-demo[data-celebration=true] .onboard-motion-cells span { animation: orbit-impact 560ms var(--orbit-spring) backwards; }
+  html[data-motion=on] #root .onboard-motion-demo[data-celebration=true] .onboard-motion-cells span:nth-child(2) { animation-delay: 180ms; }
+  html[data-motion=on] #root .onboard-motion-demo[data-celebration=true] .onboard-motion-cells span:last-child { animation-delay: 360ms; }
+  html[data-motion=on] #root .onboard-banner-example { animation: orbit-title 600ms var(--orbit-ease); }
+  html[data-motion=on] #root .onboard-group-hit {
+    transform-box: fill-box; transform-origin: center;
+    animation: orbit-impact 530ms 100ms var(--orbit-spring) backwards;
+  }
+  html[data-motion=on] #root .onboard-fatigue-groups > div:last-child .onboard-group-hit { animation-delay: 350ms; }
+  html[data-motion=on] #root .onboard-group-hit:nth-child(odd) { animation-duration: 770ms; }
+  html[data-motion=on] #root .condition-sheet[open]:not([data-sheet-dragging]):not([data-sheet-closing]) {
+    transition: transform 390ms var(--orbit-ease);
+  }
+  html[data-motion=on] #root .condition-sheet[open] > .condition-sheet-body > header { animation: orbit-title 460ms var(--orbit-ease); }
+  html[data-motion=on] #root .choice-picker-options > button,
+  html[data-motion=on] #root .report-export-composition[open] > .report-export-sections,
+  html[data-motion=on] #root .report-export-previews > figure { animation: orbit-rise 480ms var(--orbit-ease); }
+  html[data-motion=on] #root .preference-switch > span,
+  html[data-motion=on] #root .report-export-show-shots input::before { transition: transform 370ms var(--orbit-spring), background-color 240ms ease; }
+  html[data-motion=on] #root .report-export-sections input:checked::before { animation: orbit-impact 310ms var(--orbit-spring); }
+  html[data-motion=on] #root .export-sheet summary::after { transition: transform 330ms var(--orbit-ease); }
+}
+@keyframes orbit-title { from { opacity: .25; translate: -17px 0; } }
+@keyframes orbit-target { from { opacity: .3; scale: .72; translate: 25px 0; } }
+@keyframes orbit-track { from { scale: .12 1; } }
+@keyframes orbit-impact {
+  from { opacity: 0; scale: .3; }
+  55% { opacity: 1; scale: 1.16; }
+  to { scale: 1; }
+}

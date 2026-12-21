@@ -84,8 +84,10 @@ function appendCsvRows(entry: DiaryEntry, rows: string[]) {
   });
 }
 
+import { bestSeries, seriesStanding } from './gallery.ts';
+
 export function reportSnapshot(entry: DiaryEntry, category: RankCategory | null, hundredths: boolean,
-  details: { grants?: readonly AchievementGrant[]; disabledStatistics?: readonly StatisticFeature[]; maximumSpread?: boolean; distributionView?: DistributionView } = {}) {
+  details: { grants?: readonly AchievementGrant[]; disabledStatistics?: readonly StatisticFeature[]; maximumSpread?: boolean; distributionView?: DistributionView; entries?: readonly DiaryEntry[]; includeBestPhoto?: boolean } = {}) {
   const practice = entry.practice;
   const rounds = practice.rounds.flatMap((round, r) => {
     const series = round.series.flatMap((series, s) => series.shots.length ? [{ ...series, number: s + 1 }] : []);
@@ -129,7 +131,10 @@ export function reportSnapshot(entry: DiaryEntry, category: RankCategory | null,
   const upper = final?.next;
   const duration = entry.trainingTime ? elapsedTrainingTime(entry.trainingTime, Date.now()) : null;
   const focus = practice.techniqueUses?.at(-1)?.selection;
-  return { entryId: entry.id, startedAt: entry.startedAt, startLabel: reportedTrainingStart(entry)?.label,
+  const best = practice.savedAt !== null && !entry.deletedAt ? bestSeries(entry) : undefined;
+  const bestResult = best ? summarize(best.series.shots) : null;
+  return { bestSeries: best && bestResult ? { ...bestResult, ...seriesStanding(best, details.entries ?? [entry]),
+    roundNumber: best.roundNumber, seriesNumber: best.seriesNumber, series: best.series, photo: details.includeBestPhoto ? best.photo : undefined } : null, entryId: entry.id, startedAt: entry.startedAt, startLabel: reportedTrainingStart(entry)?.label,
     completed: practice.savedAt !== null, rounds, result, analysis,
     title: entry.title?.trim() || 'Тренировка', hundredths, trainingPace,
     trainingPaceLabel: rankDisplayLabel(trainingPace.label), confirmedExercise,
@@ -155,3 +160,9 @@ export function reportSnapshot(entry: DiaryEntry, category: RankCategory | null,
 
 export type ReportSnapshot = ReturnType<typeof reportSnapshot>;
 import type { DistributionView } from './report-composition.ts';
+
+const arrowPlural = new Intl.PluralRules('ru');
+export function reportArrowCount(count: number) {
+  const form = arrowPlural.select(count);
+  return count + ' ' + (form === 'one' ? 'стрела' : form === 'few' ? 'стрелы' : 'стрел');
+}

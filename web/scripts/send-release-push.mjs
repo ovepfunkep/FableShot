@@ -13,12 +13,14 @@ const releaseTitleByCode = new Map([
   ['90', 'Мы научились видеть дырки'],
   ['91', 'Стрела сейчас с нами в одной комнате?'],
   ['92', 'отвернись я обновляюсь'],
+  ['93', 'Всё в прицеле'],
 ]);
 const defaultReleaseBody = 'Доступно обновление!';
 const releaseBodyByCode = new Map([
   ['90', 'Родители гордятся. Vision обновлён.'],
   ['91', 'Обнови FableShot. Нам нужно убедиться.'],
   ['92', 'Всё. Можно смотреть.'],
+  ['93', 'Новый дизайн, график тренировок и обновлённая камера.'],
 ]);
 
 export function releasePushMessage(release, { tag, code, commit, releaseId }) {

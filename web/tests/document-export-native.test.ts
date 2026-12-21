@@ -74,7 +74,7 @@ test('native diagnostic ZIP transfer is chunked above 47 MiB and retries after f
   assert.equal(calls.at(-1), 'abortDiagnosticExport');
   assert.deepEqual(await send(new Uint8Array([0x50, 0x4b, 3])), { saved: false, opened: false });
   assert.equal(stage, undefined);
-  assert.deepEqual(await send(new Uint8Array([0x50, 0x4b, 4])), { saved: true, opened: false });
+  assert.deepEqual(await send(new Uint8Array([0x50, 0x4b, 4])), { saved: true, opened: false, saveConfirmed: true });
   assert.equal(stage, undefined);
   assert.equal(calls.filter(method => method === 'abortDiagnosticExport').length, 3);
 });
