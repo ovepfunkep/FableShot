@@ -89,7 +89,7 @@ test('dragging a report block persists its order in the report', async ({ page }
   await expect(page.locator('[data-report-block]').nth(1)).toHaveAttribute('data-report-block', 'result');
 });
 
-test('confirmed exercise uses two rounds and display switches persist without rewriting the diary', async ({ page }) => {
+for (const themeMode of ['dark', 'light'] as const) test(`confirmed exercise uses two rounds and display switches persist without rewriting the diary (${themeMode})`, async ({ page }) => {
   const practice = emptyPractice();
   const conditions = { ...DEFAULT_CONDITIONS, equipment: {
     id: 'kit', name: 'Комплект', bow: { name: 'Баребоу', category: 'barebow' as const },
@@ -114,7 +114,7 @@ test('confirmed exercise uses two rounds and display switches persist without re
       localStorage.setItem('app.fableshot.practice-diary.v1', diary);
       localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
     }
-  }, { diary, preferences: { ...DEFAULT_PREFERENCES, rankCategory: 'male' } });
+  }, { diary, preferences: { ...DEFAULT_PREFERENCES, rankCategory: 'male', themeMode } });
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto('./');
   await openHistoryEntry(page, 'stats');
@@ -124,6 +124,16 @@ test('confirmed exercise uses two rounds and display switches persist without re
   await expect(norms.getByTestId('confirmed-exercise-result')).toHaveText('Подтверждённое упражнение · МС · 540 очков');
   await page.getByTestId('report-result').screenshot({ path: '../artifacts/ivan-result-redesign.png' });
   const rankTable = norms.getByRole('table', { name: 'Пороги за стрелу · сетка на 60 стрел' });
+  for (const label of ['Разряд', 'За стрелу']) {
+    await expect(rankTable.getByText(label, { exact: true })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
+  const tableWrap = rankTable.locator('..');
+  await tableWrap.evaluate(node => { node.style.maxWidth = '180px'; node.scrollLeft = 30; });
+  await expect(tableWrap).toHaveAttribute('data-rank-scrolled', '');
+  await expect(rankTable.getByText('Разряд', { exact: true })).toHaveCSS('background-image', /linear-gradient/);
+  await tableWrap.evaluate(node => { node.scrollLeft = 0; node.style.maxWidth = ''; });
+  await expect(tableWrap).not.toHaveAttribute('data-rank-scrolled', '');
+  await expect(rankTable.getByText('Разряд', { exact: true })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(rankTable.getByRole('button', { name: 'МС', exact: true }).locator('..')).toHaveAttribute('data-rank-state', 'reached');
   await expect(rankTable.getByRole('button', { name: 'МСМК', exact: true }).locator('..')).toHaveAttribute('data-rank-state', 'next');
   await expect(norms.getByTestId('exercise-rank-next')).toHaveText('До МСМК · 0,22 балла за стрелу');
@@ -142,6 +152,9 @@ test('confirmed exercise uses two rounds and display switches persist without re
   await dialog.getByText('Пороги подтверждённого упражнения', { exact: true }).click();
   const exerciseTable = dialog.getByRole('table', { name: 'Пороги нормативов за 60 стрел' });
   await expect(exerciseTable).toBeVisible();
+  for (const label of ['Разряд', 'Очки', 'За стрелу']) {
+    await expect(exerciseTable.getByText(label, { exact: true })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
   await expect(dialog.getByText('До МСМК · 13 очков', { exact: true })).toBeVisible();
   await exerciseTable.getByRole('button', { name: 'КМС', exact: true }).click();
   await expect(dialog.getByText('КМС · на 38 очков выше порога', { exact: true })).toBeVisible();

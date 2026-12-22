@@ -21,9 +21,9 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 final class VisionCameraView extends LinearLayout {
-    private static final int INK = 0xff111812;
-    private static final int LIGHT = 0xffeef4e9;
-    private static final int ACTION = 0xffc6f43d;
+    private static final int INK = 0xff0c1026;
+    private static final int LIGHT = 0xfff7f9ff;
+    private static final int OVERLAY = 0xe60c1026;
     final PreviewView preview;
     final View torch;
     private final ImageView frozen;
@@ -64,7 +64,7 @@ final class VisionCameraView extends LinearLayout {
         stage.addView(exit, atTop(Gravity.START, dp(48), dp(48)));
         TextView count = label("40 см · Ожидается " + expected, 13, LIGHT, true);
         count.setPadding(dp(12), 0, dp(12), 0);
-        count.setBackground(shape(0xe6111812, 24));
+        count.setBackground(shape(OVERLAY, 24));
         stage.addView(count, atTop(Gravity.CENTER_HORIZONTAL, -2, dp(40)));
         torch = iconButton(Icon.TORCH, "Включить фонарь", toggleTorch);
         torch.setVisibility(GONE);
@@ -72,11 +72,12 @@ final class VisionCameraView extends LinearLayout {
 
         LinearLayout footer = new LinearLayout(context);
         footer.setOrientation(VERTICAL);
+        footer.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xff23365b, INK}));
         footer.setPadding(dp(12), dp(9), dp(12), dp(12));
         addView(footer, new LayoutParams(-1, -2));
         recognition = label("Проверка по снимку", 14, LIGHT, true);
         footer.addView(recognition, new LayoutParams(-1, -2));
-        hint = label("Открываем камеру…", 13, 0xffb6c4b1, false);
+        hint = label("Открываем камеру…", 13, 0xffcfdaef, false);
         hint.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         LayoutParams hintSize = new LayoutParams(-1, -2);
         hintSize.topMargin = dp(4);
@@ -87,7 +88,9 @@ final class VisionCameraView extends LinearLayout {
         action.setGravity(Gravity.CENTER);
         action.setMinimumHeight(dp(52));
         action.setPadding(dp(12), dp(6), dp(12), dp(6));
-        action.setBackground(ripple(ACTION, 14));
+        GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xffffffff, 0xffd9ebff});
+        fill.setCornerRadius(dp(48));
+        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33215ae4), fill, null));
         action.setContentDescription("Проверить найденные");
         buttonAccessibility(action);
         finishIcon = new Icon(context, Icon.CHECK, INK);
@@ -127,7 +130,7 @@ final class VisionCameraView extends LinearLayout {
         guide.setVisibility(GONE);
         torch.setVisibility(GONE);
         finish.setContentDescription("Отмена");
-        finish.setBackground(ripple(0xff334438, 14));
+        finish.setBackground(ripple(0xff29334c, 48));
         finishLabel.setText("Отмена");
         finishLabel.setTextColor(LIGHT);
         finishIcon.setVisibility(GONE);
@@ -144,7 +147,7 @@ final class VisionCameraView extends LinearLayout {
     void torchState(boolean on) {
         torch.setSelected(on);
         torch.setContentDescription(on ? "Выключить фонарь" : "Включить фонарь");
-        torch.setBackground(ripple(on ? 0xff416033 : 0xe6111812, 24));
+        torch.setBackground(ripple(on ? 0xff215ae4 : OVERLAY, 24));
     }
 
     private void finishReady(boolean ready) { finish.setEnabled(ready); finish.setAlpha(ready ? 1f : .45f); }
@@ -159,7 +162,7 @@ final class VisionCameraView extends LinearLayout {
         Icon icon = new Icon(getContext(), kind, LIGHT);
         icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         icon.setContentDescription(title);
-        icon.setBackground(ripple(0xe6111812, 24));
+        icon.setBackground(ripple(OVERLAY, 24));
         buttonAccessibility(icon);
         icon.setOnClickListener(v -> click.run());
         return icon;
@@ -194,7 +197,7 @@ final class VisionCameraView extends LinearLayout {
         return shape;
     }
     private RippleDrawable ripple(int color, int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(0x337f927d), shape(color, radius), null);
+        return new RippleDrawable(ColorStateList.valueOf(0x3388aaff), shape(color, radius), null);
     }
 
     private final class Guide extends View {

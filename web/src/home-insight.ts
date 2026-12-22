@@ -14,7 +14,7 @@ type NoteChange = {
 };
 type NoteInsight = { kind: 'note'; title: string; note: DiaryNote; entryId?: string; change?: NoteChange };
 type RecordInsight = { kind: 'record'; title: string; context: string; entryId: string; date: string; points: number; maximum: number; improvement: number };
-type RankInsight = { kind: 'rank'; title: string; context: string; entryId: string; gap: number; score: string };
+type RankInsight = { kind: 'rank'; title: string; context: string; entryId: string; gap: number; score: string; averageGap: number | null };
 export type HomeInsight = NoteInsight | RecordInsight | RankInsight | { kind: 'empty' };
 
 function cutoff(today: string, days: number) {
@@ -91,9 +91,11 @@ export function homeInsight(entries: readonly DiaryEntry[], standalone: readonly
     if (possible[0]) {
       const { entryId, rank } = possible[0];
       const { exercise, points, next } = rank.evaluation;
+      const gap = next!.score - points;
       return { kind: 'rank', title: 'До норматива ' + next!.label,
         context: [rank.classLabel, exercise.distance + ' м', exercise.arrows + ' стрел'].join(' · '),
-        entryId, gap: next!.score - points, score: points + '/' + next!.score };
+        entryId, gap, score: points + '/' + next!.score,
+        averageGap: showAverage ? gap / exercise.arrows : null };
     }
   }
   return latest ? noteCard() : { kind: 'empty' };

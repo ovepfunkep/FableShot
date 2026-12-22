@@ -57,6 +57,21 @@ test('gallery preserves selected images, shows series statistics and supports cl
   await expect(page.getByTestId('history-shot-editor')).toBeVisible();
   const savedPhoto = page.getByTestId('saved-series-photo');
   await expect(savedPhoto.getByTestId('photo-callouts')).toBeVisible();
+  for (const viewport of [{width:393,height:852},{width:320,height:600}]) {
+    await page.setViewportSize(viewport);
+    await expect.poll(async () => page.getByTestId('history-shot-editor').evaluate(editor => {
+      const area = editor.getBoundingClientRect();
+      const stage = editor.querySelector('.series-photo-stage')!.getBoundingClientRect();
+      const photo = editor.querySelector('[data-testid="saved-series-photo"]')!.getBoundingClientRect();
+      const footer = editor.querySelector('.training-controls')!.getBoundingClientRect();
+      return Math.abs(area.bottom - footer.bottom) <= 1 &&
+        Math.abs(stage.bottom - footer.top) <= 1 &&
+        photo.top >= stage.top + 6 && photo.bottom <= stage.bottom - 6 &&
+        Math.abs((photo.top + photo.bottom) / 2 - (stage.top + stage.bottom) / 2) <= 2;
+    })).toBe(true);
+    await page.screenshot({path:test.info().outputPath(`series-editor-${viewport.width}.png`)});
+  }
+  await page.setViewportSize({width:360,height:740});
   await page.getByRole('button',{name:'Оригинал',exact:true}).click();
   await expect(savedPhoto.getByTestId('photo-callouts')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('app.fableshot.series-photo-mode.v1'))).toBe('original');

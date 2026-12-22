@@ -43,7 +43,7 @@ export function SeriesPhotoView({ photo, shots, view, hideScores, interactive = 
   }
   return <div style={{position:'relative',width:'fit-content',
     ...(geometry && !interactive && { width: '100%', maxHeight: '100%', aspectRatio: width / height }),
-    maxWidth:geometry && interactive ? `min(100%, ${55 * width / height}dvh)` : geometry ? `${Math.min(100, 75 * width / height)}%` : '100%',margin:'0 auto',
+    maxWidth:geometry && interactive ? `min(100%, ${100 * width / height}cqh)` : geometry ? `${Math.min(100, 75 * width / height)}%` : '100%',margin:'0 auto',
     overflow:'hidden',touchAction:interactive ? 'none' : undefined}} data-testid="saved-series-photo"
     onPointerDown={interactive ? event => {
       if (event.button !== 0) return;
@@ -63,7 +63,7 @@ export function SeriesPhotoView({ photo, shots, view, hideScores, interactive = 
       transform(p,p,pose.scale > 1 ? 1/pose.scale : 2,event.currentTarget);
     } : undefined}>
     <div style={{position:'relative',transform:`translate(${pose.x}px,${pose.y}px) scale(${pose.scale})`}}>
-      <img className="gallery-editor-photo" draggable={false} style={{display:'block',maxWidth:'100%',height:'auto',maxHeight:geometry ? undefined : '55dvh',width:geometry ? '100%' : 'auto'}} src={photo.jpeg} alt="Фотография мишени" />
+      <img className="gallery-editor-photo" draggable={false} style={{display:'block',maxWidth:'100%',height:'auto',maxHeight:geometry ? undefined : interactive ? '100cqh' : '55dvh',width:geometry ? '100%' : 'auto'}} src={photo.jpeg} alt="Фотография мишени" />
       {marks.length > 0 && <PhotoCallouts marks={marks} width={width} height={height} hideScores={hideScores} />}
     </div>
   </div>;

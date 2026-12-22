@@ -1753,7 +1753,7 @@ function App() {
       if (mode === 'target') changeSeriesPhotoMode(mode);
       else void saveEdit().then(saved => { if (saved) { setEdit(null); changeSeriesPhotoMode(mode); } });
     }}/><PhotoHeart liked={editorPhoto.liked} onClick={() => sessionId && likePhoto(sessionId,series.id)}/></div>}
-    {editorShowsPhoto ? <SeriesPhotoView key={`photo-${series.id}`} photo={editorPhoto!} interactive shots={shots} view={seriesPhotoMode === 'original' ? 'original' : 'processed'} hideScores={hideInputScores} /> : <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
+    {editorShowsPhoto ? <div className="series-photo-stage"><SeriesPhotoView key={`photo-${series.id}`} photo={editorPhoto!} interactive shots={shots} view={seriesPhotoMode === 'original' ? 'original' : 'processed'} hideScores={hideInputScores} /></div> : <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
       onOpenLensSettings={() => setLensSettingsOpen(true)}
       realArrowDiameter={targetSpec.shaftDiameterMm} lensShaftGuide={practice.lensShaftGuide}
       zoomScope={seriesEditor ? 'editor' : 'training'}

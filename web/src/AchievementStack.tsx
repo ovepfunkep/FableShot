@@ -10,24 +10,25 @@ import './achievement-stack.css';
 
 export const grantRarity = (grant: AchievementGrant) => achievementRarityFor(getAchievementDefinition(grant.id)!, grant.scope);
 
-export function AchievementHeading({ rule, rarity, id, shimmer = false }: {
-  rule: AchievementDefinition; rarity: AchievementRarity; id?: string; shimmer?: boolean;
+export function AchievementHeading({ rule, rarity, id, shimmer = false, showTitle = true }: {
+  rule: AchievementDefinition; rarity: AchievementRarity; id?: string; shimmer?: boolean; showTitle?: boolean;
 }) {
   return <span className="achievement-heading" data-rarity={rarity}>
     <span className="achievement-medal" data-shimmer={shimmer || undefined}><Icon name="trophy" /></span>
-    <span className="achievement-heading-text"><strong id={id}>{rule.title}</strong><small>{ACHIEVEMENT_RARITY_LABELS[rarity]}</small>
+    <span className="achievement-heading-text">{showTitle && <strong id={id}>{rule.title}</strong>}<small>{ACHIEVEMENT_RARITY_LABELS[rarity]}</small>
       <span className="achievement-short-condition">{rule.plainCondition}</span></span>
   </span>;
 }
 
-function TierButton({ grant, onOpen, buttonProps }: {
+function TierButton({ grant, onOpen, buttonProps, count = 0 }: {
+  count?: number;
   grant: AchievementGrant; onOpen: (grant: AchievementGrant) => void;
   buttonProps?: ButtonHTMLAttributes<HTMLButtonElement>;
 }) {
   const rule = getAchievementDefinition(grant.id)!;
-  return <button type="button" aria-label={rule.title} aria-haspopup="dialog" onClick={() => onOpen(grant)} {...buttonProps} className="achievement-tier-open">
+  return <button type="button" aria-label={rule.title} aria-description={count ? `Дополнительные уровни: ${count}` : undefined} aria-haspopup="dialog" onClick={() => onOpen(grant)} {...buttonProps} className="achievement-tier-open">
     <AchievementHeading rule={rule} rarity={grantRarity(grant)} shimmer />
-    <span className="achievement-tier-arrow"><Icon name="right" /></span>
+    <span className="achievement-tier-arrow">{count > 0 && <b>+{count}</b>}<Icon name="right" /></span>
   </button>;
 }
 
@@ -47,12 +48,7 @@ export function AchievementStack({ group, onOpen, variant, rootProps, leadingCon
   const { leading, additional } = group;
   return <div className="achievement-stack" data-variant={variant}>
     <div className="achievement-tier achievement-stack-leading" data-rarity={grantRarity(leading)}>
-      <TierButton grant={leading} onOpen={onOpen} buttonProps={rootProps} />
-      {additional.length > 0 && <button type="button" className="achievement-stack-toggle" aria-haspopup="dialog"
-        aria-label={`Посмотреть достижение и ещё ${additional.length} уровней`}
-        onClick={() => onOpen(leading)}>
-        <b>+{additional.length}</b><Icon name="right" />
-      </button>}
+      <TierButton grant={leading} onOpen={onOpen} buttonProps={rootProps} count={additional.length} />
       {leadingContent}
     </div>
     {additional.length > 0 && <div className="achievement-stack-peek" aria-hidden="true">
@@ -88,7 +84,7 @@ export function AchievementGrantDetails({ grant, additional = [], onClose }: {
   return <BottomSheet title={rule.title} onClose={() => selected ? setSelected(null) : onClose()} tag="achievement-details">
     {selected && <button type="button" className="text-action" onClick={() => setSelected(null)}>Ко всем уровням</button>}
     <article className="achievement-detail" data-testid={`achievement-detail-${rule.id}`} data-state="earned" data-rarity={grantRarity(current)}>
-      <AchievementHeading rule={rule} rarity={grantRarity(current)} shimmer />
+      <AchievementHeading rule={rule} rarity={grantRarity(current)} shimmer showTitle={false} />
       <span className="achievement-state">Получено <time dateTime={grant.earnedAt}>{date.toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</time></span>
       <p className="achievement-flavor">{rule.flavor}</p>
       <AchievementConditions rule={rule} scope={current.scope} grant={current} />

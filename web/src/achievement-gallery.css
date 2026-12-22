@@ -1,6 +1,6 @@
 .achievement-content { gap: 16px; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
 .achievement-filters { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
-.achievement-filters button, .achievement-close { min-height: 44px; padding: 6px 11px; border: 1px solid var(--edge); border-radius: 14px; background: var(--surface); color: inherit; font-size: 13px; }
+.achievement-filters button { min-height: 44px; padding: 6px 11px; border: 1px solid var(--edge); border-radius: 14px; background: var(--surface); color: inherit; font-size: 13px; }
 .achievement-filters button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .achievement-cards, .achievement-details { display: grid; gap: 14px; }
 .achievement-empty, .achievement-detail-scope { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
@@ -35,7 +35,6 @@
 .achievement-progress { display: grid; gap: 4px; color: var(--muted); }
 .achievement-progress small { font-size: 12px; }
 .achievement-progress progress { width: 100%; height: 7px; accent-color: var(--accent); }
-.achievement-close { color: var(--accent); }
 
 .achievement-card.achievement-mystery {
   min-height: 86px; cursor: default;

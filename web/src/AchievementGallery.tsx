@@ -179,7 +179,7 @@ function FamilyDetails({ family, selected, onClose }: { family: Family; selected
   const card = (status: Status) => {
     const isNext = status === family.next;
     return <article className="achievement-detail" data-testid={`achievement-detail-${status.rule.id}`} data-rarity={status.rarity} data-state={status.grant ? 'earned' : isNext ? 'next' : 'locked'} key={status.rule.id}>
-      <AchievementHeading rule={status.rule} rarity={status.rarity} shimmer={!!status.grant} />
+      <AchievementHeading rule={status.rule} rarity={status.rarity} shimmer={!!status.grant} showTitle={status !== (openTier ?? selected)} />
       {status.grant ? <Received grant={status.grant} precise /> : isNext ? <NextState status={status} /> : <LockedState />}
       <p className="achievement-flavor">{status.rule.flavor}</p>
       <AchievementConditions rule={status.rule} scope={status.scope} grant={status.grant} />
@@ -198,7 +198,6 @@ function FamilyDetails({ family, selected, onClose }: { family: Family; selected
       {!openTier && upcoming.length > 0 && <details className="achievement-upcoming-details">
         <summary>Следующие уровни</summary>{upcoming.map(card)}
       </details>}
-      <button type="button" className="achievement-close" data-testid="achievement-details-close" onClick={onClose}>Закрыть</button>
     </div>
   </BottomSheet>;
 }

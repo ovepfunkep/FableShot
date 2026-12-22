@@ -25,18 +25,26 @@
 .journal-tab-month {
   position: relative;
   display: grid;
-  gap: 10px;
+  gap: var(--timeline-gap);
   isolation: isolate;
+  --day-size: 39px;
+  --day-offset: 12px;
+  --timeline-gap: 10px;
 }
 
-.journal-tab-month::before {
+.journal-tab-month > h2::after, .journal-tab-timeline > li:not(:last-child)::after {
   position: absolute;
   z-index: -1;
-  inset: 12px auto 0 19px;
+  left: 19px;
+  top: calc(var(--day-offset) + var(--day-size));
+  bottom: calc(0px - var(--timeline-gap) - var(--day-offset));
   width: 1px;
   background: var(--edge);
   content: '';
 }
+
+.journal-tab-month > h2::after { top: 50%; }
+.journal-tab-month > h2, .journal-tab-timeline > li { position: relative; }
 
 .journal-tab-month > h2 {
   display: flex;
@@ -57,15 +65,15 @@
   content: '';
 }
 
-.journal-tab-timeline, .journal-tab-kits { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
-.journal-tab-timeline > li { display: grid; grid-template-columns: 39px minmax(0, 1fr); align-items: start; gap: 10px; }
+.journal-tab-timeline, .journal-tab-kits { display: grid; gap: var(--timeline-gap, 10px); padding: 0; margin: 0; list-style: none; }
+.journal-tab-timeline > li { display: grid; grid-template-columns: var(--day-size) minmax(0, 1fr); align-items: start; gap: 10px; }
 
 .journal-tab-day {
   display: grid;
   place-items: center;
-  width: 39px;
-  height: 39px;
-  margin-top: 12px;
+  width: var(--day-size);
+  height: var(--day-size);
+  margin-top: var(--day-offset);
   border: 1px solid var(--edge);
   border-radius: 50%;
   background: var(--raised);

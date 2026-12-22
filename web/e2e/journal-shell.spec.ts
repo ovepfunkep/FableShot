@@ -350,6 +350,58 @@ test('home starts the expanded practice timeline at the newest training and open
   await expect(page.getByRole('heading', { name: 'Практика 01' })).toBeVisible();
 });
 
+
+for (const [width, height] of [[360, 680], [390, 760]]) {
+  test(`Home fits with a running tournament and rescales visible averages at ${width}x${height}`, async ({ page }) => {
+    const entries = Array.from({ length: 14 }, (_, index) => {
+      const date = `2026-01-${String(index + 1).padStart(2, '0')}T11:00:00Z`;
+      const scores = index === 0 ? [10, 10, 10] : index % 2 ? [6, 7, 7] : [7, 7, 7];
+      let practice = emptyPractice();
+      for (const points of scores) practice = appendShot(practice, { code: String(points), points, point: { x: .2, y: 0 } });
+      return { id: `average-${index}`, startedAt: date, practice: completePractice(practice, date) };
+    });
+    await page.addInitScript(({ entries, practice, preferences }) => {
+      const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
+      localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({
+        version: 1, entries: [...entries, { id: 'active-cup', startedAt: new Date().toISOString(), practice }],
+        tournaments: [{ id: 'cup', title: 'Кубок клуба по стрельбе из лука', from: today, to: null,
+          venue: 'Спортивный комплекс', protocol: '', note: '', starts: [{ id: 'qual', category: 'Квалификация',
+            bow: null, status: 'participated', result: '', place: null, participants: null, sessionIds: ['active-cup'] }] }],
+      }));
+      localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+    }, { entries, practice: appendShot(emptyPractice(), { code: '10', points: 10, point: { x: 0, y: 0 } }),
+      preferences: { ...DEFAULT_PREFERENCES, themeMode: width === 360 ? 'dark' : 'light', onboardingSeen: true, animations: false } });
+    await page.setViewportSize({ width, height });
+    await page.goto('./');
+    await expect(page.getByRole('button', { name: /Ближайший турнир.*Кубок клуба.*Продолжить/ })).toBeVisible();
+    const card = page.getByTestId('home-week');
+    await expect(card).toBeInViewport({ ratio: 1 });
+    const blocks = await page.getByTestId('home-screen').locator(':scope > :is(section, button)').evaluateAll(nodes =>
+      nodes.map(node => {
+        const rect = node.getBoundingClientRect();
+        const content = node.closest('.journal-content')!.getBoundingClientRect();
+        return { topClip: content.top - rect.top, bottomClip: rect.bottom - content.bottom };
+      }));
+    expect(blocks).toHaveLength(4);
+    for (const block of blocks) {
+      expect(block.topClip).toBeLessThanOrEqual(1);
+      expect(block.bottomClip).toBeLessThanOrEqual(1);
+    }
+    const viewport = page.getByTestId('home-practice-viewport');
+    const lines = card.locator('line');
+    const spread = async (index: number) => lines.nth(index).evaluate(line =>
+      Math.abs(Number(line.getAttribute('y1')) - Number(line.getAttribute('y2'))));
+    await expect.poll(() => spread(12)).toBeGreaterThan(70);
+    await page.getByTestId('home-screen').screenshot({ path: `../.tools/recent-practice-zoom-${width}.png` });
+    await viewport.evaluate(el => { el.scrollLeft = 0; });
+    await expect.poll(() => spread(1)).toBeLessThan(12);
+    await expect.poll(() => spread(0)).toBeGreaterThan(70);
+    await expect(viewport.getByTestId('home-practice-session').first().locator('strong')).toHaveText('10,0');
+    await viewport.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+    await expect.poll(() => spread(12)).toBeGreaterThan(70);
+  });
+}
+
 test('Home shows the current kit shaft diameter and its missing value', async ({ page }) => {
   const conditions = { ...DEFAULT_CONDITIONS, equipment: {
     id: 'kit', name: 'Основной', bow: { name: 'Баребоу', category: 'barebow' as const },
@@ -680,3 +732,80 @@ test('light home groups dates and averages on a translucent chart', async ({ bro
     } finally { await page.close(); }
   }
 });
+
+for (const kind of ['rank', 'record'] as const) {
+  test(`home ${kind} shows exercise context only after opening details`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-22T10:00:00Z'));
+    const conditions = { ...DEFAULT_CONDITIONS, distanceMeters: 18, targetDiameterMm: 400,
+      targetProfileId: 'wa-indoor-outer-v1', equipment: { id: 'kit', name: 'Комплект',
+        bow: { name: 'Лук', category: 'barebow' }, arrows: { name: 'Стрелы', diameterMm: 6 } } };
+    const recent = { id: 'recent-context', localDate: '2026-12-21', startedAt: '2026-12-21T10:00:00Z',
+      practice: { ...emptyPractice(), savedAt: '2026-12-21T11:00:00Z', nextId: 40, roundRule: { unit: 'arrows', limit: 60 },
+        rounds: [{ id: 1, series: Array.from({ length: 10 }, (_, index) => ({
+          id: index + 2, conditions, plannedCount: 6,
+          shots: Array.from({ length: 6 }, (_, shot) => {
+            const points = index * 6 + shot < 39 ? 9 : 8;
+            return { points, code: String(points), point: { x: (10.5 - points) / 10, y: 0 } };
+          }),
+        })) }] } };
+    const older = { ...recent, id: 'older-context', localDate: '2026-12-20', startedAt: '2026-12-20T10:00:00Z',
+      practice: { ...recent.practice, savedAt: '2026-12-20T11:00:00Z', rounds: recent.practice.rounds.map(round => ({
+        ...round, series: round.series.map(series => ({
+          ...series, shots: series.shots.map(shot => ({ ...shot, points: 7, code: '7', point: { x: .35, y: 0 } })),
+        })),
+      })) } };
+    await page.addInitScript(({ entries, preferences }) => {
+      localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries }));
+      localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+    }, { entries: kind === 'rank' ? [recent] : [older, recent],
+      preferences: { ...DEFAULT_PREFERENCES, onboardingSeen: true, rankCategory: 'female', averageHundredths: false, themeMode: kind === 'rank' ? 'dark' : 'light' } });
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.goto('./');
+    const card = page.getByTestId('home-insight');
+    const details = page.getByTestId('home-insight-detail');
+    await expect(card).toHaveAttribute('data-kind', kind);
+    await expect(card).not.toContainText('18 м');
+    await expect(card).toContainText(kind === 'rank' ? 'До норматива' : 'Рекорд');
+    await expect(card).toContainText(/\d+ оч\./);
+    if (kind === 'rank') {
+      await expect(card).not.toContainText('519/534');
+      await expect(card.locator('.home-insight-rank-score > *')).toHaveText(['15 оч.', '+0,25 к среднему']);
+      await expect(card.locator('.home-insight-measure')).toHaveCount(0);
+      for (const width of [393, 320]) {
+        await page.setViewportSize({ width, height: 852 });
+        const [points, average] = await card.locator('.home-insight-rank-score > *').evaluateAll(nodes =>
+          nodes.map(node => node.getBoundingClientRect()));
+        expect(average.left).toBeGreaterThan(points.right);
+        expect(average.top).toBeLessThan(points.bottom);
+        expect(await card.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }
+    }
+    await card.click();
+    await expect(details).toBeVisible();
+    await expect(details).toContainText('18 м');
+    await expect(details).toContainText(/\d+ стрел/);
+    await expect(details).toContainText(kind === 'rank' ? '519/534' : '519/600');
+    if (kind === 'rank') {
+      await expect(details.locator('.home-insight-rank-score > *')).toHaveText(['15 оч.', '+0,25 к среднему']);
+      for (const width of [320, 393]) {
+        await page.setViewportSize({ width, height: 852 });
+        const [score, points, average] = await details.locator('dl > div:first-child dd, .home-insight-rank-score > *')
+          .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+        expect(points.top).toBeCloseTo(score.top, 0);
+        expect(average.top).toBeGreaterThanOrEqual(points.bottom);
+        expect(average.right).toBeLessThanOrEqual(width);
+      }
+      await page.touchscreen.tap(20, 40);
+      await expect(details).toBeHidden();
+      await card.click();
+      await expect(details).toBeVisible();
+    }
+    const open = details.getByRole('button', { name: 'Открыть тренировку' });
+    const button = await open.boundingBox();
+    const metrics = await details.locator('dl').boundingBox();
+    expect(button!.y - (metrics!.y + metrics!.height)).toBeGreaterThanOrEqual(15);
+    expect(button!.width).toBeCloseTo(metrics!.width, 0);
+    await open.click();
+    await expect(page.getByTestId('report-screen')).toBeVisible();
+  });
+}

@@ -120,7 +120,11 @@ html[data-theme-appearance] #root :is(.condition-chip,.equipment-chip,.technique
 #root .vision-progress-steps span { background: var(--orbit-border); }
 #root .vision-progress-steps span[data-found] { background: var(--accent); }
 #root .vision-menu { background: var(--orbit-overlay); color: var(--ink); }
-#root .vision-count-pill { color: #eef4e9; }
+#root .vision-count-pill { color: #f7f9ff; border: 1px solid #ffffff26; }
+#root .vision-menu { border-radius: var(--sheet-radius) var(--sheet-radius) 0 0; }
+#root :is(.vision-secondary,.vision-segment,.vision-segment button,.vision-frame-select) { border-radius: 999px; }
+#root .vision-round-assignment label:has(:checked) { background: var(--orbit-fill); color: var(--orbit-on); }
+#root .vision-round-assignment input { accent-color: var(--orbit-on); }
 #root .journal-shell { --journal-home-gutter: clamp(12px,4vw,18px); }
 #root .journal-home { gap: 14px; padding-top: 12px; }
 html[data-theme-appearance] #root .journal-home > .journal-home-hero {
@@ -159,7 +163,7 @@ html[data-theme-appearance] #root .journal-home > .journal-home-hero {
   border: 1px solid var(--orbit-border);
   padding: 5px;
 }
-#root .journal-home-training-actions { margin-top: 4px; }
+#root .journal-home-training-actions { margin-top: -1px; }
 html[data-theme-appearance] #root .journal-home .journal-home-mini {
   width: clamp(44px,13vw,52px);
   height: clamp(44px,13vw,52px);
@@ -303,6 +307,7 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
   background: #070e295c;
   backdrop-filter: blur(5px);
 }
+#root .condition-sheet[data-testid="achievement-details"] { background: var(--orbit-overlay); }
 #root .sheet-handle { border-radius: 99px; opacity: .6; }
 #root .choice-picker-trigger { border-radius: var(--control-radius); }
 #root :is(.preference-row,.settings-entry,.journal-tab-history-card,.gallery-picture):active { filter: brightness(.9); }
@@ -360,6 +365,26 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
   #root .journal-home-practice { padding-top: 4px; }
 }
 
+
+/* The tournament adds a fourth Home block. Keep all four readable above navigation on short phones. */
+@media (max-height: 800px) {
+  #root .journal-home[data-has-tournament=true] { gap: 8px; padding-block: 6px 8px; }
+  html[data-theme-appearance] #root .journal-home[data-has-tournament=true] > .journal-home-hero { gap: 6px; }
+  #root .journal-home[data-has-tournament=true] .journal-home-hero h2 { max-width: none; font-size: clamp(24px, 7vw, 32px); }
+  #root .journal-home[data-has-tournament=true] .journal-home-conditions { margin-block: 0; gap: 4px 9px; }
+  #root .journal-home[data-has-tournament=true] .journal-home-insight { padding-block: 10px; }
+  #root .journal-home[data-has-tournament=true] .journal-home-practice { padding-block: 8px; }
+  #root .journal-home[data-has-tournament=true] .journal-timeline-frame > small { margin-bottom: 5px; }
+  #root .journal-home[data-has-tournament=true] .journal-timeline-viewport { --plot-height: clamp(92px, 14vh, 110px); }
+}
+
+@media (max-height: 710px) {
+  #root .journal-home[data-has-tournament=true] { gap: 6px; padding-block: 4px 5px; }
+  #root .journal-home[data-has-tournament=true] .journal-upcoming { padding-block: 5px; }
+  #root .journal-home[data-has-tournament=true] .journal-home-insight { padding-block: 7px; }
+  #root .journal-home[data-has-tournament=true] .home-insight-copy { gap: 3px; }
+  #root .journal-home[data-has-tournament=true] .journal-home-practice { padding-block: 5px; }
+}
 
 /* First launch, preference controls and examples */
 #root .web-onboard-brand { gap: 7px; letter-spacing: -.05em; font-size: 1.28rem; }

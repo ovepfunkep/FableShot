@@ -9,7 +9,6 @@ import { Icon } from './TrainingChrome.tsx';
 import { ProfileAvatar } from './ProfileAvatar.tsx';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { statisticVisible } from './statistics-visibility.ts';
-import { chartScale } from './chart-metrics.ts';
 import { progressConditionKey } from './progress-scoring.ts';
 import { timelineDate } from './progress-timeline.ts';
 import type { DiaryNote } from './diary-notes.ts';
@@ -132,7 +131,10 @@ function HomeConditions({ conditions, onEquipment }: { conditions: Conditions; o
 const briefDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
 const fullDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' });
 
-function PracticeTimelineViewport({ children }: { children: ReactNode }) {
+type PracticeWindow = { first: number; last: number };
+
+function PracticeTimelineViewport({ count, render }: { count: number; render: (visible: PracticeWindow) => ReactNode }) {
+  const [visible, setVisible] = useState<PracticeWindow>({ first: 0, last: count });
   const frame = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -140,12 +142,24 @@ function PracticeTimelineViewport({ children }: { children: ReactNode }) {
     const wrapper = frame.current!;
     const scroll = viewport.current;
     let atNewest = true;
+    let pendingFrame = 0;
     function update() {
       const extent = scroll.scrollWidth - scroll.clientWidth;
       atNewest = extent - scroll.scrollLeft <= 2;
       wrapper.dataset.scrollable = String(extent > 2);
       scroll.tabIndex = extent > 2 ? 0 : -1;
       wrapper.style.setProperty('--position', String(extent > 0 ? Math.max(0, Math.min(1, scroll.scrollLeft / extent)) : 0));
+      // All timeline cells have the same width. A point enters the scale when its center enters the viewport.
+      const cell = scroll.querySelector('.journal-timeline-entry')?.getBoundingClientRect();
+      if (!cell?.width) return;
+      const frame = scroll.getBoundingClientRect();
+      const center = cell.left + cell.width / 2;
+      const first = Math.max(0, Math.min(count - 1, Math.ceil((frame.left - center - .5) / cell.width)));
+      const last = Math.min(count, Math.max(first + 1, Math.floor((frame.right - center + .5) / cell.width) + 1));
+      setVisible(previous => previous.first === first && previous.last === last ? previous : { first, last });
+    }
+    function onScroll() {
+      if (!pendingFrame) pendingFrame = requestAnimationFrame(() => { pendingFrame = 0; update(); });
     }
     const resize = new ResizeObserver(() => {
       if (atNewest) scroll.scrollLeft = scroll.scrollWidth;
@@ -154,18 +168,19 @@ function PracticeTimelineViewport({ children }: { children: ReactNode }) {
     scroll.scrollLeft = scroll.scrollWidth;
     update();
     resize.observe(scroll);
-    scroll.addEventListener('scroll', update, { passive: true });
+    scroll.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      cancelAnimationFrame(pendingFrame);
       resize.disconnect();
-      scroll.removeEventListener('scroll', update);
+      scroll.removeEventListener('scroll', onScroll);
     };
-  }, []);
+  }, [count]);
   return <div className="journal-timeline-frame" ref={frame}>
     <h2>Твоя недавняя практика</h2>
     <small>Средний балл по тренировкам</small>
-    {children ? <div className="journal-timeline-viewport" ref={viewport} role="region" aria-label="Шкала недавних тренировок"
+    {count > 0 ? <div className="journal-timeline-viewport" ref={viewport} role="region" aria-label="Шкала недавних тренировок"
       data-testid="home-practice-viewport">
-      {children}
+      {render(visible)}
     </div> : <p data-testid="home-practice-empty">Пока нет завершённых тренировок со стрелами и известной датой.</p>}
   </div>;
 }
@@ -194,33 +209,47 @@ function PracticeTimeline({ recent, onOpen, tournamentIds }: { recent: readonly 
     const result = summarize(shots);
     return { entry, key: keys.size === 1 ? keys.values().next().value : null, distance, result, count: shots.length };
   });
-  const { lower, upper } = chartScale(points.map(point => point.result.average!), 'average');
-  const heights = points.map(point => 26 + 82 * (upper - point.result.average!) / (upper - lower));
-  const timeline = <ol className="journal-timeline" data-testid="home-practice-horizontal" aria-label="Тренировки от старых к новым">
-    {points.map(({ entry, key, distance, result, count }, index) => {
-      const average = formatAverage(result.average, preferences.averageHundredths);
-      const tournament = tournamentIds.has(entry.id);
-      const description = [distance, 'средний ' + average, showResult && result.points + '/' + result.maximum,
-        showVolume && count + ' стрел'].filter(Boolean).join(', ');
-      return <li key={entry.id} className="journal-timeline-entry" style={{ '--point-y': heights[index] + 'px' } as CSSProperties}>
-        {index > 0 && <svg aria-hidden="true" viewBox="0 0 100 120" preserveAspectRatio="none">
-          <line x1="0" x2="100" y1={heights[index - 1]} y2={heights[index]} vectorEffect="non-scaling-stroke"
-            strokeDasharray={key && key === points[index - 1].key ? undefined : '4 4'} />
-        </svg>}
-        <button type="button" data-testid="home-practice-session" onClick={() => onOpen(entry.id)}
-          data-tournament={tournament || undefined}
-          aria-label={`Открыть ${tournament ? 'турнир' : 'тренировку'}, ${fullDate.format(entry.date)}. ${description}`}>
-          <strong>{average}</strong>
-          <time dateTime={entry.localDate}>{briefDate.format(entry.date).replace(/\.$/u, '')}</time>
-        </button>
-      </li>;
-    })}
-  </ol>;
+  const timeline = ({ first, last }: PracticeWindow) => {
+    const values = points.slice(first, last).map(point => point.result.average!);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const span = Math.max(.2, max - min);
+    const midpoint = (min + max) / 2;
+    const heights = points.map(point => {
+      const position = .5 + (midpoint - point.result.average!) / span;
+      return 27 + 80 * Math.max(0, Math.min(1, position));
+    });
+    return <ol className="journal-timeline" data-testid="home-practice-horizontal" aria-label="Тренировки от старых к новым">
+      {points.map(({ entry, key, distance, result, count }, index) => {
+        const average = formatAverage(result.average, preferences.averageHundredths);
+        const tournament = tournamentIds.has(entry.id);
+        const description = [distance, 'средний ' + average, showResult && result.points + '/' + result.maximum,
+          showVolume && count + ' стрел'].filter(Boolean).join(', ');
+        return <li key={entry.id} className="journal-timeline-entry" style={{ '--point-y': heights[index] / 120 } as CSSProperties}>
+          {index > 0 && <svg aria-hidden="true" viewBox="0 0 100 120" preserveAspectRatio="none">
+            <line x1="0" x2="100" y1={heights[index - 1]} y2={heights[index]} vectorEffect="non-scaling-stroke"
+              strokeDasharray={key && key === points[index - 1].key ? undefined : '4 4'} />
+          </svg>}
+          <button type="button" data-testid="home-practice-session" onClick={() => onOpen(entry.id)}
+            data-tournament={tournament || undefined}
+            aria-label={`Открыть ${tournament ? 'турнир' : 'тренировку'}, ${fullDate.format(entry.date)}. ${description}`}>
+            <strong>{average}</strong>
+            <time dateTime={entry.localDate}>{briefDate.format(entry.date).replace(/\.$/u, '')}</time>
+          </button>
+        </li>;
+      })}
+    </ol>;
+  };
   return <section className="journal-home-card journal-home-practice" data-testid="home-week">
-    <PracticeTimelineViewport key={`${ordered.length}:${ordered.at(-1)?.id}`}>
-      {ordered.length > 0 ? timeline : null}
-    </PracticeTimelineViewport>
+    <PracticeTimelineViewport key={`${ordered.length}:${ordered.at(-1)?.id}`} count={points.length} render={timeline} />
   </section>;
+}
+
+function HomeRankGap({ points, averageGap }: { points: number; averageGap: number | null }) {
+  return <span className="home-insight-rank-score">
+    <b>{points} оч.</b>{' '}
+    {averageGap !== null && <span className="home-insight-rank-average">+{formatAverage(averageGap, true)} к среднему</span>}
+  </span>;
 }
 
 function HomeInsightCard({ recent, notes, today, onOpen, onProgress }: {
@@ -238,23 +267,40 @@ function HomeInsightCard({ recent, notes, today, onOpen, onProgress }: {
   const note = insight.kind === 'note' ? insight : null;
   const change = note?.change;
   const signed = (value: number) => (value > 0 ? '+' : '') + formatAverage(value, preferences.averageHundredths);
-  const title = insight.kind === 'note' ? 'Последнее важное замечание' : 'Следующая вершина';
   return <>
     <button type="button" className="journal-home-card journal-home-insight" data-testid="home-insight" data-kind={insight.kind}
-      onClick={() => note ? setDetail(true) : insight.entryId && onOpen(insight.entryId)}>
+      onClick={() => setDetail(true)}>
       {insight.kind !== 'record' && <span className="home-insight-symbol">{note ? <ImportantNoteIcon active size={24} /> : <Icon name="podium" />}</span>}
       <span className="home-insight-copy">
-        {insight.kind !== 'record' && <small>{title}</small>}
-        <strong>{insight.title}</strong>
-        <span>{insight.kind === 'note' ? insight.note.localDate.split('-').reverse().join('.') : insight.context}</span>
+        {insight.kind === 'rank' ? <span className="home-insight-rank-heading">
+          <strong>{insight.title}</strong>
+          <HomeRankGap points={insight.gap} averageGap={insight.averageGap} />
+        </span> : <>{note && <small>Последнее важное замечание</small>}<strong>{insight.title}</strong></>}
         {change && <span className="home-insight-measure">
           <span>Средний после замечания</span><b data-tone={change.difference > 0 ? 'positive' : 'negative'}>{signed(change.difference)}</b>
         </span>}
         {insight.kind === 'record' && <span className="home-insight-measure"><span><strong>{insight.points}</strong>/{insight.maximum}</span><b data-tone="positive">+{insight.improvement} оч.</b></span>}
-        {insight.kind === 'rank' && <span className="home-insight-measure"><span>Результат / порог: {insight.score}</span><b>{insight.gap} оч.</b></span>}
       </span>
       <Icon name="right" />
     </button>
+    {detail && insight.kind !== 'note' && <BottomSheet title={insight.title} tag="home-insight-detail" onClose={() => setDetail(false)}>
+      <div className="home-insight-summary-sheet">
+        <p className="home-insight-summary-context">{insight.context}</p>
+        <dl className="home-insight-summary-metrics">
+          <div>
+            <dt>{insight.kind === 'rank' ? 'Результат / порог' : 'Результат'}</dt>
+            <dd>{insight.kind === 'rank' ? insight.score : `${insight.points}/${insight.maximum}`}</dd>
+          </div>
+          <div>
+            <dt>{insight.kind === 'rank' ? 'Не хватает' : 'Улучшение'}</dt>
+            <dd>{insight.kind === 'rank'
+              ? <HomeRankGap points={insight.gap} averageGap={insight.averageGap} />
+              : <>+{insight.improvement} оч.</>}</dd>
+          </div>
+        </dl>
+        <button type="button" className="primary home-insight-summary-open" onClick={() => { setDetail(false); onOpen(insight.entryId); }}>Открыть тренировку</button>
+      </div>
+    </BottomSheet>}
     {detail && note && <BottomSheet title="Важное замечание" tag="home-insight-detail" onClose={() => setDetail(false)}>
       <div className="home-insight-detail"><small>{note.note.localDate.split('-').reverse().join('.')}</small>
         <p>{note.note.body.trim() || note.title}</p>
@@ -380,7 +426,7 @@ export function JournalHome({ active, paused, recent, notes, conditions, needsEq
   }, []);
   const tournament = upcomingTournament(tournaments, today, activeId);
 
-  return <div className="journal-home" data-testid="home-screen">
+  return <div className="journal-home" data-testid="home-screen" data-has-tournament={!!tournament}>
     <section className="journal-home-hero" data-active={active} data-testid="home-hero">
       {orbitRibbon}
       <p className="journal-home-eyebrow" hidden>{active ? 'В процессе' : 'Время для себя'}</p>
@@ -397,8 +443,7 @@ export function JournalHome({ active, paused, recent, notes, conditions, needsEq
     </section>
     {tournament && <button type="button" className="journal-home-card journal-upcoming" onClick={() => onTournament(tournament)}>
       <Icon name="trophy" />
-      <span><small>Ближайший турнир</small><strong>{tournamentTitle(tournament.item)}</strong>
-        <small>{[tournament.item.from.split('-').reverse().join('.'), tournament.item.venue].filter(Boolean).join(' · ')}</small></span>
+      <span><small>Ближайший турнир</small><strong>{tournamentTitle(tournament.item)}</strong></span>
       <b>{tournament.days ? <>{tournament.days}<small>{new Intl.PluralRules('ru').select(tournament.days) === 'one' ? 'день' :
         new Intl.PluralRules('ru').select(tournament.days) === 'few' ? 'дня' : 'дней'}</small></> : tournament.canContinue ? 'Продолжить' : 'Начать'}</b>
     </button>}

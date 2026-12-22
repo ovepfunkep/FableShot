@@ -41,7 +41,7 @@ test('the first completed barebow series awards a rank-pace group and keeps its 
   await expect(moment.getByText('1 из 2')).toBeVisible();
   await expect(moment.getByRole('heading', { name: 'Норматив', exact: true })).toBeVisible();
   const lowerTier = page.getByTestId('achievement-details').getByRole('list').getByText('Мастер короткого метра', { exact: true });
-  await moment.getByRole('button', { name: 'Посмотреть достижение и ещё 5 уровней' }).click();
+  await moment.getByRole('button', { name: 'Коротко, на мировом', exact: true }).click();
   const leading = page.getByRole('dialog', { name: 'Коротко, на мировом' });
   await expect(lowerTier).toHaveCount(0);
   await leading.getByRole('button', { name: 'Ещё уровни · 5' }).click();
@@ -61,7 +61,7 @@ test('the first completed barebow series awards a rank-pace group and keeps its 
   await achievements.getByRole('button', { name: /Получено достижений:/ }).click();
   const details = page.getByRole('dialog', { name: 'Достижения тренировки' });
   const mythic = details.locator('.achievement-tier[data-rarity="Mythic"]').filter({ hasText: 'Коротко, на мировом' });
-  await details.getByRole('button', { name: 'Посмотреть достижение и ещё 5 уровней' }).click();
+  await details.getByRole('button', { name: 'Коротко, на мировом', exact: true }).click();
   const tier = page.getByRole('dialog', { name: 'Коротко, на мировом' });
   await tier.getByRole('button', { name: 'Ещё уровни · 5' }).click();
   const legendary = tier.locator('.achievement-tier[data-rarity="Legendary"]').filter({ hasText: 'Мастер короткого метра' });
@@ -103,8 +103,9 @@ test('profile and gallery use compact stacks and keep the locked mystery secret'
   const one = profile.getByRole('button', { name: /Ноль целых, сто процентов серьёзно/ });
   const many = profile.getByRole('button', { name: 'Продолжение следует', exact: true });
   expect((await one.boundingBox())?.height).toBe((await many.boundingBox())?.height);
-  const expand = profile.getByRole('button', { name: 'Посмотреть достижение и ещё 2 уровней' });
-  await expand.click();
+  await expect(many).toContainText('+2');
+  await expect(many.locator('.achievement-medal')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await many.click();
   const leader = page.getByTestId('achievement-details');
   await leader.getByRole('button', { name: 'Ещё уровни · 2' }).click();
   await expect(leader.getByRole('button', { name: 'Начало пути', exact: true })).toBeVisible();
@@ -126,10 +127,15 @@ test('profile and gallery use compact stacks and keep the locked mystery secret'
   await expect(gallery).not.toContainText('Охотник за пикселями');
   await expect(gallery).not.toContainText('Краткосрочная память');
   const group = gallery.getByTestId('achievement-START09');
-  await group.getByRole('button', { name: 'Посмотреть достижение и ещё 2 уровней' }).click();
+  await group.getByRole('button', { name: 'Продолжение следует', exact: true }).click();
   await page.getByTestId('achievement-details').getByRole('button', { name: 'Ещё уровни · 2' }).click();
   await page.getByTestId('achievement-details').getByRole('button', { name: 'Начало пути', exact: true }).click();
-  await expect(page.getByTestId('achievement-details').getByTestId('achievement-detail-START01')).toBeVisible();
+  await expect(leader.getByTestId('achievement-detail-START01')).toBeVisible();
+  await expect(leader.getByRole('button', { name: 'Закрыть' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(leader.getByTestId('achievement-detail-START09')).toBeVisible();
+  await page.touchscreen.tap(10, 20);
+  await expect(leader).toBeHidden();
 });
 
 test('deleting and restoring achievement evidence updates its status without a second award', async ({ page }) => {

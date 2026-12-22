@@ -53,7 +53,10 @@ export function ExerciseThresholdTable(props: ThresholdTableProps) {
   const state = (threshold: RankThreshold) => threshold.label === pace?.label ? 'reached'
     : threshold.label === next?.label ? 'next' : undefined;
   return <>
-    <div className="exercise-rank__table-wrap">
+    <div className="exercise-rank__table-wrap" onScroll={event => {
+      const wrap = event.currentTarget;
+      wrap.toggleAttribute('data-rank-scrolled', wrap.scrollLeft > 0);
+    }}>
       <table className="exercise-rank__table" aria-label={trainingPace ? `Пороги за стрелу · сетка на ${exercise.arrows} стрел` : `Пороги нормативов за ${exercise.arrows} стрел`}
         style={exercise.thresholds.length > 6 ? { minWidth: `${5 + exercise.thresholds.length * 2}rem` } : undefined}>
         <thead><tr>

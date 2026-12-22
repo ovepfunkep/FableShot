@@ -9,3 +9,6 @@
 .best-series-values dd { margin: 4px 0 0; font-size: clamp(1rem, 5vw, 1.25rem); font-weight: 750; }
 .best-series-values small { font-weight: 500; }
 .best-series-values div:last-child dd { color: var(--accent); }
+
+/* Use the entire space between the series controls and the fixed bottom actions. */
+.series-photo-stage { flex: 1 1 0; min-height: 0; min-width: 0; container-type: size; display: grid; place-items: center; padding: 8px 0; }
