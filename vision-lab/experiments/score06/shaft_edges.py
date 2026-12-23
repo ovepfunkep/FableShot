@@ -19,6 +19,7 @@ class Trace:
     uncertain: bool
     shadow: bool = False  # contact recovered from low-contrast samples
     slender_core: bool = False
+    backstop: bool = False
 
 
 def shared_axis(a, b):
@@ -133,7 +134,39 @@ def _pairs(segments, unit):
         yield Trace(a, (b-a) / math.dist(a, b), b, width, base, int(support), False)
 
 
-def _faint_contacts(image, matrix, unit):
+def _backstop_miss(image, unit, trace):
+    """A clipped shaft ending in a textured butt beyond the white paper."""
+    axis = trace.axis
+    normal = axis[::-1]*[1, -1]
+    length = math.dist(trace.origin, trace.tip)
+    if (trace.support < 75 or length < 85*unit or trace.support*unit < .7*length or
+            not 2.5*unit < trace.width < 4.7*unit or trace.base < 1.25*trace.width or
+            np.minimum(trace.origin, image.shape[1::-1]-trace.origin).min() > 6*unit):
+        return False
+    # Unlike a stripe in the foam, a shaft hides the texture continuously
+    # between both measured edges. Require the texture to resume at its end.
+    t = np.arange(-80, 18)
+    radius = trace.width + t*unit*(trace.width-trace.base)/length
+    path = trace.tip + t[:, None]*unit*axis
+    grid = path[:, None] + radius[:, None, None]*np.array([-1.5, -.6, 0, .6, 1.5])[:, None]*normal
+    if np.any(grid < 0) or np.any(grid >= image.shape[1::-1]):
+        return False
+    light = cv.remap(image, grid.astype('f'), None, cv.INTER_LINEAR).max(axis=2).astype(float)
+    core = light[:, 1:4]
+    sides = light[:70, ::4]
+    if (np.max(core[:70]) > 90 or np.mean(abs(np.diff(core[:70], axis=0)) < 10) < .96 or
+            np.min(np.std(sides, axis=0)) < 15 or
+            np.min(np.mean(sides-core[:70, 1:2] > 10, axis=0)) < .5 or
+            np.median(core[88:])-np.median(core[63:78]) < 15):
+        return False
+    # Confirm that this axis leads back onto the white margin of the face.
+    paper = trace.tip + unit*(np.arange(20, 85, 4)[:, None, None]*axis +
+                              np.array([-6, 0, 6])[:, None]*normal)
+    return np.count_nonzero(cv.remap(image, paper.astype('f'), None, cv.INTER_LINEAR)
+                            .min(axis=(1, 2)) > 130) >= 6
+
+
+def _faint_contacts(image, matrix, unit, *, inspect=False):
     """Check short clipped and strongly tapered shafts with weak edges.
 
     Boost contrast for the Hough votes only. Validate on the original BGR
@@ -148,6 +181,13 @@ def _faint_contacts(image, matrix, unit):
     clipped = (margin < 2*unit) & (length < 60*unit) & (support >= 28)
     tapered = (base > 1.25*width) & (support >= 30)
     xy = cv.perspectiveTransform(tips[:, None].copy(), matrix)[:, 0]
+    if inspect:
+        outer = np.linalg.norm(xy, axis=1)
+        for k in np.flatnonzero((outer > 1.1) & (outer <= 1.3) & (support >= 75))[:64]:
+            trace = Trace(start[k], (tips[k]-start[k])/length[k], tips[k], width[k], base[k],
+                          int(support[k]), True, backstop=True)
+            if _backstop_miss(image, unit, trace):
+                yield trace
     valid = (clipped | tapered) & (support*unit >= .45*length) & (np.linalg.norm(xy, axis=1) < 1.08)
     pick = np.flatnonzero(valid)[:512]
     if not len(pick):
@@ -188,13 +228,26 @@ def _faint_contacts(image, matrix, unit):
     ok = ((bright > 140) & (jump > .45) & (dark < 150) & (stable > .8) &
           (cover > .80) & (loss > .45) & (score > 2.65))
     ok |= clipped[:, None] & (dark < 50) & (jump > .75) & (cover > .53) & (stable > .9) & (loss > .4)
+    # Black ink cannot produce a bright end. Require a long measured
+    # taper, a darker puncture, then uniform ink across the whole tip.
+    ink = (tapered[pick] & (support[pick] >= 60) &
+           (abs(np.linalg.norm(xy[pick], axis=1)*200 - 140) < 20))
+    if ink.any():
+        section = samples[ink, :, ::2].max(axis=3)
+        flat = ((section.min(axis=2) > 32) & (section.max(axis=2) < 105) &
+                (np.ptp(section, axis=2) < 25))
+        ok[ink] |= ((dark[ink] < 45) & (stable[ink] > .9) & (cover[ink] > .2) &
+                    (jump[ink] > .4) & (mean(value[ink], -2, 0) < 18) &
+                    (mean(flat, 3, 12) >= .8))
     # Require exposed paper outside at least one edge. Otherwise a gap
     # between two dark shafts can itself look like a bright cylinder.
     outside = samples[:, :, ::8].max(axis=(2, 3))
     exposed = mean(outside - value > 15, -31, -4)
     score[(~ok) | (exposed < .35)] = 0
     best = score.max(axis=1)
-    for k in np.argsort(-best, kind='stable')[:50]:
+    # The input is already capped at 512 pairs. Let the caller merge
+    # repeated fits before discarding distinct, weaker contacts.
+    for k in np.argsort(-best, kind='stable'):
         if not best[k]:
             break
         end = indices[score[k].argmax()]
@@ -772,7 +825,7 @@ def refine_traces(image, matrix, unit, traces, dark_count, *, inspect=False):
                    for q in chosen):
             trace.uncertain = True
             chosen.append(rear)
-    for trace in _faint_contacts(image, matrix, unit):
+    for trace in _faint_contacts(image, matrix, unit, inspect=inspect):
         # A feather can imitate a bright contact at the other end. Resolve
         # direction by measured taper only if the opposing fit had one side.
         conflicts = [q for q in chosen if _same_line(trace, q) or _shared_tip(trace, q)]
@@ -783,7 +836,8 @@ def refine_traces(image, matrix, unit, traces, dark_count, *, inspect=False):
             chosen = [q for q in chosen if q is not conflicts[0]]
             chosen.append(trace)
     for trace in chosen:
-        _broken_core(image, trace)
+        if not trace.backstop:
+            _broken_core(image, trace)
     for trace in partial or ():
         if (_from_black(image, matrix, unit, trace) and
                 not any(_same_line(trace, q) or math.dist(trace.tip, q.tip) < 10*unit for q in chosen)):

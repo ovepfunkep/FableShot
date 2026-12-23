@@ -11,6 +11,20 @@ bool duplicateFit(const Trace &a, const Trace &b) {
     return true;
 }
 
+bool joinedTips(const Image &im, double unit, const Trace &a, const Trace &b) {
+    if (a.axis.dot(b.axis) < .99 || distance(a.tip, b.tip) > 1.5 * (a.width + b.width)) return false;
+    auto strip = scan(im, 16, 9, [&](int i, int j) {
+        Point left = a.tip - i * unit * a.axis, right = b.tip - i * unit * b.axis;
+        return left + (.25 + .0625 * j) * (right - left);
+    }, 16);
+    if (strip.empty()) return false;
+    for (int i = 0; i < 4; ++i)
+        if (*std::max_element(strip[i], strip[i] + 9) >= 55) return false;
+    for (int i = 10; i < 16; ++i)
+        if (*std::max_element(strip[i], strip[i] + 9) <= 100) return false;
+    return true;
+}
+
 bool vane(const Image &im, double unit, const Trace &a, const Trace &b) {
     if (!a.uncertain || 2 * a.support >= b.support || a.axis.dot(b.axis) < .97 ||
         distance(b.tip, b.origin) < 110 * unit || distance(a.origin, b.origin) > 16 * unit)
@@ -155,7 +169,8 @@ std::optional<Segment> alongside(const Image &im, const Matrix &h, double unit, 
     auto core = coreLight(values, 1);
     int end = -1;
     double best = -1000;
-    for (int i = 13; i < 62; ++i) {
+    // Keep 55 mm of measured body behind each possible contact.
+    for (int i = 13; i + 55 < int(core.size()); ++i) {
         double before = mid(core, i - 10, i - 2), after = mid(core, i + 2, i + 14),
                step = core[i - 2] - core[i + 2];
         double score = before - after + .3 * step - .8 * std::abs(i - 35);
@@ -194,6 +209,70 @@ std::optional<Segment> alongside(const Image &im, const Matrix &h, double unit, 
     return Segment{path(end), path(end + 40)};
 }
 
+std::optional<Segment> overlaidNeighbour(const Image &im, double unit, const Trace &t, Point n, double radius) {
+    int length = std::min(400, int(distance(t.tip, t.origin) / unit));
+    if (length < 140 || t.base < 3 * t.width) return {};
+    auto point = [&](int i, int j) { return t.tip - i * unit * t.axis + j * radius * unit * .25 * n; };
+    auto strip = scan(im, length, 21, point, 0, 255);
+    Values edge(length);
+    for (int i = 0; i < length; ++i)
+        for (int j = 0; j <= 20; ++j)
+            if (strip(i, j) > 105) {
+                edge[i] = j;
+                break;
+            }
+    // Measure a sustained step in silhouette width in quarter radii.
+    // The second core must also be separated by a visible seam.
+    for (int k = 30; k + 110 <= length; ++k) {
+        if (edge[k-1] < 3 || edge[k-1] > 6 || edge[k] < edge[k-1] + 4 || edge[k] > 13) continue;
+        if (!inside(im, point(k - 30, 0)) || !inside(im, point(k - 30, 20)) ||
+            !inside(im, point(k + 109, 0)) || !inside(im, point(k + 109, 20))) continue;
+        int width = cvRound(mid(edge, k, k + 12));
+        if (width < 9 || width > 13) continue;
+        int before = 0, after = 0, seam = 0;
+        for (int i = k - 30; i < k; ++i) before += std::abs(edge[i] - (width - 5)) <= 2;
+        for (int i = k; i < k + 50; ++i) after += std::abs(edge[i] - width) <= 2;
+        if (before < 24 || after < 45) continue;
+        for (int i = k + 30; i < k + 110; ++i) {
+            int ridge = *std::max_element(strip[i] + 2, strip[i] + 6);
+            int cores = std::max(strip(i, 0), strip(i, 7));
+            seam += ridge - cores > 10 && cores < 70;
+        }
+        if (seam >= 20) return Segment{point(k + cvRound(radius), width - 4), point(k + 60, width - 4)};
+    }
+    return {};
+}
+
+std::optional<Segment> clippedNeighbour(const Image &im, double unit, const Trace &t, Point n, double radius) {
+    if (std::min({t.origin.x, t.origin.y, im.cols - t.origin.x, im.rows - t.origin.y}) > unit) return {};
+    double gap = t.base + radius * unit;
+    auto point = [&](int i, int j) {
+        constexpr double offsets[] = {0, .45, .55, .65, .85, 1, 1.15, 1.65};
+        return t.origin + i * unit * t.axis + offsets[j] * gap * n;
+    };
+    auto strip = scan(im, 78, 8, point, 0, 255);
+    auto exposed = [&](int i) { return std::min({strip(i, 4), strip(i, 5), strip(i, 6)}); };
+    int end = 8;
+    while (end <= 65 && exposed(end) <= 135) ++end;
+    if (end < 34 || end > 65 || distance(t.origin, t.tip) < (end + 15) * unit) return {};
+    // Both sides of the sampled band must be on the sensor, including
+    // the paper beyond the end. Padding must not simulate an impact.
+    for (int i : {8, end + 10})
+        for (int j : {0, 7})
+            if (!inside(im, point(i, j))) return {};
+    for (int i = end + 1; i <= end + 10; ++i)
+        if (exposed(i) < 115) return {};
+    int seam = 0, flank = 0;
+    for (int i = 8; i < end - 2; ++i) {
+        if (std::max({strip(i, 4), strip(i, 5), strip(i, 6)}) > 70) return {};
+        int ridge = std::max({strip(i, 1), strip(i, 2), strip(i, 3)});
+        seam += ridge - std::max(strip(i, 0), strip(i, 5)) > 12;
+        flank += strip(i, 7) - strip(i, 5) > 15;
+    }
+    if (std::min(seam, flank) < .6 * (end - 10)) return {};
+    return Segment{point(end - cvRound(radius), 5), point(8, 5)};
+}
+
 Points neighbours(const Image &im, const Matrix &h, double unit, const Traces &traces, Cancel cancelled) {
     if (unit < 1.5) return {};
     Traces shafts;
@@ -227,7 +306,12 @@ Points neighbours(const Image &im, const Matrix &h, double unit, const Traces &t
         check(cancelled);
         const auto &t = shafts[i];
         for (size_t j = 0; j < i; ++j) measured(betweenShafts(im, unit, t, shafts[j], radius));
-        for (int sign : {-1, 1}) measured(alongside(im, h, unit, t, sign * across(t.axis), radius, slope));
+        for (int sign : {-1, 1}) {
+            Point n = sign * across(t.axis);
+            measured(overlaidNeighbour(im, unit, t, n, radius));
+            measured(clippedNeighbour(im, unit, t, n, radius));
+            measured(alongside(im, h, unit, t, n, radius, slope));
+        }
     }
     return result;
 }

@@ -40,6 +40,17 @@ class ShaftPrintTest(unittest.TestCase):
         self.assertLess(math.dist(pt, [270, 450]), 6)
         self.assertIsNone(_through_black(image[:, :250].copy(), matrix, 2, trace))
 
+    def test_puncture_before_blue_is_distinct_from_the_colour_transition(self):
+        image, matrix = printed_face()
+        trace = Trace(np.array([30., 450.]), np.array([1., 0.]), np.array([130., 450.]),
+                      6, 8, 90, True)
+        cv.line(image, (30, 450), (196, 450), (16, 16, 16), 11)
+        boundary = _through_black(image, matrix, 2, trace)
+        cv.circle(image, (196, 450), 5, (2, 2, 2), -1)
+        contact = _through_black(image, matrix, 2, trace)
+        self.assertLess(contact[0], boundary[0])
+        self.assertLess(math.dist(contact, (196, 450)), 6)
+
     def test_reverse_fit_needs_evidence_past_the_suspected_nock(self):
         image, matrix = printed_face()
         marks = [proposal(matrix, [650, 450], '')]

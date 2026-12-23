@@ -3,11 +3,24 @@ import unittest
 import cv2 as cv
 import numpy as np
 
-from ring_registration import register_alternate, register_outer_rings, register_rings
+from geometry import check_rings
+from ring_registration import refine_projection, register_alternate, register_outer_rings, register_rings
 from test_geometry import printed_face
 
 
 class RegisterRings(unittest.TestCase):
+    def test_projection_refinement_must_recover_visible_arcs(self):
+        image, truth = printed_face()
+        aligned = refine_projection(image, truth)
+        np.testing.assert_array_equal(aligned, truth)
+        # A projective skew hides part of the outer colour transitions.
+        skew = np.array([[1., 0, 0], [0, 1., 0], [.13, 0, 1.]]) @ truth
+        before = check_rings(image, skew)
+        after = check_rings(image, refine_projection(image, skew))
+        self.assertGreater(after['samples'], before['samples'])
+        self.assertLess(after['medianMM'], before['medianMM'])
+        self.assertLess(after['p95MM'], before['p95MM'])
+
     def test_alternate_distinguishes_spot_from_full_and_cropped_face(self):
         image, _ = printed_face()
         matrix, spot = register_alternate(cv.resize(image, (190, 340)))

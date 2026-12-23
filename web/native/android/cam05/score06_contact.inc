@@ -103,6 +103,14 @@ std::optional<Point> refinedContact(const Image &im, const Trace &t, double unit
         121);
     if (light.empty()) return {};
     auto core = coreLight(light, 3), left = column(light, 0), right = column(light, 6);
+    // The core disappears into a deep tear before the far lip.
+    if (high(core, 84, 101) <= 6 && mid(core, 32, 56) > 15 && mid(core, 114, 121) > 85) {
+        int k = 84;
+        while (k && core[k - 1] <= 6) --k;
+        Values side;
+        for (int j = k; j < k + 8; ++j) side.push_back(std::min(left[j], right[j]));
+        if (k >= 72 && median(side) < 60) return t.tip + ((k - 96) / 8.) * t.width * t.axis;
+    }
     // A tear shows irregular backing beyond the last dark rim.
     for (int k = 32; k <= 72; ++k) {
         if (core[k] >= 12 || core[k + 1] < 12 || mid(core, k - 6, k + 1) >= 12 ||
@@ -177,6 +185,17 @@ std::optional<Point> throughBlack(const Image &im, const Matrix &h, double unit,
             best = quality;
             end = continuity > .65 && jump >= 25 ? i - cvRound(t.width / unit) : 0;
         }
+    }
+    // A puncture separated from the blue band by exposed black ink
+    // precedes the large intensity jump at the printed boundary.
+    if (end >= 14 && std::abs(radialDistance(h, path(end)) - 120) < 10) {
+        Values light;
+        for (auto c : core) light.push_back(maxChannel(c));
+        int hole = int(std::min_element(light.begin() + end - 10, light.begin() + end) - light.begin());
+        double ink = mid(light, hole + 2, hole + 6);
+        if (light[hole] < 12 && mid(light, hole - 4, hole) > light[hole] + 6 &&
+            ink > 22 && ink < 85 && low(light, end + 5, end + 10) > 120)
+            end = hole;
     }
     if (end > 0) return path(end);
     return {};

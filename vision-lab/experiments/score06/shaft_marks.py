@@ -478,7 +478,7 @@ def shaft_marks(image, matrix, *, patterned=False, inspect=False, spot=False, ma
             if not mark['score']:
                 # Only a measured contact just outside the rim can be a miss.
                 # Never infer one from a missing shaft or the requested count.
-                if math.hypot(*mark['xy']) > 207 and (
+                if not trace.backstop and math.hypot(*mark['xy']) > 207 and (
                         point is not trace.tip or not usable(trace, pt, image, unit*scale)):
                     continue
                 uncertain = True

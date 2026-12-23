@@ -26,6 +26,21 @@ def _light(image, grid):
                     borderMode=cv.BORDER_CONSTANT, borderValue=(255, 255, 255)).max(axis=2)
 
 
+def joined_tips(image, unit, trace, other):
+    """Two distinct shafts can end in a single dark patch with no visible separation."""
+    if (trace.axis @ other.axis < .99 or
+            math.dist(trace.tip, other.tip) > 1.5*(trace.width + other.width)):
+        return False
+    along = np.arange(16)[:, None]*unit
+    left = trace.tip - along*trace.axis
+    right = other.tip - along*other.axis
+    grid = left[:, None] + np.linspace(.25, .75, 9)[:, None]*(right-left)[:, None]
+    if np.any(grid < 0) or np.any(grid >= image.shape[1::-1]):
+        return False
+    light = _light(image, grid).max(axis=1)
+    return light[:4].max() < 55 and light[10:].min() > 100
+
+
 def is_vane(image, unit, short, long):
     """A short taper next to a bright nock may be one side of the fletching."""
     if (not short.uncertain or 2*short.support >= long.support or
@@ -146,7 +161,9 @@ def _alongside(image, matrix, unit, trace, normal, radius, slope):
     core = np.median(values[:, :3], axis=1)
     # Choose the last uninterrupted dark run ending on paper. An isolated
     # dark spot on the far side of the contact must not extend the shaft.
-    j = np.arange(13, 62)
+    # A crossing can hide a contact well behind the forward shaft.
+    # Use the entire measured strip that leaves 55 mm to verify the body.
+    j = np.arange(13, len(core)-55)
     before = np.median(core[j[:, None]+np.arange(-10, -2)], axis=1)
     after = np.median(core[j[:, None]+np.arange(2, 14)], axis=1)
     step = core[j-2]-core[j+2]
@@ -176,6 +193,66 @@ def _alongside(image, matrix, unit, trace, normal, radius, slope):
     return path[end], path[end+40]
 
 
+def _overlaid_neighbour(image, unit, trace, normal, radius):
+    """A second shaft can emerge halfway along an apparently wide taper."""
+    length = min(400, int(math.dist(trace.tip, trace.origin)/unit))
+    if length < 140 or trace.base < 3*trace.width:
+        return None
+    line = trace.tip - np.arange(length)[:, None]*unit*trace.axis
+    # Measure the silhouette in quarter radii. One cylinder widens
+    # gradually. Two overlapping cylinders can produce a sustained step.
+    grid = line[:, None] + np.arange(21)[:, None]*radius*unit*.25*normal
+    strip = _light(image, grid).astype(float)
+    edge = (strip > 105).argmax(axis=1)
+    steps = np.flatnonzero((edge[:-1] >= 3) & (edge[:-1] <= 6) &
+                           (edge[1:] >= edge[:-1]+4) & (edge[1:] <= 13))+1
+    for k in steps:
+        if k < 30 or k+110 > length:
+            continue
+        if np.any(grid[k-30:k+110] < 0) or np.any(grid[k-30:k+110] >= image.shape[1::-1]):
+            continue
+        width = round(np.median(edge[k:k+12]))
+        if (width < 9 or width > 13 or np.sum(abs(edge[k-30:k]-(width-5)) <= 2) < 24 or
+                np.sum(abs(edge[k:k+50]-width) <= 2) < 45):
+            continue
+        # A hole or dark print can also extend the silhouette. Require
+        # a seam separating two dark cores farther towards the camera.
+        body = strip[k+30:k+110]
+        ridge = body[:, 2:6].max(axis=1) - body[:, [0, 7]].max(axis=1)
+        if np.sum((ridge > 10) & (body[:, [0, 7]].max(axis=1) < 70)) < 20:
+            continue
+        return grid[k+round(radius), width-4], grid[k+60, width-4]
+    return None
+
+
+def _clipped_neighbour(image, unit, trace, normal, radius):
+    """Look beside a shaft entering at the frame edge for a shorter parallel one."""
+    if np.minimum(trace.origin, image.shape[1::-1]-trace.origin).min() > unit:
+        return None
+    # At the border the two cylinders nearly touch. Check the narrow seam,
+    # the outer edge, and the exposed paper beyond the shorter cylinder.
+    line = trace.origin + np.arange(78)[:, None]*unit*trace.axis
+    gap = trace.base + radius*unit
+    offsets = np.array([0, .45, .55, .65, .85, 1, 1.15, 1.65])
+    grid = line[:, None] + offsets[:, None]*gap*normal
+    strip = _light(image, grid).astype(float)
+    core = strip[:, 4:7]
+    bright = np.flatnonzero(core[8:].min(axis=1) > 135)
+    if not len(bright):
+        return None
+    end = bright[0]+8
+    if not 34 <= end <= 65 or math.dist(trace.origin, trace.tip) < (end+15)*unit:
+        return None
+    if (np.any(grid[8:end+11] < 0) or np.any(grid[8:end+11] >= image.shape[1::-1]) or
+            core[8:end-2].max() > 70 or core[end+1:end+11].min() < 115):
+        return None
+    body = strip[8:end-2]
+    seam = body[:, 1:4].max(axis=1) - body[:, [0, 5]].max(axis=1)
+    if np.mean(seam > 12) < .6 or np.mean(body[:, 7]-body[:, 5] > 15) < .6:
+        return None
+    return grid[end-round(radius), 5], grid[8, 5]
+
+
 def neighbours(image, matrix, unit, traces):
     # Estimate the projected radius and taper from other shafts in the
     # same frame. There is no assumed number of impacts.
@@ -202,6 +279,12 @@ def neighbours(image, matrix, unit, traces):
                 yield pair[0]
         for sign in (-1, 1):
             normal = t.axis[::-1]*[sign, -sign]
+            pair = _overlaid_neighbour(image, unit, t, normal, radius)
+            if measured(pair):
+                yield pair[0]
+            pair = _clipped_neighbour(image, unit, t, normal, radius)
+            if measured(pair):
+                yield pair[0]
             pair = _alongside(image, matrix, unit, t, normal, radius, slope)
             if measured(pair):
                 yield pair[0]

@@ -82,6 +82,10 @@ def recognize(image, arc, *, tone=True, rings=False, shafts_only=False, inspect_
                 matrix = matrices[len(matrices)//2]
             registration = ('triple' if matrices and len(matrices) == 3 else 'six' if spot == 120
                             else 'spot' if spot else 'alternate_rings')
+        if inspect_shafts and not spot and matrix is not None:
+            from ring_registration import refine_projection
+            matrix = refine_projection(balanced, matrix)
+            matrices = [matrix]
         marks = None
         if matrix is not None and (shafts_only or torn_print(balanced, matrix)):
             registered = perf_counter()

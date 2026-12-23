@@ -406,10 +406,68 @@ Traces edgeTraces(const Image &im, const Matrix &h, double unit, const Segments 
     return chosen;
 }
 
-Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cancelled) {
+bool backstopMiss(const Image &im, double unit, const Trace &t) {
+    double length = distance(t.origin, t.tip);
+    if (t.support < 75 || length < 85 * unit || t.support * unit < .7 * length ||
+        t.width <= 2.5 * unit || t.width >= 4.7 * unit || t.base < 1.25 * t.width ||
+        std::min({t.origin.x, t.origin.y, im.cols - t.origin.x, im.rows - t.origin.y}) > 6 * unit)
+        return false;
+    // Both textured flanks must surround a smooth core. The butt texture
+    // resumes beyond the tip, followed by the white paper margin.
+    Point n = across(t.axis);
+    auto light = scan(im, 98, 5, [&](int i, int j) {
+        constexpr double offsets[] = {-1.5, -.6, 0, .6, 1.5};
+        double d = (i - 80) * unit, r = t.width + d * (t.width - t.base) / length;
+        return t.tip + d * t.axis + r * offsets[j] * n;
+    }, 98);
+    if (light.empty()) return false;
+    int stable = 0;
+    Values before, after;
+    for (int i = 0; i < 98; ++i)
+        for (int j = 1; j <= 3; ++j) {
+            if (i < 70 && light(i, j) > 90) return false;
+            if (i > 0 && i < 70) stable += std::abs(light(i, j) - light(i - 1, j)) < 10;
+            if (i >= 63 && i < 78) before.push_back(light(i, j));
+            if (i >= 88) after.push_back(light(i, j));
+        }
+    if (stable < .96 * 69 * 3 || median(after) - median(before) < 15) return false;
+    for (int j : {0, 4}) {
+        int contrast = 0;
+        for (int i = 0; i < 70; ++i) contrast += light(i, j) - light(i, 2) > 10;
+        if (contrast < 35 || deviation(column(light, j), 0, 70) < 15) return false;
+    }
+    auto paper = sample(im, 17, 3, [&](int i, int j) {
+        return t.tip + unit * ((20 + i * 4) * t.axis + (j - 1) * 6 * n);
+    }, cv::BORDER_CONSTANT);
+    int white = 0;
+    for (int i = 0; i < 17; ++i) {
+        bool clear = true;
+        for (int j = 0; j < 3; ++j)
+            for (int k = 0; k < 3; ++k) clear &= paper(i, j)[k] > 130;
+        white += clear;
+    }
+    return white >= 6;
+}
+
+Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cancelled, bool full) {
     Image boosted;
     cv::convertScaleAbs(im, boosted, 3);
     auto pairs = tapers(sides(boosted, unit, true, cancelled), unit, true, cancelled);
+    Traces out;
+    if (full) {
+        int tested = 0;
+        for (auto &t : pairs) {
+            if (t.support < 75 || tested >= 64) break;
+            double r = cv::norm(project(h, t.tip));
+            if (r <= 1.1 || r > 1.3) continue;
+            check(cancelled);
+            ++tested;
+            if (backstopMiss(im, unit, t)) {
+                t.uncertain = t.backstop = true;
+                out.push_back(t);
+            }
+        }
+    }
     struct Response { double score, length; Trace trace; };
     std::vector<Response> found;
     int count = 0;
@@ -418,8 +476,9 @@ Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cance
         Point a = t.origin, u = t.axis, v = -normal(u);
         double length = distance(a, t.tip), margin = std::min({a.x, a.y, im.cols - a.x, im.rows - a.y});
         bool clipped = margin < 2 * unit && length < 60 * unit && t.support >= 28;
-        if ((!clipped && !(t.base > 1.25 * t.width && t.support >= 30)) || t.support * unit < .45 * length ||
-            cv::norm(project(h, t.tip)) >= 1.08)
+        double radial = cv::norm(project(h, t.tip));
+        bool tapered = t.base > 1.25 * t.width && t.support >= 30;
+        if ((!clipped && !tapered) || t.support * unit < .45 * length || radial >= 1.08)
             continue;
         if (++count > 512) break;
         auto radius = [&](int i) { return t.width + (i - 46) * unit * ((t.width - t.base) / length); };
@@ -428,6 +487,8 @@ Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cance
             return t.tip + (i - 46) * unit * u + radius(i) * offsets[j] * v;
         });
         Values value(74), strength(74), smooth(74), exposed(74);
+        bool ink = tapered && t.support >= 60 && std::abs(radial * 200 - 140) < 20;
+        Values flat(ink ? 74 : 0);
         Colour previous;
         for (int i = 0; i < 74; ++i) {
             Colour core = (Colour(p(i, 3)) + Colour(p(i, 4)) + Colour(p(i, 5))) / 3.;
@@ -441,6 +502,15 @@ Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cance
             };
             strength[i] = std::min(edge(-1), edge(1));
             exposed[i] = std::max(maxChannel(p(i, 0)), maxChannel(p(i, 8))) - value[i] > 15;
+            if (ink) {
+                double lo = 255, hi = 0;
+                for (int j = 0; j < 9; j += 2) {
+                    double light = maxChannel(p(i, j));
+                    lo = std::min(lo, light);
+                    hi = std::max(hi, light);
+                }
+                flat[i] = lo > 32 && hi < 105 && hi - lo < 25;
+            }
         }
         double best = 0;
         int end = 0;
@@ -454,6 +524,9 @@ Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cance
             bool ok = bright > 140 && jump > .45 && dark < 150 && stable > .8 && cover > .80 && loss > .45 &&
                       quality > 2.65;
             ok |= clipped && dark < 50 && jump > .75 && cover > .53 && stable > .9 && loss > .4;
+            // A dark puncture followed by uniform black ink replaces the bright end.
+            ok |= ink && dark < 45 && stable > .9 && cover > .2 && jump > .4 &&
+                  mean(value, i - 2, i) < 18 && mean(flat, i + 3, i + 12) >= .8;
             if (ok && mean(exposed, i - 31, i - 4) >= .35 && quality > best) {
                 best = quality;
                 end = i;
@@ -462,13 +535,10 @@ Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cance
         if (!best) continue;
         double r = radius(end);
         Point tip = t.tip + ((end - 46) * unit - r - .5 * unit) * u;
-        // The reference ranks the strongest 50 edge responses before the
-        // physical checks. Rejected peaks must not promote weaker echoes.
         found.push_back({best, length + (end - 46) * unit, {a, u, tip, r, t.base, t.support, true}});
     }
     std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.score > b.score; });
-    if (found.size() > 50) found.resize(50);
-    Traces out;
+    // The 512-pair cap bounds work. Repeated fits must not crowd out distinct contacts.
     for (const auto &item : found) {
         const auto &q = item.trace;
         if (item.length >= 30 * unit && q.width > 2.25 * unit && q.width < 4.65 * unit &&
@@ -720,7 +790,7 @@ Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, si
             chosen.push_back(*rear);
         }
     }
-    for (const auto &t : faintContacts(im, h, unit, cancelled)) {
+    for (const auto &t : faintContacts(im, h, unit, cancelled, full)) {
         int count = 0;
         size_t idx = 0;
         for (size_t j = 0; j < chosen.size(); ++j)
@@ -735,7 +805,8 @@ Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, si
         }
         if (!count) chosen.push_back(t);
     }
-    for (auto &t : chosen) brokenCore(im, t);
+    for (auto &t : chosen)
+        if (!t.backstop) brokenCore(im, t);
     for (const auto &t : partial) {
         check(cancelled);
         if (fromBlack(im,h,unit,t) && std::none_of(chosen.begin(),chosen.end(),[&](const Trace &q) {
@@ -758,6 +829,10 @@ void divider(const Image &im, const Matrix &inverse, Hit &hit) {
     if (radius % 40 == 0) {
         if (std::abs(d - radius - 3) > 5) return;
         auto move = colourBoundary(im, inverse, hit.mm, radius);
+        if (!move && radius < 120) {
+            hit.ringOffset = colourBoundary(im, inverse, hit.mm, radius, true).value_or(0.);
+            return;
+        }
         if (!move || (radius >= 120 && std::abs(*move) >= 1)) return;
         if (std::abs(*move) >= 1) hit.ringOffset = *move;
         if (hit.tolerance > 3.5) return;

@@ -370,6 +370,7 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
         // Retry only the selected layout. A different sheet needs confirmation
         // in training settings, even when its rings can be fitted visually.
         if (!h && !reduced) h = registerRings(balanced,true,cancelled,false,200,nullptr,true);
+        if (h && !reduced) h = refineProjection(balanced, *h, cancelled);
         if (!strip.empty()) {
             for (int i = 0; i < 3; ++i) {
                 for (auto hit : shafts::detect(balanced, strip[i], cancelled, true, face)) {

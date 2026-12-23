@@ -16,9 +16,9 @@ def _radial_samples(image, matrix, xy, radius, arc, offsets):
     return cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR)
 
 
-def _colour_boundary(image, matrix, xy, radius):
+def _colour_boundary(image, matrix, xy, radius, *, wide=False):
     # Inspect untouched arcs on both sides, skipping the mark and its rim.
-    arc = np.arange(8, 16.01, .5)
+    arc = np.arange(8, 33) if wide else np.arange(8, 16.01, .5)
     offsets = np.arange(-8, 8.01, .25)
     samples = _radial_samples(image, matrix, xy, radius, np.r_[-arc, arc], offsets)
     colours = samples.reshape(-1, 3)
@@ -36,6 +36,35 @@ def _colour_boundary(image, matrix, xy, radius):
     peak = votes.max(axis=1)
     best = votes == peak[:, None]
     estimates = (best @ (offsets[12:-12] + .125)) / best.sum(axis=1)
+    if wide:
+        # A tear can hide one or both short arcs. Fit the local slope on
+        # a wider interval with independent support on either side.
+        x = np.r_[-arc, arc].astype(float)
+        keep = peak >= 21
+        for limit in (1.5, 1., None):
+            if min(np.sum(keep & (x < 0)), np.sum(keep & (x > 0))) < 8:
+                return None
+            a, b = x[keep], estimates[keep]
+            slope = (len(a)*(a@b)-a.sum()*b.sum())/(len(a)*(a@a)-a.sum()**2)
+            shift = (b.sum()-slope*a.sum())/len(a)
+            if limit is not None:
+                keep &= abs(estimates - slope*x - shift) <= limit
+        # A displaced circle has a first-order sinusoidal radial error.
+        # Prefer it only when curvature explains most of the residual.
+        angle = a/radius
+        design = np.column_stack((np.ones_like(a), np.sin(angle), np.cos(angle)-1))
+        fit = np.linalg.lstsq(design, b, rcond=None)[0]
+        linear = b - slope*a - shift
+        curved = b - design@fit
+        if (math.hypot(*fit[1:]) < .15*radius and
+                curved@curved < .5*(linear@linear) and np.std(linear) > .2):
+            shift = fit[0]
+            linear = curved
+        # A local correction must be larger than both the sampling step
+        # and the scatter of the observed transitions around the model.
+        if abs(slope) <= .1 and max(.25, 3*np.sqrt(np.mean(linear**2))) <= abs(shift) <= 4:
+            return float(shift)
+        return None
     sides = []
     for values, counts in zip(np.split(estimates, 2), np.split(peak, 2)):
         reliable = values[counts >= 21]
@@ -127,6 +156,8 @@ def shaft_divider(image, matrix, xy, tolerance):
     if radius in (40, 80, 120, 160) and abs(distance - radius - 3) <= 5:
         shift = _colour_boundary(image, matrix, xy, radius)
         if shift is None:
+            if radius in (40, 80):
+                return _colour_boundary(image, matrix, xy, radius, wide=True) or 0., tolerance
             return 0., tolerance
         # Only the two chromatic transitions are used to move the divider.
         if radius >= 120 and abs(shift) >= 1:

@@ -4,7 +4,7 @@ import unittest
 import cv2 as cv
 import numpy as np
 
-from print_divider import sloping_divider
+from print_divider import shaft_divider, sloping_divider
 from shaft_contact import refined_contact
 from shaft_edges import Trace
 from test_geometry import printed_face
@@ -35,6 +35,29 @@ class ContactTest(unittest.TestCase):
         self.assertLess(math.dist(point, (244, 90)), 3)
         self.image[:80] = 205
         self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
+
+    def test_dark_opening_requires_a_lit_body_and_a_hidden_flank(self):
+        self.image[82:99, :285] = 30
+        self.image[82:99, 285:311] = 4
+        self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
+        self.image[70:82, 285:311] = 15
+        point = refined_contact(self.image, self.trace, 2.5)
+        self.assertLess(math.dist(point, (285, 90)), 2)
+        self.image[82:99, :285] = 4
+        self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
+
+    def test_damaged_colour_arc_requires_support_on_both_sides(self):
+        image, matrix = printed_face()
+        y, x = np.ogrid[-450:450, -450:450]
+        # A displaced gold disk and a tear through the two nearest arcs.
+        image[np.hypot(x, y) < 100] = (38, 44, 215)
+        image[np.hypot(x+6, y) <= 80] = (25, 197, 237)
+        image[420:480, 480:570] = 8
+        move, tolerance = shaft_divider(image, matrix, [41., 0], 3.5)
+        self.assertAlmostEqual(move, -3, delta=.55)
+        self.assertEqual(tolerance, 3.5)
+        image[:450, 480:570] = 8
+        self.assertEqual(shaft_divider(image, matrix, [41., 0], 3.5), (0., 3.5))
 
     def test_local_slope_requires_print_on_both_sides_of_the_gap(self):
         image, matrix = printed_face()

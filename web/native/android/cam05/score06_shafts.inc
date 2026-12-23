@@ -4,7 +4,7 @@ struct Trace {
     Point origin, axis, tip;
     double width, base; // half-width at paper and camera end, in raster pixels
     int support;
-    bool uncertain = false, shadow = false, slenderCore = false;
+    bool uncertain = false, shadow = false, slenderCore = false, backstop = false;
 };
 using Traces = std::vector<Trace>;
 using Strip = cv::Mat_<cv::Vec2f>;
@@ -46,10 +46,15 @@ bool tornPrint(const cv::Mat3b &src, const Matrix &h) {
 
 // Sample intact arcs either side of a mark. Only adjust the grade when both
 // arcs independently show the same displacement of a printed colour boundary.
-std::optional<double> colourBoundary(const cv::Mat3b &src, const Matrix &inverse, Point mm, int radius) {
-    Strip rays(34, 65);
+std::optional<double> colourBoundary(const cv::Mat3b &src, const Matrix &inverse, Point mm, int radius,
+                                     bool wide = false) {
+    const int countRays = wide ? 25 : 17;
+    Strip rays(2 * countRays, 65);
+    auto arc = [&](int i) {
+        return (i < countRays ? -1 : 1) * (8 + (wide ? 1. : .5) * (i % countRays));
+    };
     for (int i = 0; i < rays.rows; ++i) {
-        double a = std::atan2(mm.y, mm.x) + (i < 17 ? -1 : 1) * (8 + .5 * (i % 17)) / radius;
+        double a = std::atan2(mm.y, mm.x) + arc(i) / radius;
         Point u(std::cos(a), std::sin(a));
         for (int j = 0; j < rays.cols; ++j)
             rays(i,j) = cv::Point2f(project(inverse, u * ((radius - 8 + .25 * j) / 200)));
@@ -58,9 +63,10 @@ std::optional<double> colourBoundary(const cv::Mat3b &src, const Matrix &inverse
     cv::remap(src, hsv, rays, {}, cv::INTER_LINEAR);
     cv::cvtColor(hsv, hsv, cv::COLOR_BGR2HSV);
     double medians[2];
+    std::vector<Point> samples;
     for (int s = 0; s < 2; ++s) {
         std::vector<double> offsets;
-        for (int i = 17 * s; i < 17 * (s + 1); ++i) {
+        for (int i = countRays * s; i < countRays * (s + 1); ++i) {
             int best = 0, count = 0;
             double sum = 0;
             for (int j = 12; j <= 52; ++j) {
@@ -70,13 +76,63 @@ std::optional<double> colourBoundary(const cv::Mat3b &src, const Matrix &inverse
                 if (votes > best) { best = votes; count = 0; sum = 0; }
                 if (votes == best) { sum += .25 * j - 7.875; ++count; }
             }
-            if (best >= 21) offsets.push_back(sum / count);
+            if (best >= 21) {
+                if (wide) samples.emplace_back(arc(i), sum / count);
+                else offsets.push_back(sum / count);
+            }
         }
+        if (wide) continue;
         if (offsets.size() < 9) return {};
         cv::Scalar mean, sigma;
         cv::meanStdDev(offsets, mean, sigma);
         if (sigma[0] > .5) return {};
         medians[s] = percentile(offsets, .5);
+    }
+    if (wide) {
+        // Interpolate across a tear using intact arcs on both sides.
+        for (double limit : {1.5, 1., 0.}) {
+            double x = 0, y = 0, xx = 0, xy = 0;
+            int left = 0, size = int(samples.size());
+            for (auto p : samples) {
+                left += p.x < 0;
+                x += p.x;
+                y += p.y;
+                xx += p.x * p.x;
+                xy += p.x * p.y;
+            }
+            if (std::min(left, size - left) < 8) return {};
+            double slope = (size * xy - x * y) / (size * xx - x * x);
+            double shift = (y - slope * x) / size;
+            if (!limit) {
+                // A displaced circle has a first-order sinusoidal radial error.
+                cv::Mat1d design(size, 3), values(size, 1), fit;
+                double error = 0;
+                for (int i = 0; i < size; ++i) {
+                    double angle = samples[i].x / radius;
+                    design(i, 0) = 1;
+                    design(i, 1) = std::sin(angle);
+                    design(i, 2) = std::cos(angle) - 1;
+                    values(i) = samples[i].y;
+                    double residual = values(i) - slope * samples[i].x - shift;
+                    error += residual * residual;
+                }
+                if (error > .04 * size && cv::solve(design, values, fit, cv::DECOMP_SVD) &&
+                    std::hypot(fit(1), fit(2)) < .15 * radius) {
+                    double curved = cv::norm(values - design * fit, cv::NORM_L2SQR);
+                    if (curved < .5 * error) {
+                        shift = fit(0);
+                        error = curved;
+                    }
+                }
+                double floor = std::max(.25, 3 * std::sqrt(error / size));
+                if (std::abs(slope) <= .1 && std::abs(shift) >= floor && std::abs(shift) <= 4) return shift;
+                return {};
+            }
+            samples.erase(std::remove_if(samples.begin(), samples.end(), [&](Point p) {
+                return std::abs(p.y - slope * p.x - shift) > limit;
+            }), samples.end());
+        }
+        return {};
     }
     double shift = (medians[0] + medians[1]) / 2;
     if (std::abs(medians[0] - medians[1]) > .75 || std::abs(shift) > 4) return {};
@@ -573,7 +629,7 @@ Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled, bool standa
             if (standalone) divider(src,inv,hit);
             else hit.ringOffset = colourOffset(src,inv,mm);
             if (cv::norm(mm)-hit.ringOffset > (standalone ? 203. : limit)+1e-7) {
-                if (!standalone || (cv::norm(mm)>207 &&
+                if (!standalone || (!t.backstop && cv::norm(mm)>207 &&
                     (!primary || !usable(raster,t,cv::norm(mm),searchLimit,missUnit*zoom)))) return;
                 hit.uncertain = true;
             }

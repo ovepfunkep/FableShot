@@ -58,6 +58,7 @@ struct RingSamples {
     std::vector<Point> points;
     std::vector<double> targets;
     int bands = 0;
+    double medianMM = 0, p95MM = 0;
 };
 bool matchesRings(const cv::Mat &src, const Matrix &h, int rim = 200, RingSamples *observed = nullptr) {
     const bool reduced = rim < 200;
@@ -123,6 +124,10 @@ bool matchesRings(const cv::Mat &src, const Matrix &h, int rim = 200, RingSample
         ++count[band];
         errors.push_back(std::abs(offset / n));
     }
+    if (observed && !errors.empty()) {
+        observed->medianMM = percentile(errors, .5);
+        observed->p95MM = percentile(errors, .95);
+    }
     return errors.size() >= (reduced ? 270u : 216u) &&
            std::count_if(count.begin(), count.end(), [](int n) { return n >= 36; }) >= 3 &&
            percentile(errors, .5) <= 2 && percentile(errors, .95) <= (reduced ? 5 : 7);
@@ -157,6 +162,22 @@ std::optional<Matrix> ringAdjustment(const std::vector<Point> &samples, const st
     cv::Mat1d sv;
     cv::SVD::compute(h, sv);
     if (cv::determinant(h) <= 0 || sv(0) > 10 * sv(2)) return {};
+    return h;
+}
+
+Matrix refineProjection(const cv::Mat &src, const Matrix &h, Cancel cancelled) {
+    RingSamples initial, candidate;
+    matchesRings(src, h, 200, &initial);
+    if (initial.points.size() < 216 || initial.medianMM < 1) return h;
+    check(cancelled);
+    auto adjustment = ringAdjustment(initial.points, initial.targets);
+    if (!adjustment) return h;
+    Matrix refined = *adjustment * h;
+    // Require more supported arcs as well as a lower registration error.
+    if (matchesRings(src, refined, 200, &candidate) &&
+        candidate.points.size() >= 1.1 * initial.points.size() &&
+        candidate.medianMM <= .5 * initial.medianMM && candidate.p95MM <= initial.p95MM + 1e-8)
+        return refined;
     return h;
 }
 

@@ -46,6 +46,61 @@ struct Inspection {
         }
     }
 
+    // A strip of paper bounded by two independent, longer shafts can
+    // look like a taper. Require a bright flat centre and two dark cores.
+    bool paperStrip(Point p, Point axis) const {
+        Point n = across(axis);
+        double left = 0, right = 0;
+        for (const auto &t : traces) {
+            if (t.axis.dot(axis) < .99) continue;
+            double length = distance(t.origin, t.tip), along = (p - t.origin).dot(t.axis);
+            if (along < 36 * unit || along + 12 * unit > length) continue;
+            double offset = (t.origin + along * t.axis - p).dot(n);
+            double gap = std::abs(offset) - (t.base + (t.width - t.base) * along / length);
+            if (gap <= 0 || gap >= 10 * unit) continue;
+            auto &side = offset > 0 ? right : left;
+            if (!side || std::abs(offset) < std::abs(side)) side = offset;
+        }
+        if (!left || !right) return false;
+        double offsets[] = {left, -1.5 * unit, 0, 1.5 * unit, right};
+        auto strip = sample(im, 32, 5, [&](int i, int j) {
+            return p - (i + 5) * unit * axis + offsets[j] * n;
+        });
+        int paperRows = 0;
+        for (int i = 0; i < 32; ++i) {
+            auto a = strip(i, 1), b = strip(i, 2), c = strip(i, 3);
+            paperRows += maxChannel(b) > 140 && difference(a, b) < 30 && difference(a, c) < 30 &&
+                         difference(b, c) < 30 && maxChannel(strip(i, 0)) < 90 && maxChannel(strip(i, 4)) < 90;
+        }
+        return paperRows >= 24;
+    }
+
+    template <class Candidate>
+    bool paperGap(const Candidate &t) const {
+        return paperStrip(t.tip, t.axis) ||
+               (distance(t.tip, t.origin) > 76 * unit &&
+                paperStrip(t.origin + 40 * unit * t.axis, t.axis));
+    }
+
+    std::optional<Point> reverseContact(const Trace &t) const {
+        if (t.width >= 2.5 * unit || t.support < 40 || t.base < 3 * unit) return {};
+        auto strip = scan(im, 76, 5, [&](int i, int j) {
+            constexpr int offsets[] = {-6, -1, 0, 1, 6};
+            Point p = i < 33 ? t.origin + (i - 12) * unit * t.axis : t.tip + (i - 39) * unit * t.axis;
+            return p + offsets[j] * unit * across(t.axis);
+        }, 76);
+        if (strip.empty()) return {};
+        auto core = coreLight(strip, 2);
+        Values contrast;
+        for (int i = 18; i < 33; ++i)
+            contrast.push_back(std::min(strip(i, 0), strip(i, 4)) - core[i]);
+        // The narrow end is a reflection on continuous material. Require
+        // a puncture and two exposed flanks at the opposite end.
+        if (low(core, 0, 8) < 150 || low(core, 10, 15) > 45 || median(contrast) < 60 ||
+            high(core, 33, 76) > 115 || high(core, 33, 76) - low(core, 33, 76) > 50) return {};
+        return t.origin + .5 * t.base * t.axis;
+    }
+
     void filter(int radius) {
         Traces entering;
         for (auto &t : traces) {
@@ -54,9 +109,10 @@ struct Inspection {
         }
         for (int i = int(traces.size()) - 1; i >= 0; --i) {
             const auto &t = traces[i];
-            if (radius == 200 && std::any_of(traces.begin(), traces.end(), [&](const Trace &q) {
-                    return duplicateFit(t, q) || vane(im, unit, t, q);
-                }))
+            if (radius == 200 &&
+                (paperGap(t) || std::any_of(traces.begin(), traces.end(), [&](const Trace &q) {
+                     return duplicateFit(t, q) || vane(im, unit, t, q);
+                 })))
                 drop(i);
             else if (cv::norm(origins[i]) < radius &&
                      std::any_of(entering.begin(), entering.end(),
@@ -69,6 +125,12 @@ struct Inspection {
         for (int i = int(traces.size()) - 1; i >= 0; --i) {
             check(cancelled);
             auto &t = traces[i];
+            auto reverse = reverseContact(t);
+            if (reverse && radialDistance(h, *reverse) <= 200 && clearOf(*reverse, 10 * unit + 1e-8, i)) {
+                origins[i] = hits[i].mm;
+                hits[i] = propose(*reverse);
+                continue;
+            }
             if (unit >= 2) {
                 auto p = refinedContact(im, t, unit);
                 if (p && radialDistance(h, *p) <= 200 && clearOf(*p, 2 * t.width + 1e-8, i)) {
@@ -96,6 +158,16 @@ struct Inspection {
                 drop(i);
             else if (separate(paper(h, *p), 10 + 1e-8, i))
                 hits[i] = propose(*p);
+        }
+        // Keep measured positions and dividers when two tips merge into
+        // one dark patch, but use the uncertainty of an obscured contact.
+        for (size_t i = 0; i < traces.size(); ++i) {
+            if (hits[i].tolerance < 5 && std::any_of(traces.begin(), traces.end(), [&](const Trace &q) {
+                    return &q != &traces[i] && joinedTips(im, unit, traces[i], q);
+                })) {
+                hits[i].tolerance = 5;
+                hits[i].uncertain = true;
+            }
         }
     }
 
@@ -157,6 +229,7 @@ struct Inspection {
     }
 
     void mergeGuide(const Guide &g) {
+        if (paperGap(g)) return;
         Points starts;
         for (auto p : origins) starts.push_back(sensor(p));
         if (fragmentPair(g, starts)) return;

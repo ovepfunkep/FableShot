@@ -64,6 +64,14 @@ def refined_contact(image, trace, unit):
     if np.any(grid < 0) or np.any(grid >= image.shape[1::-1]):
         return None
     light = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR).max(axis=2)
+    # A deep tear can hide the cylinder all the way to the far lip.
+    # Locate where the previously lit core disappears into the opening.
+    core = np.median(light[:, 2:5], axis=1)
+    if (np.max(core[84:101]) <= 6 and np.median(core[32:56]) > 15 and
+            np.median(core[114:]) > 85):
+        k = np.flatnonzero(core[:84] > 6)[-1]+1
+        if k >= 72 and np.median(light[k:k+8, [0, 6]].min(axis=1)) < 60:
+            return trace.tip + along[k]*trace.width*trace.axis
     shift = _torn_end(light, along)
     if shift is None:
         shift = _dark_rim(light, along, across)

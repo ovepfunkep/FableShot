@@ -1,14 +1,16 @@
 import math
 import unittest
+from unittest.mock import patch
 
 import cv2 as cv
 import numpy as np
 
-from shaft_edges import Trace, _from_black
-from shaft_groups import duplicate_fit, is_vane, neighbours
+from shaft_edges import Trace, _backstop_miss, _faint_contacts, _from_black
+from shaft_groups import (_clipped_neighbour, _overlaid_neighbour, duplicate_fit, is_vane,
+                          joined_tips, neighbours)
 from shaft_guides import Guide, _ends
 from shaft_marks import _visible_miss
-from shaft_print import _fragment_pair
+from shaft_print import _fragment_pair, _paper_gap, _reverse_contact
 from test_geometry import printed_face
 
 
@@ -29,6 +31,90 @@ class ShaftGroupsTest(unittest.TestCase):
     def setUp(self):
         self.image = np.full((480, 560, 3), 218, np.uint8)
         self.matrix = np.array([[1/400, 0, -.7], [0, 1/400, -.6], [0, 0, 1]])
+
+    def test_strip_of_paper_requires_two_long_dark_neighbours(self):
+        sides = [shaft((0, y), (250, y)) for y in (180, 220)]
+        for t in sides:
+            draw(self.image, t)
+        candidate = shaft((0, 200), (105, 200))
+        self.assertFalse(_paper_gap(self.image, 2, candidate, sides[:1]))
+        self.assertTrue(_paper_gap(self.image, 2, candidate, sides))
+        # A false taper can run into one of the true contacts at its far end.
+        self.assertTrue(_paper_gap(self.image, 2, shaft((0, 200), (250, 200)), sides))
+        draw(self.image, candidate)
+        self.assertFalse(_paper_gap(self.image, 2, candidate, sides))
+
+    def test_reverse_fit_requires_puncture_and_continuation(self):
+        stripe = shaft((150, 200), (280, 200), 4, 8)
+        self.image[192:209, 150:379] = 80
+        self.assertIsNone(_reverse_contact(self.image, 2, stripe))
+        cv.circle(self.image, (150, 200), 4, (10, 10, 10), -1)
+        self.assertIsNotNone(_reverse_contact(self.image, 2, stripe))
+        self.assertIsNone(_reverse_contact(self.image[:, :310], 2, stripe))
+        self.image[:, 290:] = 220
+        self.assertIsNone(_reverse_contact(self.image, 2, stripe))
+
+    def test_clipped_neighbour_needs_seam_and_visible_paper(self):
+        long = shaft((0, 200), (260, 200), 6, 8)
+        short = shaft((0, 214), (90, 214), 6, 6)
+        for t in (long, short):
+            draw(self.image, t)
+        def find(image):
+            return _clipped_neighbour(image, 2, long, np.array([0., 1.]), 3)
+        self.image[207:209, :90] = 80
+        self.assertLess(math.dist(find(self.image)[0], short.tip), 4)
+        self.assertIsNone(find(self.image[:, :96]))
+        self.image[200:214, :90] = 18
+        self.assertIsNone(find(self.image))
+
+    def test_close_tips_need_a_visible_seam_that_disappears_at_contact(self):
+        a = shaft((0, 200), (200, 200), 6, 6)
+        b = shaft((0, 216), (200, 216), 6, 6)
+        draw(self.image, a)
+        draw(self.image, b)
+        self.assertFalse(joined_tips(self.image, 2, a, b))
+        self.image[200:217, 192:201] = 26
+        self.assertTrue(joined_tips(self.image, 2, a, b))
+        self.image[200:217, :201] = 26
+        self.assertFalse(joined_tips(self.image, 2, a, b))
+
+    def test_partial_overlap_needs_a_step_and_separate_cores(self):
+        long = shaft((0, 200), (480, 200), 6, 20)
+        def find():
+            return _overlaid_neighbour(self.image, 2, long, np.array([0., 1.]), 3)
+        self.image[194:207, :481] = 24
+        self.image[206:215, :320] = 24
+        self.assertIsNone(find())
+        self.image[205:208, :300] = 60
+        self.assertLess(math.dist(find()[0], (314, 209)), 3)
+        self.image[206:215, 320:481] = 24
+        self.assertIsNone(find())
+
+    def test_black_ink_needs_puncture_and_flat_paper_beyond(self):
+        t = shaft((35, 240), (200, 240), 6, 10)
+        matrix = self.matrix.copy()
+        matrix[0, 2] = -1.2
+        pairs = tuple(np.array([x]) for x in (t.origin, t.tip, t.base, t.width, t.support))
+        def found():
+            with patch('shaft_edges._tapers', return_value=pairs):
+                return list(_faint_contacts(self.image, matrix, 2))
+        self.image[:] = 65
+        draw(self.image, t)
+        self.image[self.image == 18] = 28
+        self.assertFalse(found())
+        cv.circle(self.image, (200, 240), 6, (5, 5, 5), -1)
+        self.assertTrue(found())
+        # Many stronger fits of the same bright contact cannot displace
+        # the weaker, independent hit on black.
+        other = shaft((35, 100), (200, 100), 6, 10)
+        self.image[:150] = 220
+        draw(self.image, other)
+        pairs = tuple(np.array([a]*60+[b]) for a, b in zip(
+            (other.origin, other.tip, other.base, other.width, other.support),
+            (t.origin, t.tip, t.base, t.width, t.support)))
+        self.assertEqual({round(q.tip[1]) for q in found()}, {100, 240})
+        self.image[238:243, 207:] = 15
+        self.assertEqual({round(q.tip[1]) for q in found()}, {100})
 
     def test_only_a_weak_fit_inside_the_entire_taper_is_a_duplicate(self):
         strong = shaft((50, 200), (330, 200))
@@ -114,6 +200,28 @@ class ShaftGroupsTest(unittest.TestCase):
         self.image[145:155, 150:190] = 218
         cv.line(self.image, (200, 130), (300, 130), (18, 18, 18), 12)
         self.assertFalse(_visible_miss(self.image, t, 2))
+
+    def test_backstop_needs_texture_both_sides_and_a_return_to_paper(self):
+        t = shaft((0, 130), (220, 130), support=100)
+        rng = np.random.default_rng(42)
+        self.image[:] = rng.integers(30, 140, self.image.shape[:2], dtype=np.uint8)[:, :, None]
+        draw(self.image, t)
+        self.assertFalse(_backstop_miss(self.image, 2, t))
+        self.image[:, 280:] = 220
+        self.assertTrue(_backstop_miss(self.image, 2, t))
+        self.image[:120, :220] = 45
+        self.assertFalse(_backstop_miss(self.image, 2, t))
+
+    def test_parallel_shaft_can_end_farther_back_if_its_body_is_visible(self):
+        known = [shaft((25, y), (400, y)) for y in (200, 370)]
+        for t in known:
+            draw(self.image, t)
+        extra = shaft((25, 229), (326, 220))
+        draw(self.image, extra)
+        tip, = neighbours(self.image, self.matrix, 2, known)
+        self.assertLess(math.dist(tip, extra.tip), 5)
+        self.image[212:250, :290] = 218
+        self.assertEqual(list(neighbours(self.image, self.matrix, 2, known)), [])
 
     def test_cropped_shaft_must_reach_paper_on_blue(self):
         image, matrix = printed_face()

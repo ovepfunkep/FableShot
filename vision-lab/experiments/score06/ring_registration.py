@@ -105,8 +105,31 @@ def _validated_fit(image, initial):
 def matches_rings(image, matrix):
     """Apply the same print audit to a new fit and to an existing projection."""
     audit = check_rings(image, matrix)
+    return _valid_audit(audit)
+
+
+def _valid_audit(audit):
     return (audit['coverage'] >= 0.3 and audit['medianMM'] <= 2 and audit['p95MM'] <= 7
             and sum(ring['coverage'] >= 0.2 for ring in audit['details']) >= 3)
+
+
+def refine_projection(image, matrix):
+    """Recheck a marginal full-face fit using only measured ink transitions."""
+    points, targets = observed_rings(image, matrix)
+    errors = abs(np.linalg.norm(points, axis=1)-targets)*200
+    if len(points) < 216 or np.median(errors) < 1:
+        return matrix
+    adjustment = _fit(points, targets)
+    if adjustment is None:
+        return matrix
+    candidate = adjustment @ matrix
+    audit = check_rings(image, candidate)
+    # A smaller residual on fewer visible arcs could just hide the bad side.
+    if (_valid_audit(audit) and audit['samples'] >= 1.1*len(points) and
+            audit['medianMM'] <= .5*np.median(errors) and
+            audit['p95MM'] <= np.percentile(errors, 95) + 1e-8):
+        return candidate
+    return matrix
 
 
 def register_rings(image):
