@@ -20,12 +20,22 @@ button.rank-tag:active { background: var(--raised); }
 .rank-dialog.condition-sheet {
   max-height: min(calc(90 * var(--app-vh)), 850px);
   overscroll-behavior: contain;
+  overflow: hidden;
+}
+.rank-dialog .condition-sheet-body {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  min-height: 0;
 }
 .rank-dialog .condition-sheet-body > header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface);
+  flex: none;
+  background: transparent;
+}
+.rank-dialog-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .rank-dialog .condition-sheet-body > header h2 { margin: 0; font-size: 1.25rem; }
 .rank-detail, .rank-reference { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; }

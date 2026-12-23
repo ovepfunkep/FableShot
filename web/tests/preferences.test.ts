@@ -241,3 +241,18 @@ test('Orbit lights follow the accent, including grayscale and the hue wrap', () 
     for (const tone of colors) assert.match(tone, /^oklch\([\d.]+% 0\.\d+ [\d.]+\)$/);
   }
 });
+
+test('training zoom controls and focus default are optional for old settings and preserve explicit choices', t => {
+  storage(t);
+  assert.equal(loadPreferences().showTargetZoom ?? true, true);
+  assert.equal(loadPreferences().showPracticeFocus ?? true, true);
+  savePreferences({ ...DEFAULT_PREFERENCES, showTargetZoom: false, showPracticeFocus: false });
+  assert.equal(loadPreferences().showTargetZoom, false);
+  assert.equal(loadPreferences().showPracticeFocus, false);
+  savePreferences({ ...loadPreferences(), showTargetZoom: true, showPracticeFocus: true });
+  assert.equal(loadPreferences().showTargetZoom, true);
+  assert.equal(loadPreferences().showPracticeFocus, true);
+  for (const key of ['showTargetZoom', 'showPracticeFocus']) {
+    assert.throws(() => savePreferences({ ...DEFAULT_PREFERENCES, [key]: 'no' } as never));
+  }
+});

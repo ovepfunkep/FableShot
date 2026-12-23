@@ -19,7 +19,7 @@ async function openCalibration(page: Page) {
   await expect(page.getByTestId('conditions-guide-sheet')).toBeVisible();
 }
 
-test('favorite presets restore or clear practice display, while the next ordinary training starts at defaults', async ({ page }) => {
+test('favorite presets restore or clear practice display, while the next ordinary training inherits only focus visibility', async ({ page }) => {
   const legacyPreset = { id: 'plain', name: 'Рубеж', conditions: DEFAULT_CONDITIONS, rule: DEFAULT_ROUND_RULE };
   await page.addInitScript(preset => {
     if (sessionStorage.getItem('settings-fixture')) return;
@@ -113,7 +113,7 @@ test('favorite presets restore or clear practice display, while the next ordinar
   await report.getByRole('button', { name: 'Назад', exact: true }).click();
   await page.getByTestId('home-change-conditions').click();
   await setup.getByTestId('conditions-advanced').click();
-  await expect(focus).toBeChecked();
+  await expect(focus).not.toBeChecked();
   await expect(hide).not.toBeChecked();
   await expect(guide).toContainText('Выключена');
   await expect(auto).not.toBeChecked();
@@ -121,11 +121,11 @@ test('favorite presets restore or clear practice display, while the next ordinar
   await expect(training.getByTestId('series-score')).toHaveText('0/0');
   const { diary, records } = await readStoredJournal(page);
   expect(diary?.entries[0].practice.numberedArrows).toBe(false);
-  expect(diary?.entries[1].practice.uiSettings).toEqual(DEFAULT_PRACTICE_UI);
+  expect(diary?.entries[1].practice.uiSettings).toEqual({ ...DEFAULT_PRACTICE_UI, showFocus: false });
   expect(diary?.entries[1].practice.lensShaftGuide).toBeUndefined();
   expect(diary?.lastSetup).not.toHaveProperty('uiSettings');
   const beforePreferences = JSON.parse(before!).preferences;
-  expect(JSON.parse(records[preferencesKey]!).preferences).toEqual({ ...beforePreferences,
+  expect(JSON.parse(records[preferencesKey]!).preferences).toEqual({ ...beforePreferences, showPracticeFocus: false,
     seenTargetGuide: { ...beforePreferences.seenTargetGuide, triple: true } });
 });
 
@@ -179,7 +179,7 @@ test('applying visual changes after a shot preserves series, score, coordinates 
   expect(progressConditionKey(updated.practice.rounds[0].series[0].conditions)).toEqual(progressConditionKey(original.practice.rounds[0].series[0].conditions));
   expect(updated.trainingTime).toEqual(original.trainingTime);
   expect(after.records['app.fableshot.fatigue.v1']).toEqual(before.records['app.fableshot.fatigue.v1']);
-  expect(after.records[preferencesKey]).toEqual(before.records[preferencesKey]);
+  expect(JSON.parse(after.records[preferencesKey]!).preferences).toEqual({ ...JSON.parse(before.records[preferencesKey]!).preferences, showPracticeFocus: false });
 });
 
 for (const mode of ['Сразу', 'После выхода из ввода', 'Выключены']) {
@@ -232,3 +232,29 @@ for (const mode of ['Сразу', 'После выхода из ввода', 'В
     }
   });
 }
+
+test('focus visibility can be restored and survives direct starts after reload', async ({ page }) => {
+  await page.goto('./');
+  await openTraining(page);
+  await openAdvanced(page);
+  const focus = page.getByTestId('practice-show-focus');
+  await expect(focus).toBeChecked();
+  await focus.click();
+  await page.getByTestId('start-training').click();
+  await page.getByTestId('target').tap();
+  await page.getByRole('button', { name: 'Завершить тренировку', exact: true }).click();
+  await page.getByTestId('training-confirm').click();
+  await page.reload();
+  await openTraining(page);
+  await openAdvanced(page);
+  await expect(focus).not.toBeChecked();
+  await focus.click();
+  await page.getByTestId('start-training').click();
+  await page.getByTestId('target').tap();
+  await page.getByRole('button', { name: 'Завершить тренировку', exact: true }).click();
+  await page.getByTestId('training-confirm').click();
+  await page.reload();
+  await openTraining(page);
+  await openAdvanced(page);
+  await expect(focus).toBeChecked();
+});

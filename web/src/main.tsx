@@ -1,7 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { GalleryScreen, GallerySettings, GalleryGuide, PhotoHeart } from './Gallery.tsx';
-import { SeriesPhotoView, SeriesPhotoSwitch, loadSeriesPhotoMode, saveSeriesPhotoMode } from './SeriesPhotoView.tsx';
+import { SeriesPhotoView, SeriesViewToggle, loadSeriesPhotoMode, loadSeriesPhotoProcessing, saveSeriesPhotoMode } from './SeriesPhotoView.tsx';
 import { galleryEnabled, autoDeleteEnabled, cleanGallery, finalizeGallery, togglePhotoLike } from './gallery.ts';
 import { AndroidUpdateCard } from './AndroidUpdateCard.tsx';
 import { useAndroidUpdates } from './android-updates.ts';
@@ -586,6 +586,17 @@ function App() {
   const setup = page === 'conditions' && (!entry || repeatSetup !== null);
   const suggested = state.diary?.lastSetup ?? trainingSetup((ongoing ?? paused ?? recent[0])?.practice ?? initial);
   const setupDefaults = repeatSetup ?? suggested;
+  const lastFocus = (ongoing ?? paused ?? recent[0])?.practice.uiSettings?.showFocus;
+  const defaultPracticeUi = { ...DEFAULT_PRACTICE_UI,
+    showFocus: preferences.showPracticeFocus ?? lastFocus ?? techniqueSettings.techniqueFocus };
+  const setupDisplay: PracticeDisplay = {
+    lensShaftGuide: repeatSetup?.lensShaftGuide,
+    uiSettings: { ...(repeatSetup?.uiSettings ?? defaultPracticeUi), showFocus: defaultPracticeUi.showFocus },
+  };
+  async function rememberPracticeFocus(showFocus: boolean) {
+    if (preferences.showPracticeFocus !== showFocus && (preferences.showPracticeFocus !== undefined || !showFocus || lastFocus === false || !techniqueSettings.techniqueFocus))
+      await patchPreferences({ showPracticeFocus: showFocus });
+  }
   let newConditions = setupDefaults.conditions;
   let needsHomeEquipment = false;
   if ((!ongoing || tournamentSetup) && newConditions.equipment && ((page === 'journal' && tab === 'home') || setup)) {
@@ -634,7 +645,7 @@ function App() {
     if (!chosen) return false;
     const practice = applyConditions(emptyPractice(), chosen, rule, numberedArrows);
     let next = withPracticeDisplay(practice, {
-      uiSettings: display?.uiSettings ?? DEFAULT_PRACTICE_UI,
+      uiSettings: display?.uiSettings ?? defaultPracticeUi,
       lensShaftGuide: display?.lensShaftGuide,
     });
     if (setupMemo) next = bindTechnique(next, setupMemo);
@@ -664,6 +675,7 @@ function App() {
       if (roomSetup) draft.groupSeries = [...(previous.groupSeries ?? []), { ...newGroupSeriesJournal(roomSetup.roomId, roomSetup.entryId, item.practice, { tableV2: roomSetup.tableV2, category: preferences.rankCategory }), trainingId: id }];
       return tournament ? linkTournamentSession(draft, tournament, id) : draft;
     })) return false;
+    await rememberPracticeFocus(next.uiSettings!.showFocus);
     setSetupMemo(null);
     setTournamentSetup(undefined);
     setRepeatSetup(null);
@@ -732,17 +744,24 @@ function App() {
     else prepareRoomTraining(membership);
   }
 
-  async function resumeEntry(item: DiaryEntry) {
-    if (ongoing && ongoing.id !== item.id) {
-      setState(previous => ({ ...previous, error: 'Сначала заверши активную тренировку.' }));
-      return false;
-    }
-    if (!await writeDiary(previous => ({ ...previous, entries: previous.entries.map(entry => entry.id === item.id ? {
-      ...entry, paused: false, practice: resumePractice(entry.practice),
-      personalRecords: entry.personalRecords ?? (entry.practice.savedAt !== null || entry.nativeArchiveSession ? [] : undefined),
-      ...(entry.trainingTime || hasTrainingShots(entry.practice)
-        ? { trainingTime: startTrainingTime(Date.now(), entry.trainingTime, true) } : {}),
-    } : entry) }))) return false;
+  async function resumeEntry(item: DiaryEntry, confirmedPauseId?: string) {
+    if (!await writeDiary(previous => {
+      const target = previous.entries.find(entry => entry.id === item.id && !entry.deletedAt);
+      if (!target) throw new Error('Тренировка недоступна.');
+      const activeOther = previous.entries.find(entry => entry.id !== item.id && entry.practice.savedAt === null && !entry.paused && !entry.deletedAt);
+      if (activeOther && activeOther.id !== confirmedPauseId)
+        throw new Error('Сначала приостанови активную тренировку или подтверди переключение.');
+      const now = Date.now();
+      return { ...previous, entries: previous.entries.map(entry => entry.id === item.id ? {
+        ...entry, paused: false, practice: resumePractice(entry.practice),
+        personalRecords: entry.personalRecords ?? (entry.practice.savedAt !== null || entry.nativeArchiveSession ? [] : undefined),
+        ...(entry.trainingTime || hasTrainingShots(entry.practice)
+          ? { trainingTime: startTrainingTime(now, entry.trainingTime, true) } : {}),
+      } : entry.id === activeOther?.id ? {
+        ...entry, paused: true,
+        ...(entry.trainingTime ? { trainingTime: stopTrainingTime(entry.trainingTime, now) } : {}),
+      } : entry) };
+    })) return false;
     setSelection(null);
     setReportTrail([]);
     const resumed = diaryRef.current!.entries.find(entry => entry.id === item.id)!;
@@ -1468,7 +1487,7 @@ function App() {
       <div className="settings-panel"><TrainingPreferenceControls keys={settingsPreferenceKeys.appearance} /></div>
     </>}
     training={<div className="settings-panel">
-      <LensControls controls={<TrainingPreferenceControls keys={settingsPreferenceKeys.aim} />}
+      <LensControls controls={<TrainingPreferenceControls keys={[...settingsPreferenceKeys.aim, 'showTargetZoom']} />}
         preview={<LensTestTarget onAchievement={recordServiceAchievement} />} />
       {visionAccess && <TrainingPreferenceControls keys={['visionExperiment']} />}
       {(visionAccess?.capabilities.source === 'camera' || diagnosticConsent().enabled || import.meta.env.VITE_FABLESHOT_VISION === '1') && <VisionDiagnosticsSettings />}
@@ -1527,13 +1546,16 @@ function App() {
     </BottomSheet>}
   </SettingsScreen>;
 
-  function savePracticeDisplay(display: PracticeDisplay) {
-    return writeDiary(previous => {
+  async function savePracticeDisplay(display: PracticeDisplay) {
+    const success = await writeDiary(previous => {
       const current = previous.entries.find(item => item.id === sessionId && !item.deletedAt);
       if (!current || current.practice.savedAt !== null) throw new Error('Тренировка уже завершена или недоступна.');
       return { ...previous, entries: previous.entries.map(item => item === current
         ? { ...item, practice: withPracticeDisplay(item.practice, display) } : item) };
     });
+    if (success && display.uiSettings && display.uiSettings.showFocus !== practiceUi.showFocus)
+      await rememberPracticeFocus(display.uiSettings.showFocus);
+    return success;
   }
 
   if (page === 'conditions') return <>
@@ -1552,12 +1574,14 @@ function App() {
             entry.startedAt, current.conditions, new Date().toISOString()));
         }, false, true, true);
         if (success) {
+          if (source.savedAt === null && proposed.uiSettings && proposed.uiSettings.showFocus !== practiceUi.showFocus)
+            await rememberPracticeFocus(proposed.uiSettings.showFocus);
           leaveConditions();
         }
         return success;
       }}
       initialNumbering={setup ? setupDefaults.numberedArrows : practice.numberedArrows ?? null}
-      initialDisplay={setup ? repeatSetup ?? {} : { uiSettings: practiceUi, lensShaftGuide: practice.lensShaftGuide }}
+      initialDisplay={setup ? setupDisplay : { uiSettings: practiceUi, lensShaftGuide: practice.lensShaftGuide }}
       onDisplaySave={savePracticeDisplay}
       onTechnique={() => setTechniqueOpen(true)} techniqueTitle={technique?.title ?? 'Не выбрана'}
       tournaments={setup ? tournaments : undefined}
@@ -1565,7 +1589,7 @@ function App() {
       trainingTitles={setup ? frequentTrainingTitles(recent) : undefined}
       onBack={leaveConditions} onApply={async (conditions, rule, numberedArrows, display, tournament, title) => {
         if (setup) {
-          return startPractice(conditions, rule, numberedArrows, tournament, title, display ?? repeatSetup ?? undefined);
+          return startPractice(conditions, rule, numberedArrows, tournament, title, display ?? setupDisplay);
         }
         const apply = (previous: Practice) => applyConditions(previous, conditions, hasHits ? undefined : rule, numberedArrows);
         if (apply(practice) === practice) {
@@ -1589,6 +1613,8 @@ function App() {
             entry.startedAt, applied, new Date().toISOString()));
         }, true);
         if (success) {
+          if (display?.uiSettings && display.uiSettings.showFocus !== practiceUi.showFocus)
+            await rememberPracticeFocus(display.uiSettings.showFocus);
           if (entry && fatigueBoundary !== undefined) rememberFatigueBreak(entry.id, fatigueBoundary);
           setSelection(null);
           leaveConditions();
@@ -1668,13 +1694,7 @@ function App() {
       onRank={id => setRankScope({ kind: 'round', id })} onRankReference={() => setRankReference(true)} onRankProfile={openRankProfile}
       onTechnique={() => setTechniqueOpen(true)}
       onChange={next => update(() => next)} onOpenMemo={selection => { setMemoSnapshot(selection); setTechniqueOpen(true); }}
-      onResume={() => {
-        if (ongoing && ongoing.id !== sessionId) {
-          setState(previous => ({ ...previous, error: 'Сначала заверши активную тренировку.' }));
-          return;
-        }
-        if (entry) resumeEntry(entry);
-      }} />
+      onResume={async confirmedPauseId => !!entry && await resumeEntry(entry, confirmedPauseId)} />
     {error}
     {timerWindow}
     {techniqueWindow}
@@ -1686,6 +1706,13 @@ function App() {
   </>;
 
   const numberTarget = pendingShot ?? (numberEditOpen ? editing : null);
+  const photoControls = editorPhoto && <div className="series-view-controls">
+    <SeriesViewToggle photo={editorShowsPhoto} onToggle={() => {
+      if (editorShowsPhoto) changeSeriesPhotoMode('target');
+      else void saveEdit().then(saved => { if (saved) { setEdit(null); changeSeriesPhotoMode(loadSeriesPhotoProcessing()); } });
+    }}/>
+    <PhotoHeart liked={editorPhoto.liked} onClick={() => sessionId && likePhoto(sessionId, series.id)}/>
+  </div>;
 
   return <PracticeHideScores.Provider value={hideInputScores}><main className="practice" data-testid={seriesEditor ? 'history-shot-editor' : 'training-screen'}>
     {offlineLabel}
@@ -1740,8 +1767,8 @@ function App() {
       roundEmphasis={newRoundMotion?.session === sessionId && newRoundMotion.round === round.id ? round.id : undefined}
       seriesNumber={`${round.series.indexOf(series) + 1}${practice.roundRule.unit === 'series' ? `/${practice.roundRule.limit}` : ''}`}
       roundShots={roundShown} seriesShots={shots} onRound={() => openPicker('round')} onSeries={() => openPicker('series')}
-      roundRank={currentRanks && <RankTag rank={currentRanks.round} testId="rank-round" onOpen={() => setRankScope({ kind: 'round', id: round.id })} />}
-      seriesRank={currentRanks && <RankTag rank={currentRanks.series} testId="rank-series" onOpen={() => setRankScope({ kind: 'series', id: series.id })} />} />}
+      roundRank={currentRanks && <RankTag compact rank={currentRanks.round} testId="rank-round" onOpen={() => setRankScope({ kind: 'round', id: round.id })} />}
+      seriesRank={currentRanks && <RankTag compact rank={currentRanks.series} testId="rank-series" onOpen={() => setRankScope({ kind: 'series', id: series.id })} />} />}
     <TrainingShotStrip key={series.id} shots={shots} previousVolume={previousVolume} initialTargetCount={initialTargetCount} selected={editing?.index ?? null}
       entering={!editing && canAppend ? shots.length : null} onPick={chooseShot}
       feedback={activeShotFeedback} direction={seriesTransition?.id === series.id ? seriesTransition.direction : undefined}
@@ -1749,14 +1776,13 @@ function App() {
     {lensSettingsOpen && <BottomSheet title="Лупа" onClose={() => setLensSettingsOpen(false)} tag="training-lens-settings">
       <LensControls preview={<LensTestTarget onAchievement={recordServiceAchievement} lensShaftGuide={practice.lensShaftGuide} />} />
     </BottomSheet>}
-    {editorPhoto && <div className="gallery-editor-controls"><SeriesPhotoSwitch mode={editorShowsPhoto ? seriesPhotoMode : 'target'} onMode={mode => {
-      if (mode === 'target') changeSeriesPhotoMode(mode);
-      else void saveEdit().then(saved => { if (saved) { setEdit(null); changeSeriesPhotoMode(mode); } });
-    }}/><PhotoHeart liked={editorPhoto.liked} onClick={() => sessionId && likePhoto(sessionId,series.id)}/></div>}
-    {editorShowsPhoto ? <div className="series-photo-stage"><SeriesPhotoView key={`photo-${series.id}`} photo={editorPhoto!} interactive shots={shots} view={seriesPhotoMode === 'original' ? 'original' : 'processed'} hideScores={hideInputScores} /></div> : <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
+    {editorShowsPhoto ? <div className="series-photo-stage"><SeriesPhotoView key={`photo-${series.id}`} photo={editorPhoto!} interactive shots={shots}
+      view={seriesPhotoMode === 'original' ? 'original' : 'processed'} hideScores={hideInputScores}
+      onToggleProcessing={() => changeSeriesPhotoMode(seriesPhotoMode === 'original' ? 'processed' : 'original')} />{photoControls}</div> : <TargetBoard key={`${seriesEditor ? 'editor' : 'training'}-${series.id}-${targetSpec.profileId}-${targetSpec.diameterMm}`} shots={shots} spec={targetSpec} selectedIndex={editing?.index ?? null}
       onOpenLensSettings={() => setLensSettingsOpen(true)}
       realArrowDiameter={targetSpec.shaftDiameterMm} lensShaftGuide={practice.lensShaftGuide}
       zoomScope={seriesEditor ? 'editor' : 'training'}
+      showZoom={seriesEditor || preferences.showTargetZoom !== false}
       spotNavigation={isTripleTarget && !seriesEditor ? { spot: focusedSpot, onSpot: focusSpot, disabled: !!pendingShot } : undefined}
       onOpenGuide={!seriesEditor && !pendingShot ? () => { acknowledgeTargetGuide(); setTargetGuide(guideKind); } : undefined}
       highlightGuide={!preferences.seenTargetGuide?.[guideKind]}
@@ -1764,9 +1790,10 @@ function App() {
       feedback={activeShotFeedback}
       ringFeedback={activeRingFeedback}
       removed={activeRemovedMarker}
-      accessory={!seriesEditor && !completed && !past && entry && <TechniqueFocusOverlay selection={technique} showFocus={practiceUi.showFocus}
+      accessory={<>{!seriesEditor && !completed && !past && entry && <TechniqueFocusOverlay selection={technique} showFocus={practiceUi.showFocus}
+        onDismiss={() => savePracticeDisplay({ uiSettings: { ...practiceUi, showFocus: false }, lensShaftGuide: practice.lensShaftGuide })}
         onOpen={async () => { if (await saveEdit()) { setFocusDirect(true); setTechniqueOpen(true); } }}
-        onNote={async () => { if (await saveEdit()) { setQuickNote(true); setNotesScope({ seriesId: series.id }); } }} />}
+        onNote={async () => { if (await saveEdit()) { setQuickNote(true); setNotesScope({ seriesId: series.id }); } }} />}{photoControls}</>}
       onBlockedTap={suggestRound ? pulseNextRound : undefined} />}
     {error}
     {!seriesEditor && visionUndo?.after.id === entry?.id && visionUndo && <aside className="vision-saved-status">

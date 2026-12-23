@@ -47,8 +47,8 @@
 .timer-duration-settings summary { padding: 10px 14px; border: 1px solid var(--edge); border-radius: 12px; cursor: pointer; font-weight: 700; }
 .timer-duration-settings[open] .practice-timer-durations { margin-top: 18px; }
 .practice-timer-durations { display: flex; gap: 12px; }
-.timer-duration-field { display: flex; position: relative; align-items: center; flex: 1; min-width: 0; min-height: 56px; padding: 14px 12px 5px; border: 1px solid var(--edge); border-radius: 4px; }
-.timer-duration-field > span { position: absolute; left: 8px; top: -8px; padding: 0 4px; color: var(--muted); font-size: 12px; line-height: 16px; background: var(--surface); }
+.timer-duration-field { display: grid; grid-template-rows: 1fr auto; align-items: start; gap: 2px; flex: 1; min-width: 0; min-height: 56px; padding: 6px 8px 5px; border: 1px solid var(--edge); border-radius: 4px; }
+.timer-duration-field > span { color: var(--muted); overflow-wrap: anywhere; font-size: 12px; line-height: 16px; }
 .timer-duration-field input { min-width: 0; width: 100%; padding: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: 16px; line-height: 24px; }
 .timer-duration-field:focus-within { border-color: var(--accent); }
 .timer-duration-field:has(input:disabled) { opacity: .5; }

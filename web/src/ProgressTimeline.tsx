@@ -5,7 +5,7 @@ import { formatAverage } from './preferences.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { BottomSheet } from './ConditionsScreen.tsx';
 import { availableTimelineMetrics, DEFAULT_PROGRESS_FILTERS, filterProgressEntries, localToday, progressPeriodRange, progressFilterOptions, summarizeProgress, TIMELINE_METRICS, timelineComparison, timelineDate } from './progress-timeline.ts';
-import { chartLabel, chartScale, rankAverageScale } from './chart-metrics.ts';
+import { chartLabel, chartScale, chartWindowSegment, rankAverageScale } from './chart-metrics.ts';
 import { progressTone } from './progress-scoring.ts';
 import type { ProgressFilters, ProgressPeriod, TimelineGroup, TimelineMetric } from './progress-timeline.ts';
 import { ChoicePicker } from './ChoicePicker.tsx';
@@ -50,9 +50,33 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
     sum += value * weight; count += weight;
     return count ? { value: sum / count, joins } : null;
   });
+  // Scale from the actual displayed observations and displayed lines, not the
+  // complete filtered history. The cumulative guide may legitimately include
+  // older observations, but only its visible, connected segments affect scale.
+  const visibleSegments = group.points.flatMap((point, index) => {
+    const prior = group.points[index - 1];
+    const value = point.values[metric], before = prior?.values[metric];
+    if (!prior || before == null || value === null) return [];
+    const segment = chartWindowSegment({ x: prior.x, value: before }, { x: point.x, value }, start, end);
+    return segment ? [{ ...segment, comparable: compatible(point, prior) }] : [];
+  });
+  const visibleGuideValues = cumulative.flatMap((point, index) => {
+    const previous = cumulative[index - 1];
+    if (!point?.joins || !previous || group.points[index - 1].x < start || group.points[index].x > end) return [];
+    return [previous.value, point.value];
+  });
+  const edgeNoteValues = group.points.flatMap((point, index) => {
+    if (!notesAt(point).length || point.values[metric] === null) return [];
+    const next = group.points[index + 1];
+    const noteX = next ? (point.x + next.x) / 2 : point.x + Math.min(.25, 18 / width * windowSize);
+    const nextValue = next?.values[metric];
+    return noteX >= start && noteX <= end ? [nextValue == null ? point.values[metric]! : (point.values[metric]! + nextValue) / 2] : [];
+  });
   const chartValues = [
-    ...points.map(point => point.values[metric]!),
-    ...cumulative.flatMap(point => point ? [point.value] : []),
+    ...visible.flatMap(point => point.values[metric] === null ? [] : [point.values[metric]!]),
+    ...visibleSegments.flatMap(segment => [segment.first.value, segment.last.value]),
+    ...visibleGuideValues,
+    ...edgeNoteValues,
   ];
   const exercises = new Map(visible.flatMap(point => point.rank ? [[point.rank.exercise.id, point.rank.exercise] as const] : []));
   const rankAxis = metric === 'rank' ? rankAverageScale(chartValues, exercises.size === 1 ? exercises.values().next().value : undefined) : null;
@@ -79,12 +103,9 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
   }) : [];
   const selectionX = noteMarkers.find(marker => marker.point.id === selectedNoteId)?.x
     ?? (selected ? x(selected.x) : undefined);
-  const segments = group.points.flatMap((point, i) => {
-    const prior = group.points[i - 1];
-    const value = point.values[metric], before = prior?.values[metric];
-    if (!prior || before == null || value === null || point.x < start || prior.x > end) return [];
-    return [{ d: `M ${x(prior.x)} ${y(before)} L ${x(point.x)} ${y(value)}`, comparable: compatible(point, prior) }];
-  });
+  const segments = visibleSegments.map(({ first, last, comparable }) => ({
+    d: `M ${x(first.x)} ${y(first.value)} L ${x(last.x)} ${y(last.value)}`, comparable,
+  }));
   const comparablePath = segments.filter(segment => segment.comparable).map(segment => segment.d).join(' ');
   // Scores are still chronological observations when the class is unknown or
   // conditions change. A dashed link is descriptive, not a comparable trend.
@@ -146,7 +167,7 @@ function TimelinePlot({ group: source, metric, onOpen, selectedId, onSelect, foc
         style={{ top: y(value) }}>{axisLabel(value)}</span>)}</div>
       <div className="progress-timeline-scroll" ref={scroller} tabIndex={0} role="region" aria-label={`График: ${definition.label}. Стрелки влево и вправо выбирают тренировку.`}
         {...scrub}
-        data-testid="progress-trend-chart" onScroll={event => setScrollLeft(event.currentTarget.scrollLeft)}
+        data-testid="progress-trend-chart" data-scale-lower={lower} data-scale-upper={upper} onScroll={event => setScrollLeft(event.currentTarget.scrollLeft)}
         onKeyDown={event => {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
           event.preventDefault();

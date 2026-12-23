@@ -33,19 +33,21 @@ function NoteImpactChart({ impact, metric, format }: {
   const values = sides.flatMap(side => [side.values[metric], ...side.points.map(point => point.values[metric])])
     .filter((value): value is number => value !== null);
   if (!values.length) return <p className="report-metrics-muted" role="status">Нет измерений для графика.</p>;
-  const maximum = metric === 'average' ? 10 : metric === 'goldShare' || metric === 'stability' ? 100 : chartScale(values, metric).upper;
-  const y = (value: number) => 92 - 80 * value / maximum;
+  const { lower, upper, ticks } = chartScale(values, metric);
+  const axisTicks = ticks.length > 5
+    ? ticks.filter((_, index) => index === 0 || index === ticks.length - 1 || index % Math.ceil(ticks.length / 4) === 0) : ticks;
+  const y = (value: number) => 92 - 80 * (value - lower) / (upper - lower);
   const count = impact.before.points.length + impact.after.points.length;
   const step = 304 / (count + 1);
   const split = 8 + step * (impact.before.points.length + .5);
   return <figure className="note-impact-chart">
     <div className="note-impact-plot">
     <div className="note-impact-axis" aria-hidden="true">
-      {[maximum, maximum / 2, 0].map(value => <span key={value} style={{ top: `${100 * y(value) / 104}%` }}>{format(value)}</span>)}
+      {axisTicks.map(value => <span key={value} style={{ top: `${100 * y(value) / 104}%` }}>{format(value)}</span>)}
     </div>
     <svg viewBox="0 0 320 104" preserveAspectRatio="none" role="img"
-      aria-label={`Результаты по порядку, граница замечания и средние до и после. Шкала от ${format(0)} до ${format(maximum)}`}>
-      {[maximum, maximum / 2, 0].map(value => <line key={value} className="note-impact-guide" x1="0" x2="320" y1={y(value)} y2={y(value)} />)}
+      aria-label={`Результаты по порядку, граница замечания и средние до и после. Шкала от ${format(lower)} до ${format(upper)}`}>
+      {axisTicks.map(value => <line key={value} className="note-impact-guide" x1="0" x2="320" y1={y(value)} y2={y(value)} />)}
       <line className="note-impact-boundary" x1={split} x2={split} y1="4" y2="100" />
       {sides.map((side, index) => {
         const average = side.values[metric];

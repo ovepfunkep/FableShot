@@ -168,10 +168,22 @@ export async function initializeDemoStorage(isDiary: (value: unknown) => value i
       const fixture = await seed();
       if (localStorage.length) throw refuse();
       if (!isDiary(fixture.diary)) throw new Error('Не удалось проверить тестовый дневник.');
-      loaded = { ...fixture, revision: demoRevisionPrefix + crypto.randomUUID(), recovery: null };
+      const { addDemoPhotos } = await import('./demo-photos.ts');
+      const diary = addDemoPhotos(fixture.diary);
+      if (!isDiary(diary)) throw new Error('Не удалось проверить тестовые фотографии.');
+      loaded = { ...fixture, diary, revision: demoRevisionPrefix + crypto.randomUUID(), recovery: null };
       await storage.write(loaded, null, true);
     } else if (typeof loaded.revision !== 'string' || !loaded.revision.startsWith(demoRevisionPrefix) || !isDiary(loaded.diary)) {
       throw refuse();
+    } else {
+      const { addDemoPhotos } = await import('./demo-photos.ts');
+      const diary = addDemoPhotos(loaded.diary);
+      if (diary !== loaded.diary) {
+        if (!isDiary(diary)) throw new Error('Не удалось проверить тестовые фотографии.');
+        const enriched = { ...loaded, diary, revision: demoRevisionPrefix + crypto.randomUUID() };
+        await storage.write(enriched, loaded);
+        loaded = enriched;
+      }
     }
     indexed = storage;
     active = loaded;

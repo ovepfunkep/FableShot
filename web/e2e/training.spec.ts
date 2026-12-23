@@ -900,3 +900,50 @@ test('two fingers change zoom without flashing the lens or adding a shot', async
   await expect(page.locator('body')).toHaveAttribute('data-lens-shown', 'false');
   await expect(page.getByTestId('series-score')).toHaveText('0/0');
 });
+
+test('global zoom panel switch preserves pinch zoom and does not hide editor controls', async ({ page, context }) => {
+  await page.goto('./');
+  await openTraining(page);
+  const zoom = page.getByRole('button', { name: 'Сбросить приближение' });
+  await page.getByRole('button', { name: 'Увеличить' }).click();
+  await expect(zoom).toHaveText('1,5×');
+  await page.getByRole('button', { name: 'На главную', exact: true }).click();
+  const back = page.getByRole('button', { name: 'Назад', exact: true });
+  const switchZoom = page.getByTestId('setting-show-target-zoom');
+  async function settings() {
+    await page.getByTestId('open-settings').click();
+    await page.getByTestId('settings-training').click();
+    await expect(switchZoom).toBeVisible();
+  }
+  await settings();
+  await expect(switchZoom).toBeChecked();
+  await switchZoom.click();
+  await expect(switchZoom).not.toBeChecked();
+  await page.reload();
+  await settings();
+  await expect(switchZoom).not.toBeChecked();
+  await back.click(); await back.click();
+  await openTraining(page);
+  await expect(zoom).toHaveCount(0);
+  const b = await targetBounds(page);
+  const x = b.x + b.width / 2, y = b.y + b.height / 2;
+  const touch = (gap: number) => [{ id: 0, x: x-gap, y }, { id: 1, x: x+gap, y }];
+  const client = await context.newCDPSession(page);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touch(28) });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touch(56) });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByTestId('series-score')).toHaveText('0/0');
+  await page.getByTestId('target').tap();
+  await page.getByRole('button', { name: 'Завершить тренировку' }).click();
+  await page.getByTestId('training-confirm').click();
+  await page.locator('[data-testid^="report-end-"]').first().click();
+  await expect(zoom).toHaveText('1,0×');
+  await page.getByRole('button', { name: 'Закрыть редактор' }).click();
+  await back.click();
+  await settings();
+  await switchZoom.click();
+  await expect(switchZoom).toBeChecked();
+  await back.click(); await back.click();
+  await openTraining(page);
+  await expect(zoom).toHaveText('3,0×');
+});

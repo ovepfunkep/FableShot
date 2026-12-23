@@ -15,6 +15,7 @@ const releaseTitleByCode = new Map([
   ['92', 'отвернись я обновляюсь'],
   ['93', '01001000 01101001'],
   ['94', 'Последний перед СФО'],
+  ['95', 'Вот теперь точно последний'],
 ]);
 const defaultReleaseBody = 'Доступно обновление!';
 const releaseBodyByCode = new Map([
@@ -23,6 +24,7 @@ const releaseBodyByCode = new Map([
   ['92', 'Всё. Можно смотреть.'],
   ['93', 'Для расшифровки обновите приложение.'],
   ['94', 'Главное букву не перепутать. FableShot обновлён'],
+  ['95', 'Лимиты на гпт закончились 😭. FableShot обновлён.'],
 ]);
 
 export function releasePushMessage(release, { tag, code, commit, releaseId }) {

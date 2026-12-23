@@ -40,14 +40,15 @@ test('the release selects its fixed title and only the first supports background
   }
 });
 
-test('releases 0.30.46 through 0.30.50 use the chosen notifications and later codes retain the default', () => {
+test('releases 0.30.46 through 0.30.51 use the chosen notifications and later codes retain the default', () => {
   for (const [code, tag, title, body] of [
     ['90', 'v0.30.46', 'Мы научились видеть дырки', 'Родители гордятся. Vision обновлён.'],
     ['91', 'v0.30.47', 'Стрела сейчас с нами в одной комнате?', 'Обнови FableShot. Нам нужно убедиться.'],
     ['92', 'v0.30.48', 'отвернись я обновляюсь', 'Всё. Можно смотреть.'],
     ['93', 'v0.30.49', '01001000 01101001', 'Для расшифровки обновите приложение.'],
     ['94', 'v0.30.50', 'Последний перед СФО', 'Главное букву не перепутать. FableShot обновлён'],
-    ['95', 'v0.30.51', 'В этот раз без креатива', 'Доступно обновление!'],
+    ['95', 'v0.30.51', 'Вот теперь точно последний', 'Лимиты на гпт закончились 😭. FableShot обновлён.'],
+    ['96', 'v0.30.52', 'В этот раз без креатива', 'Доступно обновление!'],
   ]) {
     const name = `FableShot-android-${code}.apk`;
     const release = { ...published, tag_name: tag, assets: [{ ...published.assets[0], name,

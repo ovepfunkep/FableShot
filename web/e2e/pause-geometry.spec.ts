@@ -80,3 +80,45 @@ test('geometry trend shows exact RMS and offset values and respects its display 
     await expect(options.getByRole('button', { name, exact: true })).toHaveCount(0);
   }
 });
+
+test('resuming a saved training confirms switching and pauses the other session atomically', async ({ page }) => {
+  const old = completePractice(appendShot(emptyPractice(), { code: '9', points: 9, point: { x:.16,y:.02 } }), '2026-11-10T11:00:00Z');
+  const current = appendShot(emptyPractice(), { code:'10', points:10, point:{ x:0,y:0 } });
+  await page.addInitScript(({old,current}) => {
+    if (sessionStorage.getItem('resume-switch-seed')) return;
+    sessionStorage.setItem('resume-switch-seed','1');
+    localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({version:1, entries:[
+      {id:'old',title:'Прошлая',startedAt:'2026-11-10T10:00:00Z',practice:old},
+      {id:'active',title:'Текущая',startedAt:'2026-11-11T10:00:00Z',practice:current},
+    ]}));
+  }, {old,current});
+  await page.setViewportSize({width:320,height:640});
+  await page.goto('./');
+  await page.getByTestId('nav-history').click();
+  await page.getByTestId('session-old').click();
+  await page.getByTestId('session-resume').click();
+  const dialog = page.getByRole('dialog',{name:'Продолжить тренировку?'});
+  await expect(dialog).toContainText('Текущая');
+  await expect(dialog).toContainText('Она будет приостановлена');
+  await expect(dialog.getByTestId('session-resume-confirm')).toHaveText('Приостановить и продолжить');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  let diary = await readDiary(page);
+  expect(diary.entries.find(item => item.id==='old')!.practice.savedAt).not.toBeNull();
+  expect(diary.entries.find(item => item.id==='active')!.paused).not.toBe(true);
+  await page.getByTestId('session-resume').click();
+  await dialog.getByTestId('session-resume-confirm').click();
+  await expect(page.getByTestId('training-screen')).toBeVisible();
+  diary = await readDiary(page);
+  const resumed = diary.entries.find(item=>item.id==='old')!;
+  const paused = diary.entries.find(item=>item.id==='active')!;
+  expect(resumed.practice.savedAt).toBeNull();
+  expect(resumed.paused).toBe(false);
+  expect(resumed.practice.rounds.flatMap(r=>r.series).flatMap(s=>s.shots).map(s=>s.points)).toEqual([9]);
+  expect(paused.paused).toBe(true);
+  expect(paused.practice).toEqual(current);
+  await page.reload();
+  await openTraining(page);
+  await expect(page.getByTestId('training-screen')).toBeVisible();
+  expect((await readDiary(page)).entries.find(item=>item.id==='active')!.paused).toBe(true);
+});

@@ -68,6 +68,8 @@
 .report-conditions span { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .report-conditions svg { flex: none; width: 18px; height: 18px; }
 .report-resume { align-self: start; min-height: 44px; border: 0; border-radius: 22px; padding-inline: 12px; background: var(--surface); color: var(--accent); font-size: 14px; font-weight: 700; }
+.report-resume-sheet .primary { width: 100%; }
+.report-resume-warning { margin: 0 0 14px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
 .report-empty { margin: 0; color: var(--muted); font-size: 12px; line-height: 18px; }
 
 .report-round { display: flex; flex-direction: column; gap: 7px; }

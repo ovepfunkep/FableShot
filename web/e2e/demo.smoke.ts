@@ -124,3 +124,112 @@ test('old shortcut redirects to isolated demo origin before app code runs', asyn
     expect(response.headers()['cache-control']).toBe('no-store');
   }
 });
+
+test('fictional history has viewable synthetic photos and older demo rows are enriched once', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Демо · Тестовые данные')).toBeVisible();
+  const readPhotos = () => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('fableshot-demo-journal-v1');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => resolve(req.result);
+    });
+    try {
+      return await new Promise<Array<{ id: string; title: string; deleted: boolean; photos: number; bestEvaluated: boolean }>>((resolve, reject) => {
+        const req = db.transaction('entries').objectStore('entries').getAll();
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => resolve(req.result.filter(row => row.id.startsWith('demo-training-')).map(row => ({
+          id: row.id, title: row.title, deleted: !!row.deletedAt, photos: row.galleryPhotos?.length ?? 0,
+          bestEvaluated: row.galleryBestEvaluated === true,
+        })));
+      });
+    } finally { db.close(); }
+  });
+  const first = await readPhotos();
+  const live = first.filter(row => !row.deleted);
+  expect(live.length).toBeGreaterThan(20);
+  expect(live.every(row => row.photos > 0 && row.bestEvaluated)).toBe(true);
+  const recent = live.at(-1)!;
+  // Simulate a pre-gallery demo session, leaving all its actual training data intact.
+  await page.route(demoOrigin + '/fixture-probe', route => route.fulfill({ contentType: 'text/html', body: '<title>Demo fixture probe</title>' }));
+  await page.goto('/fixture-probe');
+  await page.evaluate(id => new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('fableshot-demo-journal-v1');
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('entries', 'readwrite');
+      const store = tx.objectStore('entries');
+      const read = store.get(id);
+      read.onsuccess = () => {
+        const row = read.result;
+        delete row.galleryPhotos;
+        delete row.galleryBestEvaluated;
+        row.title = 'Сохранённое изменение демо';
+        store.put(row);
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }), recent.id);
+  await page.goto('/');
+  await expect(page.getByText('Демо · Тестовые данные')).toBeVisible();
+  const updated = await readPhotos();
+  const enriched = updated.find(row => row.id === recent.id)!;
+  expect(enriched.title).toBe('Сохранённое изменение демо');
+  expect(enriched.photos).toBeGreaterThan(0);
+  expect(enriched.bestEvaluated).toBe(true);
+  for (const row of updated.filter(row => row.id !== recent.id)) expect(row).toEqual(first.find(old => old.id === row.id));
+  await page.getByTestId('nav-history').click();
+  await page.getByTestId('session-' + recent.id).click();
+  const intro = page.getByRole('button', { name: 'Понятно', exact: true });
+  if (await intro.isVisible()) await intro.click();
+  const best = page.getByTestId('gallery-best-series');
+  const picture = best.getByRole('img', { name: 'Фотография мишени' });
+  await expect(picture).toBeVisible();
+  await expect.poll(() => picture.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+});
+
+test('demo resumes a historical training with photos while safely pausing the current one', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Демо · Тестовые данные')).toBeVisible();
+  await page.getByTestId('home-start-training').click();
+  await page.getByTestId('target').click();
+  const number = page.getByTestId('physical-arrow-quick-1');
+  await expect.poll(async () => await number.isVisible() || (await page.getByTestId('series-score').textContent()) !== '0/0').toBe(true);
+  if (await number.isVisible()) await number.click();
+  await expect(page.getByTestId('series-score')).not.toHaveText('0/0');
+  await page.getByRole('button',{name:'Завершить тренировку',exact:true}).click();
+  await page.getByRole('button',{name:'На главную',exact:true}).click();
+  await page.getByTestId('nav-history').click();
+  await page.getByTestId('session-demo-training-27').click();
+  const intro = page.getByRole('button',{name:'Понятно',exact:true});
+  if (await intro.isVisible()) await intro.click();
+  await page.getByTestId('session-resume').click();
+  const resume = page.getByRole('dialog',{name:'Продолжить тренировку?'});
+  await expect(resume).toContainText('Она будет приостановлена');
+  await resume.getByTestId('session-resume-confirm').click();
+  await expect(page.getByTestId('training-screen')).toBeVisible();
+  const states = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve,reject) => {
+      const request = indexedDB.open('fableshot-demo-journal-v1');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise<Array<{ id:string; savedAt:string|null; paused:boolean; photos:number; shots:number }>>((resolve,reject) => {
+        const request = db.transaction('entries').objectStore('entries').getAll();
+        request.onsuccess = () => resolve(request.result.map(row => ({ id:row.id, savedAt:row.practice.savedAt,
+          paused:row.paused === true, photos:row.galleryPhotos?.length ?? 0,
+          shots:row.practice.rounds.flatMap((r:any)=>r.series).flatMap((series:any)=>series.shots).length })));
+        request.onerror = () => reject(request.error);
+      });
+    } finally { db.close(); }
+  });
+  const historical = states.find(row => row.id==='demo-training-27')!;
+  expect(historical.savedAt).toBeNull();
+  expect(historical.paused).toBe(false);
+  expect(historical.photos).toBeGreaterThan(0);
+  expect(states.filter(row=>row.savedAt===null&&!row.paused).map(row=>row.id)).toEqual(['demo-training-27']);
+  expect(states.some(row=>!row.id.startsWith('demo-training-') && row.paused && row.shots===1)).toBe(true);
+});

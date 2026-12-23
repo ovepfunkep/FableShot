@@ -96,7 +96,7 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
   tournaments?: readonly Tournament[];
   onBack: () => void;
   onSelectSeries: (seriesId: number) => void;
-  onResume: () => void;
+  onResume: (confirmedPauseId?: string) => Promise<boolean>;
   onTechnique: () => void;
   onChange: (next: Practice) => Promise<boolean>;
   onOpenMemo: (selection: TechniqueSelection) => void;
@@ -143,6 +143,8 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
   const [exportOpen, setExportOpen] = useState(false);
   const [conditionsOpen, setConditionsOpen] = useState(false);
   const [resumeOpen, setResumeOpen] = useState(false);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeError, setResumeError] = useState(false);
   const entry = entries.find(entry => entry.id === entryId);
   const tournament = entryId ? tournamentLinks(tournaments).get(entryId) : undefined;
   const tournamentName = tournament ? tournamentTitle(tournament.tournament) : undefined;
@@ -170,6 +172,7 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
   const currentConditions = current?.series.conditions;
   if (!uniqueConditions.size && currentConditions) uniqueConditions.set(JSON.stringify(currentConditions), currentConditions);
   const canResume = !!entry && !!(practice.savedAt || entry.paused) && !deleted;
+  const activeOther = entries.find(item => item.id !== entryId && item.practice.savedAt === null && !item.paused && !item.deletedAt);
   const start = entry && reportedTrainingStart(entry);
 
   return <main className="report-page" data-testid="journal-report" data-tournament={tournament ? true : undefined}>
@@ -317,11 +320,22 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
         onCorrectConditions();
       }}>Исправить условия</button>}
     </BottomSheet>}
-    {resumeOpen && canResume && <BottomSheet title="Продолжить тренировку?" onClose={() => setResumeOpen(false)}>
-      <button type="button" className="primary" data-testid="session-resume-confirm" onClick={() => {
-        setResumeOpen(false);
-        onResume();
-      }}>Продолжить</button>
+    {resumeOpen && canResume && <BottomSheet title="Продолжить тренировку?" className="report-resume-sheet" onClose={() => {
+      setResumeOpen(false); setResumeError(false);
+    }} onDismissRequest={() => !resumeBusy} startAtTop>
+      {activeOther && <p className="report-resume-warning">
+        Сейчас активна {activeOther.title ? <>тренировка «{activeOther.title}»</> : 'другая тренировка'}. Она будет приостановлена, все попадания сохранятся.
+      </p>}
+      {resumeError && <p role="alert" className="report-resume-warning">Не удалось продолжить тренировку. Проверь состояние дневника и повтори.</p>}
+      <button type="button" className="primary" data-testid="session-resume-confirm" disabled={resumeBusy} onClick={async () => {
+        if (resumeBusy) return;
+        setResumeBusy(true);
+        setResumeError(false);
+        try {
+          if (await onResume(activeOther?.id)) setResumeOpen(false);
+          else setResumeError(true);
+        } finally { setResumeBusy(false); }
+      }}>{resumeBusy ? 'Сохраняем…' : activeOther ? 'Приостановить и продолжить' : 'Продолжить'}</button>
     </BottomSheet>}
     {trashOpen && <BottomSheet title="Удалить тренировку?" onClose={() => setTrashOpen(false)}>
       <p>Тренировка переместится в корзину. Её можно восстановить из истории.</p>

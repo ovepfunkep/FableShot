@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
-import { scoreOutline } from './score-appearance.ts';
+import type { ReactNode } from 'react';
+import { historyOutlineSegments } from './score-appearance.ts';
+import { HistoryScoreBorder } from './HistoryScoreBorder.tsx';
 import { roundShots } from './practice.ts';
 import type { DiaryEntry } from './persistence.ts';
 import { loadDiary } from './persistence.ts';
@@ -83,11 +84,11 @@ function HistoryCard({ entry, hundredths, onOpen, tournament }: {
   const rank = statisticVisible(preferences, 'norms') ? trainingRankPace(practice, preferences.rankCategory ?? null) : null;
   const rankLabel = rankDisplayLabel(rank?.label ?? null);
   const progress = statisticVisible(preferences, 'progress_score') ? compactProgress(practice) : null;
-  const outline = scoreOutline(shots, preferences.colorTrainingBorders !== false && !preferences.hideScores && showResult && !draft);
+  const outline = historyOutlineSegments(shots, preferences.colorTrainingBorders !== false && !preferences.hideScores && showResult && !draft);
 
   return <button type="button" className={`journal-tab-history-card${entry.deletedAt ? ' is-deleted' : ''}${tournament ? ' is-tournament' : ''}`} onClick={onOpen} data-testid={`session-${entry.id}`}
-    data-score-outline={outline !== undefined || undefined}
-    style={outline ? { '--score-outline': outline } as CSSProperties : undefined}>
+    data-score-outline={outline.length > 0 || undefined}>
+    {outline.length > 0 && <HistoryScoreBorder segments={outline} />}
     <span className="journal-tab-card-title">
       <strong>{entry.title || (entry.paused ? 'Приостановленная тренировка' : draft ? 'Черновик тренировки' : 'Тренировка')}</strong>
       {isGroupTraining(entry) && <span title={entry.groupRoomName ?? 'Групповая тренировка'} aria-label={`Групповая тренировка${entry.groupRoomName ? ` · ${entry.groupRoomName}` : ''}`}><Icon name="group" /></span>}
@@ -101,7 +102,7 @@ function HistoryCard({ entry, hundredths, onOpen, tournament }: {
       {showAverage && <span className="journal-tab-icon-value" aria-label={`Средний балл ${formatAverage(average, hundredths)}`}>
         <TabIcon name="progress" /><strong>{formatAverage(average, hundredths)}</strong>
       </span>}
-      {progress && <span className="history-progress" data-progress-tone={progress.tone} aria-label={`Прогресс относительно похожих тренировок ${progress.text}`}>{progress.text}</span>}
+      {progress && <span className="history-progress" data-progress-tone={progress.tone} aria-label={`Прогресс относительно похожих тренировок ${progress.text}`}>{progress.text.replace(/^≈\s*/, '')}</span>}
       {rankLabel && <span className="history-rank" data-testid={`history-rank-${entry.id}`}
         aria-label={`Уровень по среднему ${rankLabel}`} title={`Уровень по среднему · ${rank?.classLabel ?? rankLabel}`}>
         {rankLabel}

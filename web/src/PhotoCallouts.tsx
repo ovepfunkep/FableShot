@@ -29,7 +29,7 @@ function scoreColors(score: PhotoCallout['score'], uncertain: boolean | undefine
   const value = Number.isFinite(n) ? n : 0;
   return [scoreColor(value), [0, 3, 4].includes(value) ? '#fff' : '#111811'];
 }
-export function PhotoCallouts({ marks, width, height, hideScores = false }: { marks: readonly PhotoCallout[]; width: number; height: number; hideScores?: boolean }) {
+export function PhotoCallouts({ marks, width, height, hideScores = false, showContactDot = true }: { marks: readonly PhotoCallout[]; width: number; height: number; hideScores?: boolean; showContactDot?: boolean }) {
   if (width < 35 || height < 20) return null;
   return <svg aria-hidden="true" viewBox={`0 0 ${width} ${height}`} style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}} data-testid="photo-callouts">
     {layoutPhotoCallouts(marks, width, height).map(mark => {
@@ -43,7 +43,7 @@ export function PhotoCallouts({ marks, width, height, hideScores = false }: { ma
           <line x1={x} y1={y} x2={label.x} y2={label.y} stroke={outline} strokeWidth="1.25" />
           <rect x={label.x-17} y={label.y-9.5} width="34" height="19" rx="5" fill={fill} stroke={outline} strokeWidth={mark.selected ? 2 : 1} style={{ filter: 'drop-shadow(0 1px 2px #0008)' }} />
           <text x={label.x} y={label.y+.5} fill={foreground} textAnchor="middle" dominantBaseline="middle" fontSize={mark.number ? 10 : text.length > 3 ? 11 : 13} fontWeight="700">{text}{mark.number ? (text ? ' · ' : '№') + mark.number : ''}</text></>}
-        <circle cx={x} cy={y} r={mark.selected ? 4 : 3} fill={fill} stroke={outline} strokeWidth="1.5" />
+        {(showContactDot || hidden) && <circle cx={x} cy={y} r={mark.selected ? 4 : 3} fill={fill} stroke={outline} strokeWidth="1.5" />}
       </g>;
     })}
   </svg>;

@@ -57,6 +57,8 @@ test('gallery preserves selected images, shows series statistics and supports cl
   await expect(page.getByTestId('history-shot-editor')).toBeVisible();
   const savedPhoto = page.getByTestId('saved-series-photo');
   await expect(savedPhoto.getByTestId('photo-callouts')).toBeVisible();
+  await expect(savedPhoto.getByTestId('photo-callouts').locator('circle')).toHaveCount(0);
+  await expect(savedPhoto.getByTestId('photo-callouts').locator('g line')).toHaveCount(6);
   for (const viewport of [{width:393,height:852},{width:320,height:600}]) {
     await page.setViewportSize(viewport);
     await expect.poll(async () => page.getByTestId('history-shot-editor').evaluate(editor => {
@@ -66,19 +68,49 @@ test('gallery preserves selected images, shows series statistics and supports cl
       const footer = editor.querySelector('.training-controls')!.getBoundingClientRect();
       return Math.abs(area.bottom - footer.bottom) <= 1 &&
         Math.abs(stage.bottom - footer.top) <= 1 &&
-        photo.top >= stage.top + 6 && photo.bottom <= stage.bottom - 6 &&
-        Math.abs((photo.top + photo.bottom) / 2 - (stage.top + stage.bottom) / 2) <= 2;
+        photo.top >= stage.top + 54 && photo.bottom <= stage.bottom - 6 &&
+        Math.abs((photo.top + photo.bottom) / 2 - (stage.top + stage.bottom + 48) / 2) <= 2;
     })).toBe(true);
     await page.screenshot({path:test.info().outputPath(`series-editor-${viewport.width}.png`)});
   }
   await page.setViewportSize({width:360,height:740});
-  await page.getByRole('button',{name:'Оригинал',exact:true}).click();
+  const processing = savedPhoto.getByRole('button',{name:'Обработка фото',exact:true});
+  await expect(processing).toHaveAttribute('aria-pressed','true');
+  const processingCorner = await processing.evaluate(node => {
+    const photo = node.closest('[data-testid=\"saved-series-photo\"]')!.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return { top: box.top-photo.top, right: photo.right-box.right };
+  });
+  expect(processingCorner.top).toBeCloseTo(6,0);
+  expect(processingCorner.right).toBeCloseTo(6,0);
+  await expect(page.getByTestId('history-shot-editor').locator('.gallery-segments')).toHaveCount(0);
+  await expect(page.getByTestId('series-view-toggle')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await processing.click();
+  await expect(processing).toHaveAttribute('aria-pressed','false');
   await expect(savedPhoto.getByTestId('photo-callouts')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('app.fableshot.series-photo-mode.v1'))).toBe('original');
-  await page.getByRole('button',{name:'Обработка',exact:true}).click();
+  const oldPosition = (await page.getByTestId('series-view-toggle').boundingBox())!;
+  await page.getByRole('button',{name:'Показать мишень',exact:true}).click();
+  await expect(page.getByTestId('target')).toBeVisible();
+  await expect(processing).toHaveCount(0);
+  await expect.poll(async () => {
+    const rect = (await page.getByTestId('series-view-toggle').boundingBox())!;
+    return Math.max(Math.abs(rect.x-oldPosition.x),Math.abs(rect.y-oldPosition.y));
+  }).toBeLessThanOrEqual(1);
+  const controls = await page.locator('.series-view-controls').evaluate(node => {
+    const a = node.getBoundingClientRect();
+    const b = node.closest('.practice')!.querySelector('.zoom-movable')!.getBoundingClientRect();
+    const stage = node.closest('.target-stage')!.getBoundingClientRect();
+    return Math.abs(a.top - stage.top - 6) <= 1 && a.bottom <= b.top;
+  });
+  expect(controls).toBe(true);
+  await page.getByRole('button',{name:'Показать фото',exact:true}).click();
+  await expect(processing).toHaveAttribute('aria-pressed','false');
+  await expect(savedPhoto.getByTestId('photo-callouts')).toHaveCount(0);
+  await processing.click();
   await expect(savedPhoto.getByTestId('photo-callouts')).toBeVisible();
   await expect(page.getByRole('img',{name:'Фотография мишени'})).toBeVisible();
-  await page.getByRole('button',{name:'Мишень',exact:true}).click();
+  await page.getByRole('button',{name:'Показать мишень',exact:true}).click();
   await expect(page.getByTestId('target')).toBeVisible();
   await page.getByRole('button',{name:'Закрыть редактор',exact:true}).click();
   await page.getByRole('button',{name:'Назад',exact:true}).first().click();
@@ -185,11 +217,25 @@ test('active training defaults to processed photo and remembers Target on reopen
   await page.getByTestId('home-start-training').click();
   const photo=page.getByTestId('saved-series-photo');
   await expect(photo.getByTestId('photo-callouts')).toBeVisible();
-  await page.getByRole('button',{name:'Мишень',exact:true}).click();
+  const processing = photo.getByRole('button',{name:'Обработка фото',exact:true});
+  await processing.click();
+  await expect(processing).toHaveAttribute('aria-pressed','false');
+  const oldPosition = (await page.getByTestId('series-view-toggle').boundingBox())!;
+  await page.getByRole('button',{name:'Показать мишень',exact:true}).click();
   await expect(page.getByTestId('target')).toBeVisible();
   await expect(photo).toHaveCount(0);
+  await expect.poll(async () => {
+    const rect = (await page.getByTestId('series-view-toggle').boundingBox())!;
+    return Math.max(Math.abs(rect.x-oldPosition.x),Math.abs(rect.y-oldPosition.y));
+  }).toBeLessThanOrEqual(1);
   await page.reload();
   await page.getByTestId('home-start-training').click();
   await expect(page.getByTestId('target')).toBeVisible();
   await expect(photo).toHaveCount(0);
+  await page.getByRole('button',{name:'Показать фото',exact:true}).click();
+  await expect(processing).toHaveAttribute('aria-pressed','false');
+  await expect(photo.getByTestId('photo-callouts')).toHaveCount(0);
+  await processing.click();
+  await expect(photo.getByTestId('photo-callouts')).toBeVisible();
+  await expect(page.getByTestId('series-score')).toHaveText('9/10');
 });

@@ -189,7 +189,7 @@ test('series averages use a compact vertical range, including identical results'
   await page.getByRole('button', { name: 'Статистика', exact: true }).click();
   const trend = page.getByTestId('training-mean-trend');
   await expect(trend.locator('.training-mean-axis span').first()).toHaveText('10,0');
-  await expect(trend.locator('.training-mean-axis span').last()).toHaveText('9,5');
+  await expect(trend.locator('.training-mean-axis span').last()).toHaveText('9,0');
   await trend.getByRole('button', { name: 'Показатель по сериям' }).click();
   await page.getByRole('dialog', { name: 'Показатель по сериям' }).getByRole('button', { name: 'Доля десяток' }).click();
   await expect(trend.getByTestId('training-mean-value')).toHaveText('100,0 %');

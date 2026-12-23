@@ -97,7 +97,7 @@ test('screen lock follows training visibility and the keep-awake preference', as
   expect(await page.evaluate(() => (window as any).screenLocks.released)).toBeGreaterThan(0);
 });
 
-test('memo drafts, numbered subpoints and immutable training snapshot survive reopening', async ({ page }) => {
+test('memo drafts, numbered subpoints and immutable training snapshot survive reopening', async ({ page, context }) => {
   await page.goto('./');
   await openTraining(page);
   await hit(page);
@@ -131,10 +131,17 @@ test('memo drafts, numbered subpoints and immutable training snapshot survive re
   await expect(showFocus).not.toBeChecked();
   await page.getByRole('button', { name: 'Назад', exact: true }).click();
   await expect(page.getByTestId('technique-target-focus')).toContainText('Плечи расслаблены');
-  await openSettings(page);
-  await showFocus.click();
-  await closeSettings(page);
-  await expect(page.getByTestId('technique-target-focus')).toHaveCount(0);
+  const focusPanel = page.getByTestId('technique-target-focus');
+  const box = (await focusPanel.boundingBox())!;
+  const client = await context.newCDPSession(page);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width/2, y: box.y + box.height/2 }] });
+  await expect(focusPanel).toHaveAttribute('data-focus-press', 'holding');
+  await expect.poll(async () => (await focusPanel.boundingBox())?.height ?? 0).toBeLessThan(box.height - 2);
+  await expect(focusPanel).toHaveCount(0);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByTestId('training-quick-note')).toBeVisible();
+  await expect(page.getByTestId('series-score')).toHaveText('10/10');
+  await expect(page.getByTestId('technique-window')).toHaveCount(0);
   await page.reload();
   await openTraining(page);
   await expect(page.getByTestId('technique-target-focus')).toHaveCount(0);
@@ -331,4 +338,44 @@ test('touch dragging previews the actual branch destination and commits only on 
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
   await expect(preview).toBeHidden();
   await expect(field('1-1')).toHaveValue('Дыхание');
+});
+
+test('drag and pinch cancel focus crushing; reduced motion still permits long hold', async ({ page, context }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('./');
+  await openTraining(page);
+  const panel = page.getByTestId('technique-target-focus');
+  await expect(panel).toBeVisible();
+  const client = await context.newCDPSession(page);
+  let b = (await panel.boundingBox())!;
+  const start = { id: 0, x: b.x+b.width/2, y: b.y+b.height/2 };
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+  await expect(panel).toHaveAttribute('data-focus-press', 'holding');
+  await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...start, x: start.x-28, y: start.y-22 }] });
+  await expect(panel).toHaveAttribute('data-focus-press', 'idle');
+  await page.waitForTimeout(700);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(panel).toBeVisible();
+  expect((await panel.boundingBox())!.y).toBeLessThan(b.y);
+  b = (await panel.boundingBox())!;
+  const x = b.x+b.width/2, y = b.y+b.height/2;
+  const fingers = (gap: number) => [{ id: 0, x: x-gap, y }, { id: 1, x: x+gap, y }];
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(12) });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(19) });
+  await expect(panel).toHaveAttribute('data-focus-press', 'idle');
+  await page.waitForTimeout(700);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(panel).toBeVisible();
+  await expect(page.getByTestId('series-score')).toHaveText('0/0');
+  await panel.tap();
+  await expect(page.getByTestId('technique-window')).toBeVisible();
+  await page.getByTestId('technique-back').click();
+  await expect(panel).toBeVisible();
+  b = (await panel.boundingBox())!;
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: b.x+b.width/2, y: b.y+b.height/2 }] });
+  await expect(panel).toHaveAttribute('data-focus-press', 'holding');
+  expect(await panel.evaluate(node => node.getAnimations().length)).toBe(0);
+  await expect(panel).toHaveCount(0);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByTestId('series-score')).toHaveText('0/0');
 });

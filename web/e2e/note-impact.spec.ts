@@ -101,6 +101,7 @@ test('series notes keep their original binding and respect uncertain training ch
   await page.getByTestId('progress-scope').click();
   await page.getByRole('dialog', { name: 'Выборка тренировок' }).getByRole('button', { name: /· Серии/ }).click();
   await expect(card.getByTestId('note-impact-average').locator('td')).toHaveText(['7,0', '10,0', /Улучшение/]);
+  await expect(card.getByRole('img', { name: /Шкала от 6,0 до 10,0/ }).locator('circle')).toHaveCount(2);
   await expect(card.getByTestId('note-impact-rms')).toHaveCount(0);
   await expect(card.getByTestId('note-impact-goldShare')).toHaveCount(0);
   await expect(card.locator('.note-impact-sizes')).not.toContainText('Стрелы');

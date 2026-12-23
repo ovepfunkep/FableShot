@@ -7,7 +7,7 @@ import {
 } from '../src/practice.ts';
 import type { Practice } from '../src/practice.ts';
 import { DEFAULT_CONDITIONS, MAX_SERIES_ARROWS } from '../src/conditions.ts';
-import { scoreOutline } from '../src/score-appearance.ts';
+import { scoreOutline, historyOutlineSegments } from '../src/score-appearance.ts';
 
 import { DEFAULT_LENS_SHAFT_GUIDE, DEFAULT_PREFERENCES } from '../src/preferences.ts';
 import { DEFAULT_PRACTICE_UI, practiceUiSettings, withPracticeDisplay } from '../src/practice-ui-settings.ts';
@@ -43,6 +43,14 @@ test('resuming a training keeps its original target and actual shots', () => {
   assert.equal(currentSeries(advanceSeries(active))!.series.initialTargetCount, undefined);
   const legacy = appendShot(emptyPractice(), ten);
   assert.equal(newPracticeWithTarget(legacy, 8), legacy);
+});
+
+test('history groups adjacent score colors and preserves their proportions', () => {
+  const shots = [7, 8, 9, 10, 10].map(points => ({ ...nine, points }));
+  const segments = historyOutlineSegments(shots, true);
+  assert.deepEqual(segments.map(({score, share}) => [score, share]), [[7,.4],[9,.2],[10,.4]]);
+  assert.equal(segments[1].color, segments[2].color);
+  assert.deepEqual(historyOutlineSegments(shots, false), []);
 });
 
 test('a ten has a separate outline color alongside nines', () => {

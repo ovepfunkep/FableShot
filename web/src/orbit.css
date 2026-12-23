@@ -126,7 +126,7 @@ html[data-theme-appearance] #root :is(.condition-chip,.equipment-chip,.technique
 #root .vision-round-assignment label:has(:checked) { background: var(--orbit-fill); color: var(--orbit-on); }
 #root .vision-round-assignment input { accent-color: var(--orbit-on); }
 #root .journal-shell { --journal-home-gutter: clamp(12px,4vw,18px); }
-#root .journal-home { gap: 14px; padding-top: 12px; }
+#root .journal-home { gap: 14px; padding-top: 9px; }
 html[data-theme-appearance] #root .journal-home > .journal-home-hero {
   color: var(--ink);
   isolation: isolate;
@@ -163,7 +163,7 @@ html[data-theme-appearance] #root .journal-home > .journal-home-hero {
   border: 1px solid var(--orbit-border);
   padding: 5px;
 }
-#root .journal-home-training-actions { margin-top: -1px; }
+#root .journal-home-training-actions { margin-top: -4px; }
 html[data-theme-appearance] #root .journal-home .journal-home-mini {
   width: clamp(44px,13vw,52px);
   height: clamp(44px,13vw,52px);
@@ -293,7 +293,7 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
 /* Input surfaces and session */
 #root .training-actions { background: none; border: 0; }
 #root .tile-heading { color: var(--accent); }
-#root .stage-tile .tile-score { font-size: clamp(19px,6vw,24px); }
+#root .stage-tile .tile-score { font-size: clamp(17px,5.5vw,22px); }
 #root .tile-score .score-limit { font-size: .68em; font-weight: 550; color: var(--muted); }
 
 #root .technique-target-focus { border-radius: 19px; }
@@ -360,7 +360,7 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
 }
 @media (max-height: 740px) {
   #root .journal-topbar { min-height: 60px; }
-  #root .journal-home { padding-top: 6px; gap: 10px; }
+  #root .journal-home { padding-top: 3px; gap: 10px; }
   #root .journal-home-insight[data-kind=record] { padding-block: 10px; }
   #root .journal-home-practice { padding-top: 4px; }
 }
@@ -368,7 +368,7 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
 
 /* The tournament adds a fourth Home block. Keep all four readable above navigation on short phones. */
 @media (max-height: 800px) {
-  #root .journal-home[data-has-tournament=true] { gap: 8px; padding-block: 6px 8px; }
+  #root .journal-home[data-has-tournament=true] { gap: 8px; padding-block: 3px 8px; }
   html[data-theme-appearance] #root .journal-home[data-has-tournament=true] > .journal-home-hero { gap: 6px; }
   #root .journal-home[data-has-tournament=true] .journal-home-hero h2 { max-width: none; font-size: clamp(24px, 7vw, 32px); }
   #root .journal-home[data-has-tournament=true] .journal-home-conditions { margin-block: 0; gap: 4px 9px; }
@@ -379,7 +379,7 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
 }
 
 @media (max-height: 710px) {
-  #root .journal-home[data-has-tournament=true] { gap: 6px; padding-block: 4px 5px; }
+  #root .journal-home[data-has-tournament=true] { gap: 6px; padding-block: 1px 5px; }
   #root .journal-home[data-has-tournament=true] .journal-upcoming { padding-block: 5px; }
   #root .journal-home[data-has-tournament=true] .journal-home-insight { padding-block: 7px; }
   #root .journal-home[data-has-tournament=true] .home-insight-copy { gap: 3px; }

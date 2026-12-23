@@ -61,6 +61,8 @@ export type TrainingPreferences = {
   keepAwake: boolean;
   trainingOnLockScreen?: boolean;
   useSystemScale?: boolean;
+  showTargetZoom?: boolean;
+  showPracticeFocus?: boolean;
   realArrowDiameter?: boolean;
   visionExperiment?: boolean;
   galleryEnabled?: boolean;
@@ -117,6 +119,8 @@ export function valid(value: unknown): value is TrainingPreferences {
       !Array.isArray(record.seenTargetGuide) && Object.entries(record.seenTargetGuide).every(([key, seen]) =>
         (key === 'standard' || key === 'triple') && seen === true)) &&
     (record.useSystemScale === undefined || typeof record.useSystemScale === 'boolean') &&
+    (record.showTargetZoom === undefined || typeof record.showTargetZoom === 'boolean') &&
+    (record.showPracticeFocus === undefined || typeof record.showPracticeFocus === 'boolean') &&
     (record.realArrowDiameter === undefined || typeof record.realArrowDiameter === 'boolean') &&
     (record.visionExperiment === undefined || typeof record.visionExperiment === 'boolean') &&
     ['galleryEnabled','galleryAutoLike','galleryAutoDelete','galleryGuideSeen'].every(key => record[key] === undefined || typeof record[key] === 'boolean') &&

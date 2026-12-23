@@ -77,16 +77,18 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; }
 .stage-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 20px; }
 .stage-tile-container { position: relative; min-width: 0; }
 .stage-tile-container .stage-tile { width: 100%; }
-.stage-rank-slot { position: absolute; right: 8px; bottom: 7px; }
+.stage-rank-slot { position: absolute; right: 6px; top: 2px; }
+.stage-rank-slot .rank-tag-compact { min-height: 32px; padding: 3px 4px; }
+.stage-tile-container:has(.stage-rank-slot) .tile-heading { max-width: 62%; }
 .stage-tile {
-  display: grid; grid-template-rows: 22px 30px 20px; gap: 3px;
-  min-width: 0; text-align: left; padding: 12px; background: var(--surface);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 24px 26px; gap: 3px 5px;
+  min-width: 0; text-align: left; padding: 6px 9px 8px; background: var(--surface); align-items: center;
   border: 1px solid #c6f43d7a; border-radius: 18px;
 }
-.tile-heading { font-size: 14px; line-height: 20px; font-weight: 700; color: var(--muted); }
+.tile-heading { grid-column: 1 / -1; grid-row: 1; font-size: 14px; line-height: 20px; font-weight: 700; color: var(--muted); white-space: nowrap; }
 .tile-heading strong { color: #f2f6ee; }
-.tile-score { font-size: 20px; line-height: 26px; letter-spacing: -.3px; font-weight: 700; font-variant-numeric: tabular-nums; overflow: hidden; }
-.tile-average { grid-row: 3; font-size: 12px; line-height: 18px; color: var(--muted); overflow: hidden; }
+.tile-score { grid-column: 1; grid-row: 2; font-size: clamp(17px,5.5vw,22px); line-height: 26px; letter-spacing: -.3px; font-weight: 700; font-variant-numeric: tabular-nums; overflow: hidden; }
+.tile-average { grid-row: 2; grid-column: 2; justify-self: end; font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; }
 
 .target-stage { position: relative; flex: 1; min-height: 0; }
 .target-surface { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
@@ -100,6 +102,10 @@ h1 { margin: 0; font-size: 18px; font-weight: 700; }
 .target-guide-button svg { width: 18px; height: 18px; }
 .target-guide-step { display: grid; gap: 8px; }
 .target-guide-step h3, .target-guide-step p { margin: 0; }
+.target-guide-actions { display: grid; gap: 12px; margin: 2px 0; }
+.target-guide-actions > div { display: grid; gap: 3px; }
+.target-guide-actions dt { font-weight: 700; font-size: .9rem; color: var(--ink); }
+.target-guide-actions dd { margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.45; }
 .target-guide-step img { width: 100%; max-height: 44dvh; object-fit: contain; border-radius: 12px; background: var(--app-bg); }
 .target-guide-controls { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 12px; }
 .target-guide-controls .primary { width: auto; min-width: 110px; }

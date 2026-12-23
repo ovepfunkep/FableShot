@@ -8,9 +8,21 @@ import type { Shot } from './target.ts';
 import { formatAverage } from './preferences.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { SeriesResult } from './SeriesResult.tsx';
+import { RankMedal } from './SportRanks.tsx';
+import { roundRank } from './sport-ranks.ts';
+import { statisticVisible } from './statistics-visibility.ts';
 import './stage-picker.css';
 
 type PickerKind = 'round' | 'series';
+
+const countPlural = new Intl.PluralRules('ru-RU');
+function stageVolume(series: number, arrows: number): string {
+  const count = (value: number, one: string, few: string, many: string) => {
+    const form = countPlural.select(value);
+    return value + ' ' + (form === 'one' ? one : form === 'few' ? few : many);
+  };
+  return count(series, 'серия', 'серии', 'серий') + ' · ' + count(arrows, 'стрела', 'стрелы', 'стрел');
+}
 
 type StagePickerProps = {
   kind: PickerKind;
@@ -113,7 +125,7 @@ export function StagePicker({ kind, practice, roundId, seriesId, onChoose, onClo
     : 'Начать новый раунд?';
   const confirmDescription = confirmEntry
     ? (isRound
-      ? `${confirmEntry.seriesCount} серий · ${confirmEntry.shots.length} стрел. Попадания этих серий будут удалены. Тренировка останется.`
+      ? `${stageVolume(confirmEntry.seriesCount, confirmEntry.shots.length)}. Попадания этих серий будут удалены. Тренировка останется.`
       : `${confirmEntry.shots.length} стрел. Попадания этой серии будут удалены.`)
     : 'Внесённые попадания останутся в текущем раунде. Пропущенные стрелы и серии не добавятся. Новый раунд начнётся с первой серии.';
 
@@ -133,16 +145,27 @@ export function StagePicker({ kind, practice, roundId, seriesId, onChoose, onClo
             const deleteLabel = `Удалить ${isRound ? 'раунд' : 'серию'} ${entry.number}`;
             const result = summarize(entry.shots);
             const average = formatAverage(result.average, preferences.averageHundredths);
+            const rank = isRound && !preferences.hideScores && statisticVisible(preferences, 'norms') && entry.shots.length
+              ? roundRank(practice, entry.id, preferences.rankCategory ?? null) : null;
+            const rankLabel = rank?.label === 'ниже порога' ? 'Без разряда' : rank?.label;
+            const rankDescription = rankLabel ? (rank?.finalResult ? 'Результат по нормативу: ' : 'Прогноз по среднему: ') + rankLabel : undefined;
             return <li key={entry.id} className={`stage-picker__card${isRound ? '' : ' stage-picker__card--series'}${entry.selected ? ' stage-picker__card--selected' : ''}`}>
               <button type="button" className={isRound ? 'stage-picker__select' : 'report-series stage-picker__series-select'}
                 data-testid={`training-select-${kind}-${entry.number}`}
-                aria-label={label} aria-pressed={entry.selected}
+                aria-label={label} aria-description={rankDescription} aria-pressed={entry.selected}
                 onClick={() => onChoose(entry.seriesId)}>
                 {!isRound ? <SeriesResult number={entry.number} shots={entry.shots}
                   score={preferences.hideScores ? undefined : `${result.points}/${result.maximum}`}
                   average={preferences.hideScores ? undefined : average}
                   totalTestId={`training-series-result-${entry.number}`} showHits={!preferences.hideScores} /> : <><span className="stage-picker__headline">
-                  <span className="stage-picker__name">{label}</span>
+                  <span className="stage-picker__name-group">
+                    <span className="stage-picker__name">{label}</span>
+                    {rank && rankLabel && <span className="stage-picker__rank" data-testid={`training-round-rank-${entry.number}`}
+                      data-final={rank.finalResult} title={rankDescription}>
+                      {rank.label !== 'ниже порога' && <RankMedal />}
+                      <strong>{rank.label === 'ниже порога' ? '—' : rankLabel}</strong>
+                    </span>}
+                  </span>
                   {entry.selected && <span className="stage-picker__current"
                     data-testid={`training-current-${kind}-${entry.number}`}>{isRound ? 'Текущий' : 'Текущая'}</span>}
                 </span>
@@ -151,7 +174,7 @@ export function StagePicker({ kind, practice, roundId, seriesId, onChoose, onClo
                   {result.points}/{result.maximum} очков · средний {average}
                 </span>}
                 <span className="stage-picker__volume" data-testid={`training-${kind}-volume-${entry.number}`}>
-                  {isRound ? `${entry.occupiedSeriesCount} серий · ${entry.shots.length} стрел` : `Стрел: ${entry.shots.length}`}
+                  {isRound ? stageVolume(entry.occupiedSeriesCount, entry.shots.length) : `Стрел: ${entry.shots.length}`}
                 </span>
                 </>}
               </button>

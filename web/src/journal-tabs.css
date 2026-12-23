@@ -83,6 +83,22 @@
 
 .journal-tab-history-card { display: grid; gap: 5px; min-width: 0; padding: 9px 12px; text-align: left; }
 .journal-tab-history-card:active { background: var(--raised); }
+/* Segmented score outline on history cards only. */
+html[data-theme-appearance="light"] .journal-tab-history-card {
+  --history-outline-yellow: #f4d87c;
+  --history-outline-glow: #f4d87ccc;
+  --score-outline-white: #817c68;
+  --score-outline-blue: #257ca9;
+  --score-outline-red: #c32649;
+}
+html[data-theme-appearance="dark"] .journal-tab-history-card {
+  --history-outline-yellow: #ffe49a;
+  --history-outline-glow: #ffe49ae0;
+}
+.journal-tab-history-card[data-score-outline]::after { content: none; }
+.history-score-border { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); overflow: visible; pointer-events: none; }
+.history-score-border [data-score="10"] { filter: drop-shadow(0 0 2.5px var(--history-outline-glow, #eac65a)); }
+@media (forced-colors: active) { .history-score-border { display: none; } }
 .journal-tab-card-title { display: flex; align-items: center; gap: 6px; font-size: .875rem; }
 .journal-tab-card-title > strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .journal-tab-card-title > span { display: inline-flex; color: var(--accent); }

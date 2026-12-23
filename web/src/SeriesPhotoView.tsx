@@ -6,8 +6,9 @@ import type { Shot } from './target.ts';
 import { PhotoCallouts } from './PhotoCallouts.tsx';
 import { paperToPreview } from './vision/geometry.ts';
 
-export function SeriesPhotoView({ photo, shots, view, hideScores, interactive = false }: {
+export function SeriesPhotoView({ photo, shots, view, hideScores, interactive = false, onToggleProcessing }: {
   photo: SeriesPhoto; shots: readonly Shot[]; view: 'original' | 'processed'; hideScores?: boolean; interactive?: boolean;
+  onToggleProcessing?: () => void;
 }) {
   const geometry = photo.geometry;
   const width = interactive ? 320 : 224;
@@ -46,7 +47,7 @@ export function SeriesPhotoView({ photo, shots, view, hideScores, interactive = 
     maxWidth:geometry && interactive ? `min(100%, ${100 * width / height}cqh)` : geometry ? `${Math.min(100, 75 * width / height)}%` : '100%',margin:'0 auto',
     overflow:'hidden',touchAction:interactive ? 'none' : undefined}} data-testid="saved-series-photo"
     onPointerDown={interactive ? event => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || (event.target instanceof Element && event.target.closest('button'))) return;
       pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});
       event.currentTarget.setPointerCapture(event.pointerId);
     } : undefined}
@@ -64,13 +65,22 @@ export function SeriesPhotoView({ photo, shots, view, hideScores, interactive = 
     } : undefined}>
     <div style={{position:'relative',transform:`translate(${pose.x}px,${pose.y}px) scale(${pose.scale})`}}>
       <img className="gallery-editor-photo" draggable={false} style={{display:'block',maxWidth:'100%',height:'auto',maxHeight:geometry ? undefined : interactive ? '100cqh' : '55dvh',width:geometry ? '100%' : 'auto'}} src={photo.jpeg} alt="Фотография мишени" />
-      {marks.length > 0 && <PhotoCallouts marks={marks} width={width} height={height} hideScores={hideScores} />}
+      {marks.length > 0 && <PhotoCallouts marks={marks} width={width} height={height} hideScores={hideScores} showContactDot={false} />}
     </div>
+    {geometry && onToggleProcessing && <button type="button" className="series-photo-processing" aria-label="Обработка фото"
+      aria-pressed={view === 'processed'} title={view === 'processed' ? 'Показать оригинал' : 'Включить обработку'}
+      data-testid="series-photo-processing" onDoubleClick={event => event.stopPropagation()}
+      onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onToggleProcessing(); }}>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        <path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/>
+      </svg><span>Обработка</span>
+    </button>}
   </div>;
 }
 
 export type SeriesPhotoMode = 'original' | 'processed' | 'target';
 const SERIES_PHOTO_KEY = 'app.fableshot.series-photo-mode.v1';
+const SERIES_PROCESSING_KEY = 'app.fableshot.series-photo-processing.v1';
 export function loadSeriesPhotoMode(): SeriesPhotoMode {
   try {
     const mode = localStorage.getItem(SERIES_PHOTO_KEY);
@@ -78,8 +88,29 @@ export function loadSeriesPhotoMode(): SeriesPhotoMode {
   } catch { /* use the default without persistent storage */ }
   return 'processed';
 }
+export function loadSeriesPhotoProcessing(): 'original' | 'processed' {
+  const mode = loadSeriesPhotoMode();
+  if (mode !== 'target') return mode;
+  try { return localStorage.getItem(SERIES_PROCESSING_KEY) === 'original' ? 'original' : 'processed'; }
+  catch { return 'processed'; }
+}
 export function saveSeriesPhotoMode(mode: SeriesPhotoMode) {
-  try { localStorage.setItem(SERIES_PHOTO_KEY, mode); } catch { /* current selection still applies */ }
+  try {
+    const previous = loadSeriesPhotoMode();
+    const processing = mode === 'target' ? previous : mode;
+    if (processing !== 'target') localStorage.setItem(SERIES_PROCESSING_KEY, processing);
+    localStorage.setItem(SERIES_PHOTO_KEY, mode);
+  } catch { /* current selection still applies */ }
+}
+export function SeriesViewToggle({ photo, onToggle }: { photo: boolean; onToggle: () => void }) {
+  const label = photo ? 'Показать мишень' : 'Показать фото';
+  return <button type="button" className="icon-button series-view-toggle" aria-label={label} title={label}
+    data-testid="series-view-toggle" onClick={onToggle}>
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {photo ? <><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></>
+        : <><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></>}
+    </svg>
+  </button>;
 }
 export function SeriesPhotoSwitch({mode,onMode}: {mode: SeriesPhotoMode; onMode: (mode: SeriesPhotoMode) => void}) {
   const options = [['original','Оригинал'],['processed','Обработка'],['target','Мишень']] as const;

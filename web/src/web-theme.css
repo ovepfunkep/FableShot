@@ -113,8 +113,7 @@ html[data-theme-appearance] :is(.lens, .arrow-slot) { border-color: var(--edge);
 html[data-theme-appearance] .arrow-entered { border-color: var(--muted); }
 html[data-theme-appearance] .arrow-entering { border-color: var(--accent); animation-name: theme-arrow-entering; }
 @keyframes theme-arrow-entering { from { border-color: var(--muted); } }
-html[data-theme-appearance] :is(.condition-input > span, .technique-window, .technique-field > span, .technique-footer) { background: var(--app-bg); }
-html[data-theme-appearance] :is(.condition-sheet .condition-input > span, .technique-sheet .technique-field > span) { background: var(--surface); }
+html[data-theme-appearance] :is(.technique-window, .technique-footer) { background: var(--app-bg); }
 html[data-theme-appearance] .sheet-handle { background: var(--muted); }
 html[data-theme-appearance] :is(.rank-next strong, .rank-scale__threshold--next) { color: var(--info); }
 html[data-theme-appearance] :is(.archive-reset, .assigned-ranks-form [role="alert"], .conditions-error, .diary-notes-grid [role="alert"],

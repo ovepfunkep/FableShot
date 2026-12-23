@@ -351,7 +351,7 @@ test('home starts the expanded practice timeline at the newest training and open
 });
 
 
-for (const [width, height] of [[360, 680], [390, 760]]) {
+for (const [width, height] of [[360, 680], [390, 760], [393, 852]]) {
   test(`Home fits with a running tournament and rescales visible averages at ${width}x${height}`, async ({ page }) => {
     const entries = Array.from({ length: 14 }, (_, index) => {
       const date = `2026-01-${String(index + 1).padStart(2, '0')}T11:00:00Z`;

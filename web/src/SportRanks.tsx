@@ -21,11 +21,11 @@ export function RankMedal() {
   </svg>;
 }
 
-export function RankTag({ rank, onOpen, testId }: { rank: StageRank; onOpen?: () => void; testId?: string }) {
+export function RankTag({ rank, onOpen, testId, compact = false }: { rank: StageRank; onOpen?: () => void; testId?: string; compact?: boolean }) {
   const label = rankDisplayLabel(rank.label);
   const forecast = !rank.finalResult && rank.evaluation?.pace;
-  const contents = <><strong>{forecast && <RankMedal />}{label ?? '—'}</strong><span>{rank.classLabel ?? 'Разряд'}</span></>;
-  if (onOpen) return <button type="button" className="rank-tag" data-testid={testId} onClick={onOpen}
+  const contents = <><strong>{(forecast || compact && !!label) && <RankMedal />}{label ?? '—'}</strong>{!compact && <span>{rank.classLabel ?? 'Разряд'}</span>}</>;
+  if (onOpen) return <button type="button" className={compact ? "rank-tag rank-tag-compact" : "rank-tag"} data-testid={testId} onClick={onOpen}
     aria-label={`${rank.scopeLabel} · ${forecast ? 'Прогноз ' : ''}${rank.label ?? 'разряд'}`}>{contents}</button>;
   return rank.label ? <span className="rank-tag" data-testid={testId}>{contents}</span> : null;
 }
@@ -33,20 +33,20 @@ export function RankTag({ rank, onOpen, testId }: { rank: StageRank; onOpen?: ()
 function RankDialog({ title, testId, onClose, children }: {
   title: string; testId: string; onClose: () => void; children: ReactNode;
 }) {
-  return <BottomSheet title={title} tag={testId} className="rank-dialog" onClose={onClose}>
-    {children}
+  return <BottomSheet title={title} tag={testId} className="rank-dialog" onClose={onClose} startAtTop>
+    <div className="rank-dialog-content">{children}</div>
   </BottomSheet>;
 }
 
-export function RankCategoryPreview({ category, profileCategory, onCategory, testId, onProfile }: {
+export function RankCategoryPreview({ category, profileCategory, onCategory, testId, onProfile, showPreviewLabel = true }: {
   category: RankCategory | null; onCategory: (category: RankCategory) => void; testId: string;
-  profileCategory: RankCategory | null; onProfile: () => void;
+  profileCategory: RankCategory | null; onProfile: () => void; showPreviewLabel?: boolean;
 }) {
   if (profileCategory === null) return <button type="button" className="rank-open-reference" onClick={onProfile}>Указать пол в профиле</button>;
   return <><div className="rank-filters" role="group" aria-label="Категория сравнения">
     {(['male', 'female'] as const).map(id => <button type="button" key={id} aria-pressed={category === id}
       data-testid={`${testId}-${id}`} onClick={() => onCategory(id)}>{id === 'male' ? 'М' : 'Ж'}</button>)}
-  </div>{category && category !== profileCategory && <p role="status">Предпросмотр · {RANK_CATEGORIES[category]}</p>}</>;
+  </div>{showPreviewLabel && category && category !== profileCategory && <p role="status">Предпросмотр · {RANK_CATEGORIES[category]}</p>}</>;
 }
 
 function RankSource() {
@@ -120,7 +120,7 @@ export function RankDetails({ rank: profileRank, trainingPractice, onClose, onOp
         </details>}
       </>}
       <div className="rank-detail-actions">
-        <RankCategoryPreview profileCategory={profileRank.category} category={rank.category} testId="rank-category"
+        <RankCategoryPreview showPreviewLabel={false} profileCategory={profileRank.category} category={rank.category} testId="rank-category"
           onCategory={setPreview} onProfile={onProfile} />
         <button type="button" className="rank-open-reference" data-testid="rank-open-reference" onClick={onOpenReference}>Вся сетка <span aria-hidden="true">›</span></button>
       </div>

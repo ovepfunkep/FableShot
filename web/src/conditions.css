@@ -10,8 +10,9 @@
 .condition-chip[aria-pressed=true] { background: var(--raised); }
 .condition-number-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .condition-number { min-width: 0; display: grid; gap: 4px; }
-.condition-input { position: relative; min-height: 58px; border: 1px solid var(--edge); border-radius: 16px; display: flex; align-items: center; padding: 14px 12px 4px; }
-.condition-input > span { position: absolute; top: -7px; left: 10px; background: #101610; padding-inline: 4px; color: var(--muted); font-size: 12px; }
+.condition-input { position: relative; min-height: 58px; border: 1px solid var(--edge); border-radius: 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 4px; padding: 5px 12px 4px; }
+.condition-input > span { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 16px; }
+.condition-input input:last-child { grid-column: 1 / -1; }
 .condition-input input { font: inherit; font-size: 16px; width: 100%; min-width: 0; border: 0; color: inherit; background: transparent; outline: none; }
 .condition-input b { font-size: 14px; font-weight: 500; color: var(--muted); padding-left: 4px; }
 .condition-input:focus-within { border-color: var(--accent); }
@@ -64,7 +65,6 @@ html[data-motion="off"] :is(.condition-sheet, [data-gesture-sheet])::backdrop { 
 .statistic-rules { margin-block: 12px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 12px; }
 .statistic-rules summary { padding-block: 6px; cursor: pointer; font-weight: 700; }
 .statistic-rules p { color: var(--muted); }
-.condition-sheet .condition-input > span { background: var(--surface); }
 .target-profile-list { display: grid; gap: 8px; }
 .target-profile-option { display: flex; align-items: center; gap: 12px; border: 1px solid var(--edge); background: transparent; padding: 12px; text-align: left; border-radius: 16px; }
 .target-profile-option[aria-pressed=true] { border-color: var(--accent-line); }

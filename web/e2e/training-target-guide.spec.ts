@@ -26,9 +26,17 @@ test('triple target follows the chosen order after numbered shots and restarts i
   await expect(help).toHaveText('Гайд');
   await help.click();
   const guide = page.getByTestId('target-guide');
+  await expect(guide).toContainText('Двойной тап + перетаскивание');
+  await expect(guide).toContainText('Два пальца');
+  await guide.getByRole('button', { name: 'Дальше' }).click();
   await expect(guide).toContainText('Переключай пятна');
   await guide.getByRole('button', { name: 'Дальше' }).click();
+  await expect(guide).toContainText('Задай порядок');
   await expect.poll(() => guide.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  for (const title of ['Отметь попадание','Проверь серию','Панели и подсказки']) {
+    await guide.getByRole('button', { name: 'Дальше' }).click();
+    await expect(guide.getByRole('heading', { name: title })).toBeVisible();
+  }
   await guide.getByRole('button', { name: 'Готово' }).click();
   await expect(help).toHaveText('');
   await expect(target).toHaveAttribute('data-focused-spot', '2');
@@ -65,4 +73,29 @@ test('new training suggests repeated titles and saves the chosen title', async (
   await expect(page.getByTestId('target')).toBeVisible();
   const created = (await readDiary(page)).entries.find(entry => entry.practice.savedAt === null);
   expect(created?.title).toBe('Тихий выстрел');
+});
+
+test('standard guide exposes gestures immediately and remains readable on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('./');
+  await openTraining(page);
+  await page.getByRole('button', { name: 'Гайд по мишени' }).click();
+  const guide = page.getByTestId('target-guide');
+  await expect(guide.getByRole('heading', { name: 'Жесты мишени' })).toBeVisible();
+  await expect(guide).toContainText('На втором касании не отрывай палец, а потяни мишень');
+  await expect(guide).toContainText('Разведи пальцы для приближения, сведи для отдаления');
+  await expect(guide.getByRole('button', { name: 'Дальше' })).toBeInViewport();
+  expect(await guide.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await guide.screenshot({path: '../.tools/target-guide-gestures-320.png'});
+  for (const title of ['Отметь попадание','Проверь серию','Панели и подсказки']) {
+    await guide.getByRole('button', { name: 'Дальше' }).click();
+    await expect(guide.getByRole('heading', { name: title })).toBeVisible();
+  }
+  await expect(guide).toContainText('Долгое удержание скрывает фокус');
+  await guide.getByRole('button', { name: 'Предыдущий шаг' }).click();
+  await expect(guide).toContainText('Проверь серию');
+  await guide.getByRole('button', { name: 'Дальше' }).click();
+  await guide.getByRole('button', { name: 'Готово' }).click();
+  await expect(guide).toHaveCount(0);
+  await expect(page.getByTestId('series-score')).toHaveText('0/0');
 });
