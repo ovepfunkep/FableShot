@@ -190,6 +190,16 @@ struct GuideStrip {
             if (median(contrast) < 10) return false;
             flanks.push_back(median(sideLight));
         }
+        // Check for a previously distinct core disappearing into broad shade.
+        if (mid(light, end - 24, end - 5) > 85) {
+            Values rear, nearContrast;
+            for (int i = end - 40; i < end - 24; ++i)
+                rear.push_back(std::min(difference(strip(i, 7), core[i]), difference(strip(i, 17), core[i])));
+            for (int i = end - 12; i < end - 2; ++i)
+                nearContrast.push_back(std::max(difference(strip(i, 7), core[i]),
+                                                difference(strip(i, 17), core[i])));
+            if (median(rear) > 30 && median(nearContrast) < 12) return false;
+        }
         if (r > 165) {
             double change = 0, spread = 0;
             for (int j = 0; j < 3; ++j) {

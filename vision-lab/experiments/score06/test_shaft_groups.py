@@ -10,7 +10,8 @@ from shaft_groups import (_clipped_neighbour, _crossed_neighbour, _exposed_core,
                           _touching_pair, duplicate_fit, is_vane, joined_tips, neighbours)
 from shaft_guides import Guide, _ends
 from shaft_marks import _visible_miss
-from shaft_print import _cast_shadow, _fragment_pair, _ink_chord, _paper_gap, _reverse_contact
+from shaft_print import (_cast_shadow, _fragment_pair, _ink_chord, _paper_gap, _printed_shadow,
+                         _reverse_contact)
 from test_geometry import printed_face
 
 
@@ -76,6 +77,42 @@ class ShaftGroupsTest(unittest.TestCase):
         self.assertFalse(_cast_shadow(self.image, 2, shadow, known))
         draw(self.image, shadow)
         self.assertFalse(_cast_shadow(self.image, 2, shadow, known))
+
+    def test_strong_shadow_must_follow_both_inks_and_share_a_darker_contact(self):
+        known = shaft((0, 200), (280, 200))
+        stripe = shaft((280, 479), (280, 200), support=190)
+        self.image[:340] = (70, 90, 230)
+        self.image[340:] = (230, 160, 30)
+        self.image[:, 274:287] //= 5
+        draw(self.image, known)
+
+        def shadow(anchor):
+            return _printed_shadow(self.image, self.matrix, 2, stripe, [stripe, anchor])
+
+        self.assertTrue(shadow(known))
+        # A visible end of its own must survive, even with the same stripe.
+        self.assertFalse(shadow(shaft((0, 200), (255, 200))))
+        self.image[340:, 274:287] = (14, 18, 46)
+        self.assertFalse(shadow(known))
+        draw(self.image, stripe)
+        self.assertFalse(shadow(known))
+
+    def test_shadow_lost_at_black_band_requires_alignment_and_shading_on_both_inks(self):
+        h = np.array([[1/400, 0, -1.], [0, 1/400, -.6], [0, 0, 1.]])
+        known = shaft((330, 40), (330, 240))
+        interrupted = shaft((0, 240), (96, 240))
+        self.image[:, 80:160] = 85
+        self.image[234:247, :80] = 160
+        self.image[234:247, 80:160] = 45
+        draw(self.image, known)
+
+        def shadow(anchor):
+            return _printed_shadow(self.image, h, 2, interrupted, [interrupted, anchor])
+
+        self.assertTrue(shadow(known))
+        self.assertFalse(shadow(shaft((330, 40), (330, 200))))
+        self.image[234:247, 80:160] = 85
+        self.assertFalse(shadow(known))
 
     def test_only_a_cropped_band_with_an_unbroken_ink_flank_is_a_chord(self):
         h = np.array([[1/400, 0, -.15], [0, 1/400, -.97], [0, 0, 1.]])
@@ -187,6 +224,13 @@ class ShaftGroupsTest(unittest.TestCase):
         self.assertFalse(duplicate_fit(shaft((50, 218), (330, 202), 3, 12, 40), strong))
         weak.support = 120
         self.assertFalse(duplicate_fit(weak, strong))
+
+    def test_early_stop_must_cover_the_shaft_and_stay_inside_its_tip(self):
+        strong = shaft((50, 200), (330, 200))
+        self.assertTrue(duplicate_fit(shaft((60, 193), (321, 205), 3, 12, 40), strong))
+        for start, end in [((60, 193), (339, 205)), ((60, 193), (321, 210)),
+                           ((60, 193), (318, 200)), ((180, 193), (321, 205))]:
+            self.assertFalse(duplicate_fit(shaft(start, end, 3, 12, 40), strong))
 
     def test_middle_requires_a_solid_shaft_with_a_visible_end(self):
         sides = [shaft((70, 220+sign*24), (350, 220+sign*12)) for sign in (-1, 1)]

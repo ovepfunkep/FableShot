@@ -8,12 +8,17 @@ import numpy as np
 def duplicate_fit(weak, strong):
     """The weaker centre line must lie inside the stronger taper throughout."""
     if (weak.support <= 0 or 2*weak.support >= strong.support or weak.axis @ strong.axis < .995
-            or math.dist(weak.tip, strong.tip) >= strong.width or weak.base < 3*weak.width):
+            or weak.base < 3*weak.width):
         return False
     points = np.array([weak.tip, weak.origin])-strong.tip
     length = math.dist(strong.tip, strong.origin)
     along = -points @ strong.axis
     if not length or along[1] > length+strong.base:
+        return False
+    # A shorter edge fit can stop one diameter early on the same core.
+    # Never extend this allowance past the observed tip or to a short fragment.
+    if (math.dist(weak.tip, strong.tip) >= strong.width and
+            not (0 < along[0] < 2*strong.width and along[1]-along[0] > .8*length)):
         return False
     radii = strong.width+(strong.base-strong.width)*along/length
     # Both sides of the fitted taper are straight, so checking both ends

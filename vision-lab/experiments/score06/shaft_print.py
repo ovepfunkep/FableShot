@@ -455,6 +455,72 @@ def _ink_chord(image, matrix, trace):
                 np.sum(light[:, 2-j] > 140) >= 10 for j in (0, 2)))
 
 
+def _printed_shadow(image, matrix, unit, trace, traces):
+    """The paper remains visible through a stripe pointing at a darker shaft."""
+    length = math.dist(trace.origin, trace.tip)/unit
+    if length < 40:
+        return False
+    on_black = 112 <= math.hypot(*paper_mm(matrix, trace.tip)) <= 168
+    normal = trace.axis[::-1]*[1, -1]
+    anchors = []
+    for other in traces:
+        if other is trace or not other.support or math.dist(other.origin, other.tip) < 40*unit:
+            continue
+        delta = (other.tip-trace.tip)/unit
+        ahead = delta @ trace.axis
+        # A shadow can disappear at a change of ink long before the
+        # shaft. Allow a small angular error on the extrapolated axis.
+        shared = np.linalg.norm(delta) <= 8 and trace.axis @ other.axis < .8
+        if shared or (on_black and ahead >= -6 and abs(delta @ normal) <= 6 + .02*max(0, ahead)):
+            anchors.append((other, shared))
+    if not anchors:
+        return False
+
+    # Follow the core in 2 mm steps. Look just beyond the apparent end
+    # too, since black ink can swallow both edges of a light shadow.
+    d = np.arange(-min(400, int(length))+3, 19, 2)
+    path = trace.tip + d[:, None]*unit*trace.axis
+    grid = path[:, None] + np.array([-9, -6, 0, 6, 9])[:, None]*unit*normal
+    pixels = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR).astype(float)
+    core = pixels[:, 2]
+    light = core.max(axis=1)
+    body = d <= -4
+    # At a shared contact demand two different inks in the stripe, each
+    # confirmed on exposed paper. A coloured shaft alone is insufficient.
+    flanks = pixels[:, [0, 4]]
+    contrast = flanks.max(axis=2)-light[:, None]
+    colour = flanks[:, :, 0]-flanks[:, :, 2]
+    tint = core[:, 0]-core[:, 2]
+
+    def ink(sign):
+        matching = ((sign*colour > 65) & (contrast >= 25)).any(axis=1)
+        return np.count_nonzero(body & (sign*tint > 15) & matching) >= 8
+
+    coloured = ink(1) and ink(-1)
+    # On a white-to-black crossing the background and the stripe darken
+    # together, with the stripe still darker than either flank on both inks.
+    sides = pixels[:, [1, 3]]
+    level = sides.max(axis=2)
+    drop = level.min(axis=1)-light
+    white = (body & (level.min(axis=1) > 165) & (np.ptp(sides, axis=2).max(axis=1) < 40)
+             & (light > 85) & (np.ptp(core, axis=1) < 40) & (drop > 25))
+    black = (level.max(axis=1) < 125) & (drop >= 18) & (light < 65)
+    crossing = (np.count_nonzero(white) >= 10 and
+                np.count_nonzero(black & (d > d[white][-1]) & (d <= d[white][-1]+24)) >= 4)
+    if not (coloured or crossing):
+        return False
+    typical = np.median(light[body])
+    for other, shared in anchors:
+        if not crossing and not shared:
+            continue
+        points = other.origin + np.linspace(.1, .9, 17)[:, None]*(other.tip-other.origin)
+        values = cv.remap(image, points[None].astype(np.float32), None, cv.INTER_LINEAR,
+                          borderMode=cv.BORDER_REPLICATE)[0]
+        if np.median(values.max(axis=1)) < min(90, typical-12):
+            return True
+    return False
+
+
 def _cast_shadow(image, unit, trace, other):
     """A shadow converges on a real contact but still shows the coloured paper."""
     if (trace.support >= other.support or trace.axis @ other.axis > .8 or
@@ -621,6 +687,7 @@ def inspect_contacts(image, matrix, unit, marks, traces, *, spot=False, margin=3
     # Keep independently entering shafts even when they almost coincide.
     for i in reversed(range(len(traces))):
         if not spot and (_paper_gap(image, unit, traces[i], traces) or _ink_chord(image, matrix, traces[i]) or
+                         _printed_shadow(image, matrix, unit, traces[i], traces) or
                          any(duplicate_fit(traces[i], other) or is_vane(image, unit, traces[i], other)
                              or _cast_shadow(image, unit, traces[i], other)
                              for other in traces)):

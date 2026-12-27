@@ -2,8 +2,13 @@
 bool duplicateFit(const Trace &a, const Trace &b) {
     double length = distance(b.tip, b.origin);
     if (a.support <= 0 || 2 * a.support >= b.support || a.axis.dot(b.axis) < .995 ||
-        distance(a.tip, b.tip) >= b.width || a.base < 3 * a.width || !length ||
+        a.base < 3 * a.width || !length ||
         (b.tip - a.origin).dot(b.axis) > length + b.base)
+        return false;
+    // The weaker fit may stop one diameter early, inside the same shaft.
+    double shortfall = (b.tip - a.tip).dot(b.axis);
+    if (distance(a.tip, b.tip) >= b.width &&
+        !(shortfall > 0 && shortfall < 2 * b.width && (a.tip - a.origin).dot(b.axis) > .8 * length))
         return false;
     for (Point d : {a.tip - b.tip, a.origin - b.tip})
         if (std::abs(d.dot(across(b.axis))) >= b.width - (b.base - b.width) * d.dot(b.axis) / length)

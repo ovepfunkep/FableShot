@@ -107,6 +107,74 @@ struct Inspection {
 
     double margin(Point p) const { return std::min({p.x, p.y, im.cols - p.x, im.rows - p.y}); }
 
+    // Look for visible print along a stripe pointing at a darker shaft.
+    // Only extrapolate beyond a false stop near the black band.
+    bool printedShadow(const Trace &t) const {
+        double length = distance(t.origin, t.tip) / unit;
+        if (length < 40) return false;
+        double r = radialDistance(h, t.tip);
+        Point normal = across(t.axis);
+        std::vector<std::pair<const Trace *, bool>> anchors;
+        for (const auto &q : traces) {
+            if (&t == &q || !q.support || distance(q.origin, q.tip) < 40 * unit) continue;
+            Point delta = (q.tip - t.tip) / unit;
+            double ahead = delta.dot(t.axis);
+            bool shared = cv::norm(delta) <= 8 && t.axis.dot(q.axis) < .8;
+            if (shared || (r >= 112 && r <= 168 && ahead >= -6 &&
+                           std::abs(delta.dot(normal)) <= 6 + .02 * std::max(0., ahead)))
+                anchors.emplace_back(&q, shared);
+        }
+        if (anchors.empty()) return false;
+
+        int start = 3 - std::min(400, int(length));
+        double offsets[] = {-9, -6, 0, 6, 9};
+        auto strip = sample(im, (18 - start) / 2 + 1, 5, [&](int i, int j) {
+            return t.tip + (start + 2 * i) * unit * t.axis + offsets[j] * unit * normal;
+        }, cv::BORDER_CONSTANT);
+        int blue = 0, red = 0, white = 0, black = 0, lastWhite = start;
+        Values body;
+        auto spread = [](Colour c) { return maxChannel(c) + maxChannel(-c); };
+        for (int i = 0; i < strip.rows; ++i) {
+            int d = start + 2 * i;
+            Colour core = strip(i, 2), left = strip(i, 1), right = strip(i, 3);
+            double light = maxChannel(core), lo = std::min(maxChannel(left), maxChannel(right));
+            double hi = std::max(maxChannel(left), maxChannel(right));
+            if (d <= -4) {
+                body.push_back(light);
+                auto ink = [&](int sign) {
+                    if (sign * (core[0] - core[2]) <= 15) return false;
+                    for (int j : {0, 4}) {
+                        Colour flank = strip(i, j);
+                        if (sign * (flank[0] - flank[2]) > 65 && maxChannel(flank) - light >= 25)
+                            return true;
+                    }
+                    return false;
+                };
+                blue += ink(1);
+                red += ink(-1);
+                if (lo > 165 && std::max(spread(left), spread(right)) < 40 && light > 85 &&
+                    spread(core) < 40 && lo - light > 25) {
+                    ++white;
+                    lastWhite = d;
+                    black = 0;
+                }
+            }
+            if (d > lastWhite && d <= lastWhite + 24 && hi < 125 && lo - light >= 18 && light < 65)
+                ++black;
+        }
+        bool crossing = white >= 10 && black >= 4;
+        if (!crossing && (blue < 8 || red < 8)) return false;
+        double limit = std::min(90., median(body) - 12);
+        for (auto [q, shared] : anchors) {
+            if (!crossing && !shared) continue;
+            auto shaft = sample(im, 17, 1, [&](int i, int) {
+                return q->origin + (.1 + .05 * i) * (q->tip - q->origin);
+            });
+            if (median(column(brightness(shaft), 0)) < limit) return true;
+        }
+        return false;
+    }
+
     // The paper colour persists under a shadow converging on a real shaft.
     bool castShadow(const Trace &t, const Trace &q) const {
         if (t.support >= q.support || t.axis.dot(q.axis) > .8 ||
@@ -188,7 +256,8 @@ struct Inspection {
         for (int i = int(traces.size()) - 1; i >= 0; --i) {
             const auto &t = traces[i];
             if (radius == 200 &&
-                (paperGap(t) || inkChord(t) || std::any_of(traces.begin(), traces.end(), [&](const Trace &q) {
+                (paperGap(t) || inkChord(t) || printedShadow(t) ||
+                 std::any_of(traces.begin(), traces.end(), [&](const Trace &q) {
                      return duplicateFit(t, q) || vane(im, unit, t, q) || castShadow(t, q);
                  })))
                 drop(i);

@@ -214,6 +214,14 @@ def _ends(image, matrix, unit, centre, axis, length, half, traces=()):
             shade = color[end-24:end-5].max(axis=1)
             if np.median(flank-shade[:, None], axis=0).min() < 10:
                 continue
+            # A penumbra can broaden until only the distant edges remain.
+            # Require a previously distinct core so a wide shaft survives.
+            if np.median(shade) > 85:
+                near = strip[::sign][end-40:end-2, [7, 17]]
+                edges = abs(near-color[end-40:end-2, None]).max(axis=2)
+                if (np.median(edges[:16].min(axis=1)) > 30 and
+                        np.median(edges[-10:].max(axis=1)) < 12):
+                    continue
             # Drifting off the side of another arrow produces a slow fade.
             # Only demand a sharp step on white, beyond the uncertainty
             # of the black/white boundary and the radius of the shaft.

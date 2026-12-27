@@ -19,6 +19,22 @@ def small_face():
 
 
 class GuideTest(unittest.TestCase):
+    def test_light_guide_on_white_needs_a_narrow_core_at_the_contact(self):
+        image, matrix = small_face()
+        image[:] = 230
+        image[222:229, :60] = 120
+
+        def contacts():
+            return [q for q in _ends(image, matrix, 1, np.array([30., 225.]),
+                                     np.array([1., 0.]), 46, 3) if not q.fragment]
+
+        self.assertTrue(contacts())
+        # Wide shade keeps the distant edges and the brightness step.
+        image[219:232, 46:60] = 120
+        self.assertFalse(contacts())
+        image[219:232, :60] = 120
+        self.assertTrue(contacts())
+
     def test_clipped_shaft_needs_a_similar_neighbour_and_a_visible_end(self):
         image, matrix = small_face()
         image[210:241, 23:40] = 15  # dark tape hides the sides
