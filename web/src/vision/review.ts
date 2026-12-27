@@ -58,7 +58,7 @@ export function rejectedPredictions(draft: ReviewDraft): RejectedPrediction[] {
 
 export function reviewShot(mark: DraftMark, spec: TargetSpec): Shot | null {
   if (mark.requiresConfirmation && mark.state !== 'confirmed') return null;
-  const local = mark.point && targetInput(mark.point, getTargetProfile(spec.profileId)!);
+  const local = !mark.miss && mark.point ? targetInput(mark.point, getTargetProfile(spec.profileId)!) : null;
   const geometric = mark.miss ? { point: null, points: 0, code: 'M' } : local && markTargetPoint(local.point, spec);
   if (!geometric) return null;
   const measured = local && mark.ringOffsetMm
@@ -157,16 +157,21 @@ export function mergeScan(draft: ReviewDraft, result: VisionResult, expectedSess
         scorePoint({ x: radius + delta, y: 0 }, spec).code !== 'X';
       const scoreRange = observation.score06!.scoreRanges?.[index] ??
         paperScoreRange(point, spec, detail?.uncertaintyMm, detail?.ringOffsetMm);
+      // Score06 also checks the backstop to 1.3 radii on full faces. Keep the
+      // contact for photo review only. The diary cannot plot it in the miss ring.
+      const backstop = !valid && expected === 'full' && detail?.spot === undefined &&
+        Math.hypot(local.x, local.y) <= 1.3 + 1e-9 && detail?.positionUncertain === true &&
+        detail.score === 0 && detail.range[1] === 0 && scoreRange[1] === 0;
       // Definite scores may be committed only after the session-level review guards pass.
       const extra = !!observation.score06!.scoreRanges && scoreRange[0] === 0 && scoreRange[1] > 1;
       const certain = !checkX && !detail?.positionUncertain && valid && !!markTargetPoint(local, spec)?.point && scoreRange[0] === scoreRange[1] && scoreRange[0] > 0;
-      proposals.set(id, { id, point: valid ? point : null,
+      proposals.set(id, { id, point: valid || backstop ? point : null,
         frame: { sessionId, frameId }, region: null,
         uncertaintyRadius: detail ? detail.uncertaintyMm / 200 : observation.calibration.uncertaintyRadius,
         ...(checkX && { checkX: true as const }),
         ...(detail?.positionUncertain && { positionUncertain: true as const }),
         ...(detail?.ringOffsetMm && { ringOffsetMm: detail.ringOffsetMm }),
-        state: certain ? 'confirmed' : 'provisional', requiresConfirmation: true, miss: false, scoreRange: extra ? [scoreRange[1], scoreRange[1]] : scoreRange,
+        state: certain ? 'confirmed' : 'provisional', requiresConfirmation: true, miss: backstop, scoreRange: extra ? [scoreRange[1], scoreRange[1]] : scoreRange,
         ...(extra && { additional: true as const }), ...(certain && { confirmedScore: scoreRange[0] }) });
     });
     observation.score06.additional?.forEach(({ point, score }, index) => {

@@ -702,12 +702,12 @@ void cap(const Image &im, Trace &t) {
         if (mid(v, 53, 65) < 120) return;
         int first = 0;
         while (first < 65 && v[first] <= 110) ++first;
-        offsets.push_back(-.5 + .05 * first - std::sqrt(1 - across[j] * across[j]));
+        offsets.push_back((first - 10) / 20. - std::sqrt(1 - across[j] * across[j]));
     }
     double shift = median(offsets);
     cv::Scalar avg, sigma;
     cv::meanStdDev(offsets, avg, sigma);
-    if (sigma[0] < .18 && shift > .25 && shift < .85) t.tip += .5 * shift * t.width * t.axis;
+    if (sigma[0] < .18 && shift > .25 && shift <= .85 + 1e-10) t.tip += .5 * shift * t.width * t.axis;
 }
 
 void foregroundEdge(const Image &im, Trace &t, const Traces &others) {
@@ -818,6 +818,41 @@ Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, si
 
 // Correct a divider only with two consistent arcs. A short arc may
 // support a question without moving the nominal score or contact.
+// A continuous blue-to-black transition can be located with the midpoint
+// of the two measured colours, even on a shaded sheet.
+double blueEdge(const Image &im, const Matrix &inverse, double angle) {
+    auto pixels = sample(im, 40, 49, [&](int i, int j) {
+        double a = angle + (i < 20 ? -1 : 1) * (4 + .5 * (i % 20)) / 120;
+        return project(inverse, Point(std::cos(a), std::sin(a)) * ((114 + .25 * j) / 200));
+    }, cv::BORDER_CONSTANT);
+    Values shifts[2];
+    for (int i = 0; i < 40; ++i) {
+        auto blue = [&](int j) { return pixels(i, j)[0] - pixels(i, j)[2]; };
+        Values inner, outer, light;
+        for (int j = 0; j < 8; ++j) {
+            inner.push_back(blue(j));
+            outer.push_back(blue(j + 41));
+            light.push_back(maxChannel(pixels(i, j + 41)));
+        }
+        double a = median(inner), b = median(outer);
+        double ink = median(light); // Exclude the black padding outside the sensor.
+        if (a <= 80 || std::abs(b) >= 35 || ink <= 35 || ink >= 140) continue;
+        int count = 0, crossings = 0;
+        bool last = false;
+        for (int j = 0; j < 49; ++j) {
+            bool insideBlue = blue(j) > (a + b) / 2;
+            count += insideBlue;
+            crossings += j && insideBlue != last;
+            last = insideBlue;
+        }
+        if (crossings == 1) shifts[i / 20].push_back((count - .5) * .25 - 6);
+    }
+    for (const auto &v : shifts)
+        if (v.size() < 15 || deviation(v, 0, int(v.size())) > .5) return 0;
+    double left = median(shifts[0]), right = median(shifts[1]), shift = (left + right) / 2;
+    return std::abs(left - right) <= 1 && std::abs(shift) >= 1 && std::abs(shift) <= 4 ? shift : 0;
+}
+
 void divider(const Image &im, const Matrix &inverse, Hit &hit) {
     double d = cv::norm(hit.mm), angle = std::atan2(hit.mm.y, hit.mm.x);
     int radius = 20 * cvRound(d / 20);
@@ -828,6 +863,10 @@ void divider(const Image &im, const Matrix &inverse, Hit &hit) {
     };
     if (radius % 40 == 0) {
         if (std::abs(d - radius - 3) > 5) return;
+        if (radius == 120 && hit.tolerance <= 3.5) {
+            hit.ringOffset = blueEdge(im, inverse, angle);
+            if (hit.ringOffset) return;
+        }
         auto move = colourBoundary(im, inverse, hit.mm, radius);
         if (!move && radius < 120) {
             hit.ringOffset = colourBoundary(im, inverse, hit.mm, radius, true).value_or(0.);
@@ -863,6 +902,7 @@ void divider(const Image &im, const Matrix &inverse, Hit &hit) {
     for (int i = 0; i < 66; ++i) {
         if (auto offset = lineOffset(p,i,radius)) sides[i/33].push_back(*offset);
     }
+    const auto observed = sides[0].size() + sides[1].size();
     for (auto &side : sides) {
         if (side.size() < 3) return;
         double centre = median(side), limit = std::max(3., .6 * side.size());
@@ -877,7 +917,8 @@ void divider(const Image &im, const Matrix &inverse, Hit &hit) {
         (std::abs(l - r) > .75 && (count.first < 12 || l * r <= 0)))
         return;
     if (count.first >= 12) {
-        if (std::abs(shift) >= 1) hit.ringOffset = shift;
+        bool precise = count.first >= 24 && l == r && count.first + count.second == observed;
+        if (std::abs(shift) >= (precise ? .5 : 1.)) hit.ringOffset = shift;
         if (hit.tolerance <= 3.5) hit.tolerance = 2;
     } else if (count.second >= 16 && std::abs(shift) >= 1 && (radius + 3 - d) * shift < 0) {
         hit.tolerance += std::abs(shift);

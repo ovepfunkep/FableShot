@@ -177,7 +177,7 @@ def _visible(image, matrix, radius):
     return (pts >= 0).all() and (pts < image.shape[1::-1]).all()
 
 
-def register_outer_rings(image, *, prefer_complete=False):
+def register_outer_rings(image, *, prefer_complete=False, recover_centre=False):
     """Last resort when both conventional fits fail. Reject competing centres."""
     fits = []
     for initial in _outer_frames(image):
@@ -186,6 +186,15 @@ def register_outer_rings(image, *, prefer_complete=False):
             fits.append(matrix)
     if not fits:
         return None
+    if recover_centre:
+        # A clipped neighbour may have the largest unbroken yellow patch.
+        # Keep competing intact centres in the ambiguity check below.
+        fits = [h for h in fits if _visible(image, h, .2)]
+        if not fits or not _visible(image, fits[0], .6):
+            return None
+        centre = fits[0] @ [image.shape[1]/2, image.shape[0]/2, 1.]
+        if np.linalg.norm(centre[:2]) > .2*abs(centre[2]):
+            return None
     if prefer_complete and len(fits) > 1:
         # A neighbouring sheet can be clipped through its very centre. Only
         # disregard it if another face has its entire blue disk in view.
@@ -198,6 +207,14 @@ def register_outer_rings(image, *, prefer_complete=False):
         if abs(mapped[2]) < 1e-8 or np.linalg.norm(mapped[:2] / mapped[2]) > 0.05:
             return None
     return best
+
+
+def centred_alternative(image, matrix):
+    """Only revisit an empty, clipped face well away from the viewfinder centre."""
+    centre = matrix @ [image.shape[1]/2, image.shape[0]/2, 1.]
+    if _visible(image, matrix, .2) or np.linalg.norm(centre[:2]) <= abs(centre[2]):
+        return None
+    return register_outer_rings(image, recover_centre=True)
 
 
 def _alternate_fit(image, matrix, compact):

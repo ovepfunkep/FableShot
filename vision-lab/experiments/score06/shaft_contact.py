@@ -67,6 +67,13 @@ def refined_contact(image, trace, unit):
     # A deep tear can hide the cylinder all the way to the far lip.
     # Locate where the previously lit core disappears into the opening.
     core = np.median(light[:, 2:5], axis=1)
+    # A shorter tear can expose paper on both sides. A full diameter
+    # of near-black material after a lit core distinguishes it from a rim.
+    if (np.max(core[96:111]) <= 6 and np.median(core[72:84]) > 15 and
+            np.median(core[114:]) > 100):
+        k = np.flatnonzero(core[:96] > 6)[-1]+1
+        if 84 < k <= 94 and np.max(light[k+3:109, 2:5]) < 12:
+            return trace.tip + along[k]*trace.width*trace.axis
     if (np.max(core[84:101]) <= 6 and np.median(core[32:56]) > 15 and
             np.median(core[114:]) > 85):
         k = np.flatnonzero(core[:84] > 6)[-1]+1

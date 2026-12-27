@@ -82,7 +82,85 @@ struct Inspection {
                 paperStrip(t.origin + 40 * unit * t.axis, t.axis));
     }
 
+    // A tangent to the printed black band lacks an independent dark core.
+    bool inkChord(const Trace &t) const {
+        if (margin(t.origin) > t.base) return false;
+        Point a = paper(h, t.origin), b = paper(h, t.tip);
+        double start = cv::norm(a), end = cv::norm(b), length = distance(a, b);
+        if (std::min(start, end) < 110 || std::max(start, end) > 170 ||
+            length < 40 || std::abs(start - end) > .5 * length) return false;
+        auto strip = brightness(sample(im, 21, 3, [&](int i, int j) {
+            double f = .1 + .04 * i, width = t.base + f * (t.width - t.base);
+            return t.origin + f * (t.tip - t.origin) + (j - 1) * 1.5 * width * across(t.axis);
+        }));
+        if (median(column(strip, 1)) >= 90) return false;
+        for (int j : {0, 2}) {
+            int ink = 0, paperRows = 0;
+            for (int i = 0; i < 21; ++i) {
+                ink += std::abs(strip(i, j) - strip(i, 1)) < 20;
+                paperRows += strip(i, 2 - j) > 140;
+            }
+            if (ink >= 16 && paperRows >= 10) return true;
+        }
+        return false;
+    }
+
+    double margin(Point p) const { return std::min({p.x, p.y, im.cols - p.x, im.rows - p.y}); }
+
+    // The paper colour persists under a shadow converging on a real shaft.
+    bool castShadow(const Trace &t, const Trace &q) const {
+        if (t.support >= q.support || t.axis.dot(q.axis) > .8 ||
+            distance(t.tip, q.tip) > t.width + q.width || margin(t.origin) < t.base ||
+            std::min(distance(t.origin, t.tip), distance(q.origin, q.tip)) < 18 * unit) return false;
+        bool valid = true;
+        auto pixels = sample(im, 7, 4, [&](int i, int j) {
+            double along = (i + 10) * unit;
+            Point p = j == 3 ? q.tip - along * q.axis :
+                      t.tip - along * t.axis + (j - 1) * 1.7 * t.width * across(t.axis);
+            valid &= inside(im, p);
+            return p;
+        }, cv::BORDER_CONSTANT);
+        if (!valid) return false;
+        auto light = brightness(pixels);
+        if (median(column(light, 3)) >= 90 || median(column(light, 1)) <= 110) return false;
+        auto spread = [](Colour c) { return maxChannel(c) + maxChannel(-c); };
+        int saturated = 0, similar[2]{};
+        for (int i = 0; i < 7; ++i) {
+            Colour shade = pixels(i, 1);
+            saturated += spread(shade) > 60;
+            for (int j : {0, 2})
+                similar[j / 2] += light(i, j) - light(i, 1) > 25 &&
+                                  spread(Colour(pixels(i, j)) - shade) < 45;
+        }
+        return saturated >= 4 && std::max(similar[0], similar[1]) >= 5;
+    }
+
     std::optional<Point> reverseContact(const Trace &t) const {
+        double length = distance(t.origin, t.tip) / unit;
+        if (t.uncertain && margin(t.tip) < unit && length > 60) {
+            // A clipped tip can be the camera end of a reversed fit.
+            int n = int(length);
+            auto path = [&](int i) { return t.tip - i * unit * t.axis; };
+            auto strip = brightness(sample(im, n, 3, [&](int i, int j) {
+                return path(i) + (j - 1) * .4 * t.width * across(t.axis);
+            }));
+            auto core = coreLight(strip, 1);
+            int k = 0;
+            while (k < n && core[k] <= 125) ++k;
+            if (k >= 36 && k <= n - 10) {
+                Values body;
+                int dark = 0, bright = 0;
+                for (int i = 5; i < k - 2; ++i)
+                    for (int j = 0; j < 3; ++j) {
+                        body.push_back(strip(i, j));
+                        dark += strip(i, j) < 95;
+                    }
+                for (int i = k + 1; i < k + 9; ++i)
+                    for (int j = 0; j < 3; ++j) bright += strip(i, j) > 140;
+                if (median(body) < 65 && dark > .9 * body.size() && bright == 24)
+                    return path(k) + t.width * t.axis;
+            }
+        }
         if (t.width >= 2.5 * unit || t.support < 40 || t.base < 3 * unit) return {};
         auto strip = scan(im, 76, 5, [&](int i, int j) {
             constexpr int offsets[] = {-6, -1, 0, 1, 6};
@@ -110,8 +188,8 @@ struct Inspection {
         for (int i = int(traces.size()) - 1; i >= 0; --i) {
             const auto &t = traces[i];
             if (radius == 200 &&
-                (paperGap(t) || std::any_of(traces.begin(), traces.end(), [&](const Trace &q) {
-                     return duplicateFit(t, q) || vane(im, unit, t, q);
+                (paperGap(t) || inkChord(t) || std::any_of(traces.begin(), traces.end(), [&](const Trace &q) {
+                     return duplicateFit(t, q) || vane(im, unit, t, q) || castShadow(t, q);
                  })))
                 drop(i);
             else if (cv::norm(origins[i]) < radius &&
@@ -137,7 +215,7 @@ struct Inspection {
                     t.tip = *p;
                     t.uncertain = true;
                     hits[i] = propose(*p);
-                } else if (!hits[i].ringOffset && hits[i].tolerance <= 3.5) {
+                } else if (!hits[i].ringOffset && hits[i].tolerance == 3.5) {
                     hits[i].ringOffset = secondaryDivider(im, inv, hits[i].mm, false);
                 }
             } else if (blackArc(im, h, inv, t)) {
@@ -311,7 +389,12 @@ struct Inspection {
                 auto xy = paper(h, p);
                 if (cv::norm(xy) <= 200 + face.margin && separate(xy, 4.5)) hits.push_back(propose(p));
             }
-        } else {
+        }
+        for (auto &hit : hits) {
+            check(cancelled);
+            clearance::verify(im, inv, unit, face, hit);
+        }
+        if (!full) {
             hits.erase(std::remove_if(hits.begin(), hits.end(),
                                       [&](Hit &hit) {
                                           double d = cv::norm(hit.mm) - hit.ringOffset;

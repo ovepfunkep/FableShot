@@ -21,9 +21,9 @@ def duplicate_fit(weak, strong):
     return np.all(abs(points @ (strong.axis[::-1]*[1, -1])) < radii)
 
 
-def _light(image, grid):
+def _light(image, grid, *, fill=255):
     return cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR,
-                    borderMode=cv.BORDER_CONSTANT, borderValue=(255, 255, 255)).max(axis=2)
+                    borderMode=cv.BORDER_CONSTANT, borderValue=(fill,)*3).max(axis=2)
 
 
 def joined_tips(image, unit, trace, other):
@@ -253,11 +253,139 @@ def _clipped_neighbour(image, unit, trace, normal, radius):
     return grid[end-round(radius), 5], grid[8, 5]
 
 
+def _crossed_neighbour(image, unit, trace):
+    """Follow opposite exposed edges of a shaft passing behind another."""
+    length = math.dist(trace.origin, trace.tip)
+    radius = trace.width/unit
+    if length < 70*unit or not 2.5 <= radius <= 5:
+        return None
+    y = np.arange(min(180, int(length/unit)))
+    axis = trace.tip - y[:, None]*unit*trace.axis
+    normal = trace.axis[::-1]*[1, -1]
+    # Padding must not supply a bright edge. Conversely, when validating
+    # the dark core below, padding must not extend it beyond the sensor.
+    band = _light(image, axis[:, None]+np.arange(-28, 28.5, .5)[:, None]*unit*normal, fill=0)
+    widths = radius+y*(trace.base-trace.width)/length
+    sides = []
+    for sign in (-1, 1):
+        half = band[:, 56::sign]
+        k = (half > 125).argmax(axis=1)
+        edge = k*.5-.25
+        rows = y[(edge > widths+1) & (edge < widths+2.5*radius) & (k < 54) &
+                 (half[y, np.minimum(k+2, 56)] > 155) & (half[y, k-3] < 105)]
+        if len(rows) < 10:
+            return None
+        run = max(np.split(rows, np.flatnonzero(np.diff(rows) > 2)+1), key=len)
+        if len(run) < 10:
+            return None
+        slope, bias = np.polyfit(run, sign*edge[run], 1)
+        if np.std(sign*edge[run]-run*slope) > .5:
+            return None
+        sides.append((run, slope, bias))
+    (left, a, b), (right, c, d) = sides
+    # Distinct exposed sections with a real crossing between them. The
+    # two fitted edges must form a taper, not a widening paper gap.
+    if (len(left)+len(right) < 36 or not .1 < abs((a+c)/2) < .5 or not 0 <= c-a <= .25 or
+            not (left[-1] < right[0] and a > 0 or right[-1] < left[0] and c < 0)):
+        return None
+    centre = ((a+c)*y+b+d)/2
+    width = ((c-a)*y+d-b)/2
+    path = axis + centre[:, None]*unit*normal
+    stop = max(left[-1], right[-1])+1
+    if centre[0]*centre[stop-1] >= 0:
+        return None
+    grid = path[:, None]+width[:, None, None]*np.array([-.25, 0, .25])[:, None]*unit*normal
+    light = _light(image, grid)
+    core = np.median(light, axis=1)
+    bright = np.flatnonzero(core[:min(left[0], right[0])] > 140)
+    if len(bright) < 3:
+        return None
+    k = bright[-1]+1
+    if (stop-k < 50 or min(core[k:k+4]) > 50 or np.min(core[k-3:k]) < 135 or
+            not .7*radius < width[k] < 1.4*radius or
+            np.mean(light[k:stop] < 110) < .95 or np.max(core[k:stop]) > 145):
+        return None
+    return path[k+round(width[k])], path[stop-1]
+
+
+def _exposed_core(image, tip, body, radius, side):
+    """A shared tear can extend past the outer edge of one of two touching shafts."""
+    axis = (body-tip)/math.dist(body, tip)
+    normal = axis[::-1]*[1, -1]
+    if normal @ side < 0:
+        normal = -normal
+    along = np.arange(-2, 33)/4
+    grid = tip + radius*(along[:, None, None]*axis + np.array([-.3, 0, .3, 1.5])[:, None]*normal)
+    if np.any(grid < 0) or np.any(grid >= image.shape[1::-1]):
+        return tip
+    light = _light(image, grid)
+    core = np.median(light[:, :3], axis=1)
+    dark, lit = np.median(core[:5]), np.median(core[18:])
+    # Require exposed backing outside the cylinder, followed by bright
+    # paper next to a stable, brighter shaft. Locate the half-height edge.
+    if (dark > 12 or lit-dark < 15 or np.std(core[18:]) > 8 or
+            np.median(light[3:11, 3]) > 12 or np.median(light[18:, 3]) < 110):
+        return tip
+    k = np.flatnonzero(core >= (dark+lit)/2)[0]
+    if 4 <= k <= 10 and np.min(core[k:18]) >= (dark+lit)/2:
+        return grid[k, 1]
+    return tip
+
+
+def _touching_pair(image, unit, trace, normal):
+    """Two shafts touching near the paper can separate nearer the camera."""
+    radius = trace.width/unit
+    if not 2.5 <= radius <= 5 or math.dist(trace.origin, trace.tip) < 150*unit:
+        return []
+    y = np.arange(6, 81)
+    line = trace.tip - y[:, None]*unit*trace.axis
+    band = _light(image, line[:, None]+np.arange(0, 40, .5)[:, None]*unit*normal, fill=0)
+    # Find a broad dark strip separated from the known shaft by lit paper.
+    rising = (band[:, 10:30] < 90) & (band[:, 9:29] >= 90) & (band[:, 7:27] > 125)
+    start = rising.argmax(axis=1)+10
+    end = np.argmax((np.arange(80) > start[:, None]) & (band > 105), axis=1)
+    good = rising.any(axis=1) & (end-start >= 6*radius) & (end-start <= 12*radius)
+    if good.sum() < 40:
+        return []
+    edges = np.stack((start, end), axis=1)*.5-.25
+    fit = np.polyfit(y[good], edges[good], 1)
+    good &= np.max(abs(edges-y[:, None]*fit[0]-fit[1]), axis=1) < 1.5
+    if good.sum() < 36 or np.ptp(y[good]) < 45:
+        return []
+    slope, offset = np.polyfit(y[good], edges[good], 1)
+    if max(abs(slope)) > .2 or not 0 <= slope[1]-slope[0] <= .15:
+        return []
+    # The outer edges constrain two centre lines. A long visible seam
+    # between dark cores is independent evidence for the split.
+    y = np.arange(-80, min(210, int(math.dist(trace.origin, trace.tip)/unit)))
+    edges = offset+y[:, None]*slope
+    width = edges[:, 1]-edges[:, 0]
+    paths = trace.tip - y[:, None]*unit*trace.axis
+    grid = paths[:, None]+(edges[:, :1]+width[:, None]*np.array([.25, .5, .75]))[:, :, None]*unit*normal
+    light = _light(image, grid)
+    body = light[80:, ::2]
+    seam = light[80:, 1].astype(float)-body.max(axis=1)
+    if np.max(np.mean(body > 75, axis=0)) > .05 or np.sum(seam > 60) < 24:
+        return []
+    result = []
+    for j in (0, 2):
+        k = np.flatnonzero(light[:80, j] > 115)
+        if not len(k):
+            return []
+        k = k[-1]+1
+        if (k < 12 or np.median(light[k-10:k, j]) < 155 or
+                np.mean(light[k:k+55, j] < 75) < .95 or width[k] < 3*radius):
+            return []
+        tip, body = grid[k+round(radius), j], grid[120, j]
+        result.append((_exposed_core(image, tip, body, radius*unit, (j-1)*normal), body))
+    return result
+
+
 def neighbours(image, matrix, unit, traces):
     # Estimate the projected radius and taper from other shafts in the
     # same frame. There is no assumed number of impacts.
     long = [t for t in traces if math.dist(t.tip, t.origin) >= 65*unit]
-    if len(long) < 2 or unit < 1.5:
+    if not long or unit < 1.5:
         return
     radius = np.clip(np.median([t.width for t in long])/unit, 2.7, 4.2)
     slope = np.median([(t.base-t.width)/math.dist(t.tip, t.origin) for t in long])
@@ -273,12 +401,20 @@ def neighbours(image, matrix, unit, traces):
         return not _same_path(np.linspace(tip, body, 5), traces, radius*unit)
 
     for i, t in enumerate(long):
+        pair = _crossed_neighbour(image, unit, t)
+        if measured(pair):
+            yield pair[0]
         for other in long[:i]:
             pair = _between(image, unit, t, other, radius)
             if measured(pair):
                 yield pair[0]
         for sign in (-1, 1):
             normal = t.axis[::-1]*[sign, -sign]
+            for pair in _touching_pair(image, unit, t, normal):
+                if measured(pair):
+                    yield pair[0]
+            if len(long) < 2:
+                continue
             pair = _overlaid_neighbour(image, unit, t, normal, radius)
             if measured(pair):
                 yield pair[0]

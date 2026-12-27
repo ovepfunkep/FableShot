@@ -283,6 +283,33 @@ async function checkClarifications(page) {
   assert.ok(await selected.isVisible())
 }
 
+async function checkRangeGroup(page) {
+  const first = await page.evaluate(() => kinds[0])
+  await page.selectOption('#group','ranges')
+  for (const key of await page.evaluate(() => kinds)) {
+    await page.click('[data-mode='+key+']')
+    const expected = await page.evaluate(key => {
+      const questions = rows.map(r => [r.index,r[key].ranges.filter(([lo,hi]) =>
+        hi > lo && (lo !== 0 || hi === 1)).length]).filter(([,n]) => n)
+      return {indices:questions.map(([i]) => i),total:questions.reduce((s,[,n]) => s+n,0)}
+    },key)
+    assert.deepEqual(await page.locator('#frames button').evaluateAll(nodes => nodes.map(n => +n.value)),expected.indices)
+    assert.ok((await page.innerText('#coverage')).endsWith('вопросов об очках '+expected.total))
+    assert.equal(await page.isVisible('#empty'),!expected.indices.length)
+    if (!expected.indices.length) continue
+    await page.locator('#frames button').first().click()
+    if (expected.indices.length > 1) {
+      await page.click('#next')
+      assert.equal(await page.evaluate(() => active.index),expected.indices[1])
+      await page.click('#prev')
+    }
+    assert.equal(await page.locator('#scores button.question').count(),
+      await page.evaluate(() => active[mode].proposals.filter(hasRange).length))
+  }
+  await page.selectOption('#group','all')
+  await page.click('[data-mode='+first+']')
+}
+
 async function checkIntegratedMarks(page) {
   // Synthetic marks in this offline tab only. Editing an expectation cannot
   // add or remove a mark from the proposed score sheet.
@@ -320,6 +347,20 @@ async function checkIntegratedMarks(page) {
   assert.equal(await line.locator('strong').innerText(),'30')
   assert.match(await line.innerText(), /1 необяз/)
   assert.equal(await page.evaluate(() => active.rings.optionalMatches),1)
+  await page.selectOption('#group','ranges')
+  assert.equal(await page.locator('#photo circle').count(),4+2*(await page.evaluate(() => active.points?.length || 0)))
+  assert.equal(await line.locator('button.question').count(),2)
+  await line.locator('button.question').first().click()
+  await page.locator('#large img').evaluate(img => img.decode())
+  assert.equal(await page.locator('#large svg').count(),0)
+  assert.ok(await page.evaluate(([x,y]) => {
+    const img = $('large').querySelector('img').getBoundingClientRect()
+    const crop = $('large').getBoundingClientRect()
+    return Math.abs(img.left+img.width*x/active.width-crop.left-crop.width/2)<1 &&
+      Math.abs(img.top+img.height*y/active.height-crop.top-crop.height/2)<1
+  },proposals[2].pt))
+  await page.keyboard.press('Escape')
+  await page.selectOption('#group','all')
   assert.equal(await page.locator('#photo circle[stroke="#ffcf74"]').count(), 0)
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   const initial = await page.evaluate(() => [reviewData(), $('stats').textContent, $('scores').textContent])
@@ -349,6 +390,32 @@ async function checkIntegratedMarks(page) {
   assert.equal(await page.evaluate(() => active.rings.exact),false)
   assert.equal(await line.locator('.issue').innerText(),'7')
   assert.equal(await page.innerText('#verdict'),'Не спросил')
+
+  // Only actual grade choices count, even if the answer sheet contains a range.
+  await page.evaluate(() => {
+    rows.splice(0,rows.length,active)
+    const proposals = [
+      {pt:[45,45],score:6,range:[6,6],positionUncertain:true},
+      {pt:[55,50],score:7,range:[0,7],reason:'nearby'},
+      {pt:[85,90],score:10,range:[10,10],checkX:true}
+    ]
+    Object.assign(active.original.rings,{proposals,scores:[6,7,10],ranges:proposals.map(p => p.range)})
+    applyToRow(active,{required:[[5,6],7,10],optional:[]})
+    updateGroups()
+  })
+  await page.selectOption('#group','ranges')
+  assert.ok(await page.isVisible('#empty'))
+  await page.evaluate(() => {
+    const result = active.original.rings
+    result.proposals.push({pt:[25,75],score:6,range:[5,6]},{pt:[80,100],score:0,range:[0,1]})
+    result.scores = [6,7,10,6,0]
+    result.ranges = result.proposals.map(p => p.range)
+    applyToRow(active,{required:[6,7,10,6,0],optional:[]})
+    updateGroups()
+    drawList()
+  })
+  assert.deepEqual(await line.locator('button.question small').allTextContents(),['5–6?','0–1?'])
+  assert.equal(await page.locator('#frames button').count(),1)
 }
 
 async function check(browser, width, height) {
@@ -520,6 +587,7 @@ async function check(browser, width, height) {
   }
   assert.equal(filtered, count)
   await page.click('[data-filter=all]')
+  await checkRangeGroup(page)
   // Deleted photos leave gaps in the original numbers. Exercise each available
   // source, including saved overrides of a diary entry or annotated photo.
   const examples = await page.evaluate(() =>

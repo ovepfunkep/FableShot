@@ -273,6 +273,159 @@ std::optional<Segment> clippedNeighbour(const Image &im, double unit, const Trac
     return Segment{point(end - cvRound(radius), 5), point(8, 5)};
 }
 
+// A crossing exposes one edge near the paper and the opposite one near
+// the camera. Fit the two independently, then check the whole dark path.
+std::optional<Segment> crossedNeighbour(const Image &im, double unit, const Trace &t) {
+    double length = distance(t.origin, t.tip), radius = t.width / unit;
+    if (length < 70 * unit || radius < 2.5 || radius > 5) return {};
+    int rows = std::min(180, int(length / unit));
+    Point normal = across(t.axis);
+    auto axis = [&](int i) { return t.tip - i * unit * t.axis; };
+    auto band = scan(im, rows, 113, [&](int i, int j) {
+        return axis(i) + (j - 56) * .5 * unit * normal;
+    }); // Padding cannot supply the bright side of an edge.
+    Points runs[2];
+    Line sides[2];
+    for (int j : {0, 1}) {
+        int sign = 2 * j - 1;
+        auto &best = runs[j];
+        Points run;
+        for (int i = 0; i < rows; ++i) {
+            auto value = [&](int k) { return band(i, 56 + k * sign); };
+            int k = 0;
+            while (k < 54 && value(k) <= 125) ++k;
+            double edge = .5 * k - .25, width = radius + i * (t.base - t.width) / length;
+            if (k == 54 || edge <= width + 1 || edge >= width + 2.5 * radius ||
+                value(k + 2) <= 155 || value(k - 3) >= 105) continue;
+            if (!run.empty() && i - run.back().x > 2) {
+                if (run.size() > best.size()) best = run;
+                run.clear();
+            }
+            run.emplace_back(i, sign * edge);
+        }
+        if (run.size() > best.size()) best = run;
+        if (best.size() < 10) return {};
+        sides[j] = fit(best);
+        double residual = 0;
+        for (auto p : best) {
+            double error = p.y - sides[j].at(p.x);
+            residual += error * error;
+        }
+        if (residual > .25 * best.size()) return {};
+    }
+    const auto &left = runs[0], &right = runs[1];
+    auto a = sides[0], b = sides[1];
+    double slope = std::abs((a.slope + b.slope) / 2);
+    if (left.size() + right.size() < 36 || slope <= .1 || slope >= .5 ||
+        b.slope < a.slope || b.slope - a.slope > .25 ||
+        !((left.back().x < right.front().x && a.slope > 0) ||
+          (right.back().x < left.front().x && b.slope < 0))) return {};
+    int start = int(std::min(left.front().x, right.front().x));
+    int stop = int(std::max(left.back().x, right.back().x)) + 1;
+    auto centre = [&](int i) { return (a.at(i) + b.at(i)) / 2; };
+    auto width = [&](int i) { return (b.at(i) - a.at(i)) / 2; };
+    auto path = [&](int i) { return axis(i) + centre(i) * unit * normal; };
+    if (centre(0) * centre(stop - 1) >= 0) return {};
+    auto light = scan(im, stop, 3, [&](int i, int j) {
+        return path(i) + width(i) * (j - 1) * .25 * unit * normal;
+    }, 0, 255);
+    auto core = coreLight(light, 1);
+    int bright = 0, k = 0;
+    for (int i = 0; i < start; ++i)
+        if (core[i] > 140) {
+            ++bright;
+            k = i + 1;
+        }
+    if (bright < 3 || stop - k < 50 || low(core, k, k + 4) > 50 || low(core, k - 3, k) < 135 ||
+        width(k) <= .7 * radius || width(k) >= 1.4 * radius ||
+        cv::countNonZero(light.rowRange(k, stop) < 110) < .95 * (stop - k) * 3 ||
+        high(core, k, stop) > 145) return {};
+    return Segment{path(k + cvRound(width(k))), path(stop - 1)};
+}
+
+// A shared tear may extend beyond one shaft. Only move to the half-height
+// transition when backing beside the core gives way to well-lit paper.
+Point exposedCore(const Image &im, Point tip, Point body, double radius, Point side) {
+    Point axis = direction(body - tip), n = across(axis);
+    if (n.dot(side) < 0) n = -n;
+    auto path = [&](int i) { return tip + radius * ((i - 2) / 4.) * axis; };
+    auto strip = scan(im, 35, 4, [&](int i, int j) {
+        constexpr double offsets[] = {-.3, 0, .3, 1.5};
+        return path(i) + radius * offsets[j] * n;
+    }, 35);
+    if (strip.empty()) return tip;
+    auto core = coreLight(strip, 1), flank = column(strip, 3);
+    double dark = mid(core, 0, 5), lit = mid(core, 18, 35);
+    if (dark > 12 || lit - dark < 15 || deviation(core, 18, 35) > 8 ||
+        mid(flank, 3, 11) > 12 || mid(flank, 18, 35) < 110) return tip;
+    int k = 0;
+    while (k <= 10 && core[k] < (dark + lit) / 2) ++k;
+    return k >= 4 && k <= 10 && low(core, k, 18) >= (dark + lit) / 2 ? path(k) : tip;
+}
+
+// A broad strip can be two touching shafts. The outer edges constrain
+// their centres. Require both dark cores and a visible seam farther back.
+Segments touchingPair(const Image &im, double unit, const Trace &t, Point normal) {
+    double radius = t.width / unit, length = distance(t.origin, t.tip) / unit;
+    if (radius < 2.5 || radius > 5 || length < 150) return {};
+    auto band = scan(im, 75, 80, [&](int i, int j) {
+        return t.tip - (i + 6) * unit * t.axis + j * .5 * unit * normal;
+    });
+    Points nearSide, farSide;
+    for (int i = 0; i < 75; ++i) {
+        const auto row = band[i];
+        int a = 10;
+        while (a < 30 && !(row[a] < 90 && row[a - 1] >= 90 && row[a - 3] > 125)) ++a;
+        if (a == 30) continue;
+        int b = a + 1;
+        while (b < 80 && row[b] <= 105) ++b;
+        if (b == 80 || b - a < 6 * radius || b - a > 12 * radius) continue;
+        nearSide.emplace_back(i + 6, .5 * a - .25);
+        farSide.emplace_back(i + 6, .5 * b - .25);
+    }
+    if (nearSide.size() < 40) return {};
+    auto a = fit(nearSide), b = fit(farSide);
+    Points left, right;
+    for (size_t i = 0; i < nearSide.size(); ++i) {
+        double y = nearSide[i].x;
+        if (std::abs(nearSide[i].y - a.at(y)) < 1.5 && std::abs(farSide[i].y - b.at(y)) < 1.5) {
+            left.push_back(nearSide[i]);
+            right.push_back(farSide[i]);
+        }
+    }
+    if (left.size() < 36 || left.back().x - left.front().x < 45) return {};
+    a = fit(left);
+    b = fit(right);
+    if (std::max(std::abs(a.slope), std::abs(b.slope)) > .2 ||
+        b.slope < a.slope || b.slope - a.slope > .15) return {};
+    int rows = 80 + std::min(210, int(length));
+    auto point = [&](int i, int j) {
+        double y = i - 80, offset = a.at(y) + .25 * (j + 1) * (b.at(y) - a.at(y));
+        return t.tip - y * unit * t.axis + offset * unit * normal;
+    };
+    auto light = scan(im, rows, 3, point, 0, 255);
+    int seam = 0;
+    for (int i = 80; i < rows; ++i)
+        seam += light(i, 1) - std::max(light(i, 0), light(i, 2)) > 60;
+    if (seam < 24) return {};
+    Segments pair;
+    for (int j : {0, 2}) {
+        int gaps = 0;
+        for (int i = 80; i < rows; ++i) gaps += light(i, j) > 75;
+        if (gaps > .05 * (rows - 80)) return {};
+        int k = 80;
+        while (k && light(k - 1, j) <= 115) --k;
+        if (k < 12 || mid(column(light, j), k - 10, k) < 155 ||
+            b.at(k - 80) - a.at(k - 80) < 3 * radius) return {};
+        int dark = 0;
+        for (int i = k; i < k + 55; ++i) dark += light(i, j) < 75;
+        if (dark < .95 * 55) return {};
+        Point tip = point(k + cvRound(radius), j), body = point(120, j);
+        pair.push_back({exposedCore(im, tip, body, radius * unit, (j - 1) * normal), body});
+    }
+    return pair;
+}
+
 Points neighbours(const Image &im, const Matrix &h, double unit, const Traces &traces, Cancel cancelled) {
     if (unit < 1.5) return {};
     Traces shafts;
@@ -284,7 +437,7 @@ Points neighbours(const Image &im, const Matrix &h, double unit, const Traces &t
         widths.push_back(t.width);
         slopes.push_back((t.base - t.width) / len);
     }
-    if (shafts.size() < 2) return {};
+    if (shafts.empty()) return {};
     double radius = std::clamp(median(widths) / unit, 2.7, 4.2), slope = median(slopes);
     Points result;
     auto measured = [&](std::optional<Segment> pair) {
@@ -305,9 +458,12 @@ Points neighbours(const Image &im, const Matrix &h, double unit, const Traces &t
     for (size_t i = 0; i < shafts.size(); ++i) {
         check(cancelled);
         const auto &t = shafts[i];
+        measured(crossedNeighbour(im, unit, t));
         for (size_t j = 0; j < i; ++j) measured(betweenShafts(im, unit, t, shafts[j], radius));
         for (int sign : {-1, 1}) {
             Point n = sign * across(t.axis);
+            for (auto pair : touchingPair(im, unit, t, n)) measured(pair);
+            if (shafts.size() < 2) continue;
             measured(overlaidNeighbour(im, unit, t, n, radius));
             measured(clippedNeighbour(im, unit, t, n, radius));
             measured(alongside(im, h, unit, t, n, radius, slope));

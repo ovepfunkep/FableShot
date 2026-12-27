@@ -247,8 +247,19 @@ std::optional<Matrix> validatedFit(const cv::Mat &src, const Matrix &initial, Ca
     return {};
 }
 
+bool ringVisible(const cv::Mat &image, const Matrix &h, double radius) {
+    const auto inv = h.inv();
+    for (int i = 0; i < 32; ++i) {
+        double theta = i * CV_PI / 16;
+        auto p = project(inv, Point(std::cos(theta), std::sin(theta)) * radius);
+        if (p.x < 0 || p.y < 0 || p.x >= image.cols || p.y >= image.rows) return false;
+    }
+    return true;
+}
+
 std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel cancelled, bool preferComplete = false,
-                                    int rim = 200, std::vector<Matrix>* strip = nullptr, bool retry = false) {
+                                    int rim = 200, std::vector<Matrix>* strip = nullptr, bool retry = false,
+                                    bool recoverCentre = false) {
     const bool reduced = rim < 200, rescue = reduced || retry;
     const double ratio = rescue ? std::min(1.,900./std::max(original.rows,original.cols)) : 1.;
     const double shift = (ratio-1)*.5;
@@ -321,18 +332,11 @@ std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel 
         *strip = unique;
         return unique[1];
     }
-    auto visible = [&](const Matrix &h, double radius) {
-        const auto inv = h.inv();
-        for (int i = 0; i < 32; ++i) {
-            double theta = i * CV_PI / 16;
-            auto p = project(inv, Point(std::cos(theta), std::sin(theta)) * radius);
-            if (p.x < 0 || p.y < 0 || p.x >= original.cols || p.y >= original.rows) return false;
-        }
-        return true;
-    };
+    auto visible = [&](const Matrix &h, double radius) { return ringVisible(original, h, radius); };
     bool complete = preferComplete && !retry && fits.size() > 1 &&
         std::any_of(fits.begin(), fits.end(), [&](const auto &h) { return visible(h, reduced ? rim / 200. : .6); });
     for (const auto &found : fits) {
+        if (recoverCentre && !visible(found, .2)) continue;
         if (complete && !visible(found, reduced ? .2 : .1)) continue;
         if (!best)
             best = found;
@@ -341,5 +345,7 @@ std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel 
             if (std::abs(p[2]) < 1e-8 || std::hypot(p[0], p[1]) > .05 * std::abs(p[2])) return {};
         }
     }
+    if (recoverCentre && best && (!visible(*best, .6) ||
+        cv::norm(project(*best, {original.cols * .5, original.rows * .5})) > .2)) return {};
     return best;
 }

@@ -566,6 +566,7 @@ std::optional<Point> overlap(const Mask &light, const Trace &t) {
 #include "score06_strokes.inc"
 #include "score06_guides.inc"
 #include "score06_nocks.inc"
+#include "score06_clearance.inc"
 #include "score06_inspect.inc"
 
 Hits detect(const cv::Mat3b &src, const Matrix &h, Cancel cancelled, bool standalone, Face face = {}) {

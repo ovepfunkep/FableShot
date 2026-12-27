@@ -6,11 +6,11 @@ import cv2 as cv
 import numpy as np
 
 from shaft_edges import Trace, _backstop_miss, _faint_contacts, _from_black
-from shaft_groups import (_clipped_neighbour, _overlaid_neighbour, duplicate_fit, is_vane,
-                          joined_tips, neighbours)
+from shaft_groups import (_clipped_neighbour, _crossed_neighbour, _exposed_core, _overlaid_neighbour,
+                          _touching_pair, duplicate_fit, is_vane, joined_tips, neighbours)
 from shaft_guides import Guide, _ends
 from shaft_marks import _visible_miss
-from shaft_print import _fragment_pair, _paper_gap, _reverse_contact
+from shaft_print import _cast_shadow, _fragment_pair, _ink_chord, _paper_gap, _reverse_contact
 from test_geometry import printed_face
 
 
@@ -31,6 +31,70 @@ class ShaftGroupsTest(unittest.TestCase):
     def setUp(self):
         self.image = np.full((480, 560, 3), 218, np.uint8)
         self.matrix = np.array([[1/400, 0, -.7], [0, 1/400, -.6], [0, 0, 1]])
+
+    def test_crossed_neighbour_requires_opposite_edges_and_an_unbroken_core(self):
+        front = shaft((0, 240), (430, 240), 7, 15)
+        rear = shaft((0, 312), (405, 224), 7, 15)
+        draw(self.image, front)
+        self.assertIsNone(_crossed_neighbour(self.image, 2, front))
+        draw(self.image, rear)
+        contact, _ = _crossed_neighbour(self.image, 2, front)
+        self.assertLess(math.dist(contact, rear.tip), 4)
+        self.image[:, 305:323] = 218
+        self.assertIsNone(_crossed_neighbour(self.image, 2, front))
+
+    def test_touching_pair_needs_two_cores_separated_farther_back(self):
+        known = shaft((0, 200), (360, 200), 6, 10)
+        pair = [shaft((0, 173), (430, 179), 7, 9), shaft((0, 150), (420, 167), 7, 9)]
+        for t in [known, *pair]:
+            draw(self.image, t)
+        tips = list(neighbours(self.image, self.matrix, 2, [known]))
+        self.assertEqual(len(tips), 2)
+        for tip, t in zip(tips, pair):
+            self.assertLess(math.dist(tip, t.tip), 2)
+        self.image[155:173, :360] = 18
+        self.assertFalse(_touching_pair(self.image, 2, known, np.array([0., -1.])))
+
+    def test_group_tear_requires_dark_material_beside_the_fading_core(self):
+        tip, body, side = np.array([128., 200.]), np.array([320., 200.]), np.array([0., 1.])
+        self.image[192:209, 120:321] = 40
+        self.image[192:209, 120:138] = 4
+        np.testing.assert_allclose(_exposed_core(self.image, tip, body, 8, side), tip)
+        self.image[209:216, 125:151] = 4
+        np.testing.assert_allclose(_exposed_core(self.image, tip, body, 8, side), [138, 200])
+        self.image[209:216, 151:321] = 4
+        np.testing.assert_allclose(_exposed_core(self.image, tip, body, 8, side), tip)
+
+    def test_same_paper_hue_distinguishes_a_cast_shadow_from_another_shaft(self):
+        known = shaft((0, 200), (280, 200))
+        shadow = shaft((280, 360), (280, 200), support=55)
+        self.image[:] = (60, 120, 230)
+        self.image[202:361, 272:289] = (10, 70, 180)
+        draw(self.image, known)
+        self.assertTrue(_cast_shadow(self.image, 2, shadow, known))
+        self.image[220:235, 272:289] = (180, 70, 10)
+        self.assertFalse(_cast_shadow(self.image, 2, shadow, known))
+        draw(self.image, shadow)
+        self.assertFalse(_cast_shadow(self.image, 2, shadow, known))
+
+    def test_only_a_cropped_band_with_an_unbroken_ink_flank_is_a_chord(self):
+        h = np.array([[1/400, 0, -.15], [0, 1/400, -.97], [0, 0, 1.]])
+        self.image[100:300] = 60
+        clipped = shaft((0, 106), (105, 106))
+        self.assertTrue(_ink_chord(self.image, h, clipped))
+        self.assertFalse(_ink_chord(self.image, h, shaft((20, 106), (110, 106))))
+        draw(self.image, clipped)
+        self.assertFalse(_ink_chord(self.image, h, clipped))
+
+    def test_reversed_clipped_tip_requires_visible_paper_and_continuous_body(self):
+        reverse = shaft((300, 180), (0, 180), 7, 10)
+        real = shaft((0, 180), (190, 180), 7, 10)
+        draw(self.image, real)
+        self.assertLess(math.dist(_reverse_contact(self.image, 2, reverse), real.tip), 2)
+        self.image[170:190, 30:40] = 218
+        self.assertIsNone(_reverse_contact(self.image, 2, reverse))
+        draw(self.image, reverse)
+        self.assertIsNone(_reverse_contact(self.image, 2, reverse))
 
     def test_strip_of_paper_requires_two_long_dark_neighbours(self):
         sides = [shaft((0, y), (250, y)) for y in (180, 220)]

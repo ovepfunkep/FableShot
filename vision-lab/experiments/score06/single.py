@@ -91,14 +91,22 @@ def recognize(image, arc, *, tone=True, rings=False, shafts_only=False, inspect_
             registered = perf_counter()
             if inspect_shafts or reduced:
                 marks = []
+                options = dict(patterned=True, inspect=True, spot=spot)
+                if target:
+                    options['margin'] = margin
                 for i, h in enumerate(matrices or [matrix]):
-                    options = dict(patterned=True, inspect=True, spot=spot)
-                    if target:
-                        options['margin'] = margin
                     contacts = shaft_marks(balanced, h, **options) or []
                     if registration == 'triple':
                         contacts = [dict(p, spot=i) for p in contacts]
                     marks.extend(contacts)
+                if inspect_shafts and not spot and not marks:
+                    from ring_registration import centred_alternative
+                    candidate = centred_alternative(balanced, matrix)
+                    if candidate is not None:
+                        candidate = refine_projection(balanced, candidate)
+                        contacts = shaft_marks(balanced, candidate, **options)
+                        if contacts:
+                            matrix, registration, marks = candidate, 'outer_rings', contacts
             elif target:
                 marks = shaft_marks(balanced, matrix, patterned=True, margin=margin)
             else:

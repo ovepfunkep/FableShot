@@ -46,6 +46,26 @@ class ContactTest(unittest.TestCase):
         self.image[82:99, :285] = 4
         self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
 
+    def test_short_tear_needs_backing_across_the_whole_core(self):
+        self.image[82:99, :296] = 32
+        self.image[82:99, 296:316] = 3
+        np.testing.assert_allclose(refined_contact(self.image, self.trace, 2.5), [296, 90])
+        self.image[91:96, 296:316] = 30
+        self.assertIsNone(refined_contact(self.image, self.trace, 2.5))
+
+    def test_blue_boundary_needs_both_flanks_and_a_resolved_tip(self):
+        image, matrix = printed_face()
+        cv.circle(image, (450, 450), 242, (60, 60, 60), -1)
+        cv.circle(image, (450, 450), 236, (220, 130, 25), -1, cv.LINE_AA)
+        move, tolerance = shaft_divider(image, matrix, [122., 0], 3.5)
+        self.assertAlmostEqual(move, -2, delta=.55)
+        self.assertEqual(tolerance, 3.5)
+        self.assertEqual(shaft_divider(image, matrix, [122., 0], 5), (0., 5))
+        image[450:] = 10
+        self.assertEqual(shaft_divider(image, matrix, [122., 0], 3.5), (0., 3.5))
+        cropped = np.full_like(image[:, :686], (212, 137, 19))
+        self.assertEqual(shaft_divider(cropped, matrix, [122., 0], 3.5), (0., 3.5))
+
     def test_damaged_colour_arc_requires_support_on_both_sides(self):
         image, matrix = printed_face()
         y, x = np.ogrid[-450:450, -450:450]

@@ -91,7 +91,7 @@ html[data-theme-appearance] #root :is(.journal-home-quick-choices button,.histor
 }
 html[data-theme-appearance] #root :is(.condition-chip,.equipment-chip,.technique-chip,.technique-version-chip,
   .history-period-options button,.condition-number-choices button,.progress-filter-periods button,
-  .equipment-catalog-tabs button,.equipment-catalog-archive-filter,.notebook-filters button):not([aria-pressed=true]),
+  .notebook-filters button):not([aria-pressed=true]),
 #root :is(.choice-picker-trigger:not([data-variant=ghost]),.notebook-search input,.profile-form input,
   .equipment-catalog-form input,.equipment-catalog-form select,.equipment-field textarea,.report-rename input,
   .personal-records-search input,.diary-notes-grid input:not([type=checkbox]),.diary-notes-grid textarea,
@@ -229,9 +229,6 @@ html[data-theme-appearance] #root .design-segments > :is(button[aria-pressed=tru
   background: transparent;
   box-shadow: none;
 }
-#root .equipment-catalog-add, #root .equipment-catalog-tabs button[aria-pressed=true] {
-  border-radius: 99px; background: var(--orbit-fill); color: var(--orbit-on);
-}
 #root .gallery-heart[aria-pressed=true] > svg { color: light-dark(#df1c5e,#ff6998); }
 #root .gallery-result strong small { font-size: .54em; color: var(--muted); }
 #root .gallery-picture { border-radius: 16px; }
@@ -360,11 +357,16 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
 }
 @media (max-height: 740px) {
   #root .journal-topbar { min-height: 60px; }
-  #root .journal-home { padding-top: 3px; gap: 10px; }
+  #root .journal-home { padding-block: 3px 6px; gap: 10px; }
   #root .journal-home-insight[data-kind=record] { padding-block: 10px; }
-  #root .journal-home-practice { padding-top: 4px; }
+  #root .journal-home-practice { padding-block: 4px 6px; }
+  #root .journal-home-practice .journal-timeline-viewport { --plot-height: clamp(92px, 100dvh - 574px, 120px); }
 }
 
+
+@media (min-height: 801px) and (max-height: 830px) {
+  #root .journal-home[data-has-tournament=true] { gap: 10px; padding-block: 5px 6px; }
+}
 
 /* The tournament adds a fourth Home block. Keep all four readable above navigation on short phones. */
 @media (max-height: 800px) {

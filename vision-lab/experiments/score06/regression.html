@@ -89,7 +89,8 @@ small,.small{font-size:13px;color:var(--sub)}
 .scoreline{border-top:1px solid var(--line);padding:10px 0}
 .scoreline strong{font-size:17px}
 .seq{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
-.seq span{font-size:15px;font-weight:600;display:inline-grid;min-width:30px;height:31px;place-items:center;padding:0 6px;border-radius:8px;background:#2c353f}
+.seq :is(span,button){font-size:15px;font-weight:600;display:inline-grid;min-width:30px;height:31px;place-items:center;padding:0 6px;border-radius:8px;background:#2c353f}
+.seq button.question{min-width:44px;border-color:#629585;cursor:zoom-in}
 .seq .diff{background:#473039;color:var(--rose)}
 .seq .lost{background:#443b2d;color:var(--amber)}
 .seq .optional{background:#263951;color:#c0d3ff}
@@ -143,6 +144,8 @@ details p+p{margin-top:6px}
 dialog{background:#101317;max-width:98vw;max-height:98dvh;border:1px solid var(--line);padding:6px;border-radius:12px}
 dialog::backdrop{background:#000c}
 dialog .canvas img{max-height:none;max-width:none}
+#large.contact{width:min(560px,90vw,88dvh);aspect-ratio:1;overflow:hidden}
+#large.contact img{position:absolute;transform:translate(-50%,-50%)}
 #zoom button{position:sticky;top:0;float:right;z-index:2;margin-bottom:-44px}
 @media(min-width:651px) and (max-width:1120px) {
   .totals{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row;gap:14px 0}
@@ -339,6 +342,9 @@ const number = r => String(r.index+1).padStart(2,'0')
 const shortDate = r => r.date ? r.date.split('-').reverse().slice(0,2).join('.') : 'Фото'
 const count = r => r.kind === 'points' ? r.points.length : r.expected?.length
 const category = r => r.kind === 'unknown' ? 'unknown' : r[mode].exact ? 'exact' : 'diff'
+// As in the app, [0, n] with n > 1 asks about an additional mark, not a grade.
+const hasRange = p => p?.range && p.range[0] !== p.range[1] && !(p.range[0] === 0 && p.range[1] > 1)
+const reviewingRanges = () => $('group').value === 'ranges'
 const color = r => ({ exact:'mint', diff:'amber', unknown:'small' })[category(r)]
 const groups = new Map()
 const live = location.protocol === 'http:' && location.hostname === '127.0.0.1'
@@ -360,6 +366,7 @@ function updateGroups() {
   $('group').replaceChildren()
   groups.clear()
   addGroup('all','Все наборы',() => true)
+  addGroup('ranges','С диапазонами', r => r[mode].proposals.some(hasRange))
   for (const owner of new Set(rows.map(r => r.owner).filter(Boolean))) {
     addGroup('by:'+owner, owner, r => r.owner === owner)
   }
@@ -458,6 +465,7 @@ function summary(group) {
   if (owners.length) metric('Владелец',owners)
   $('stats').hidden = !group.length
   $('coverage').textContent = group.length+' фото · '+graded+' с оценками пользователя'+
+    (reviewingRanges() ? ' · вопросов об очках '+sum(group.map(r => r[mode].proposals.filter(hasRange).length)) : '')+
     (unfiltered ? ' · исключено копий '+data.duplicates : '')
 }
 function selectFrame(row) {
@@ -552,13 +560,15 @@ function photo() {
     circle(pt,size,tint,dashed)
   }
   for (const p of r.points || []) mark(p.pt,radius*1.65,'#fff',true)
-  const uncertain = r[mode].proposals.some(p => p.positionUncertain)
-  for (const p of r[mode].proposals)
+  const marks = reviewingRanges() ? r[mode].proposals.filter(hasRange) : r[mode].proposals
+  const uncertain = marks.some(p => p.positionUncertain)
+  for (const p of marks)
     mark(p.pt,radius,p.positionUncertain ? '#ff94a0' : mode === 'shafts' ? '#ffca76' : mode === 'rings' ? '#38ffbd' : '#9eb9ff',false)
   $('photo').append(svg)
   if (r[mode].proposals.length || r.points) {
-    const ordinary = r[mode].proposals.some(p => !p.positionUncertain)
-    const parts = [ordinary && (mode === 'shafts' ? 'Янтарный' : mode === 'rings' ? 'Мятный' : 'Голубой')+' контур — алгоритм',
+    const ordinary = marks.some(p => !p.positionUncertain)
+    const parts = [reviewingRanges() ? 'Контуры попаданий с диапазоном' :
+      ordinary && (mode === 'shafts' ? 'Янтарный' : mode === 'rings' ? 'Мятный' : 'Голубой')+' контур — алгоритм',
       r.points && 'Белый пунктир — разметка'].filter(Boolean)
     $('legend').textContent = parts.join(' · ')
     if (uncertain) $('legend').append(make('span',(parts.length ? ' · ' : '')+'Розовый — проверьте положение','rose'))
@@ -571,7 +581,7 @@ function totalRange(values) {
   const lo = sum(values.map(v => bounds(v)[0])), hi = sum(values.map(v => bounds(v)[1]))
   return lo === hi ? lo : lo+'–'+hi
 }
-function scoreLine(label, values, missing, total, lossClass, status, optional=[], issues=[], ranges=[]) {
+function scoreLine(label, values, missing, total, lossClass, status, optional=[], issues=[], ranges=[], contacts=[]) {
   const line = make('div',null,'scoreline'), head = make('div',null,'row between')
   head.append(make('span',label),make('strong',total))
   const seq = make('div',null,'seq')
@@ -580,12 +590,19 @@ function scoreLine(label, values, missing, total, lossClass, status, optional=[]
       status === 'registration_failed' ? 'Мишень не найдена' : 'Нет предложений'))
   }
   values.forEach((v,i) => {
-    const chip = make('span',v,issues.includes(i) ? 'issue' : missing.includes(i) ? lossClass :
+    const contact = contacts[i]
+    const chip = make(contact ? 'button' : 'span',v,issues.includes(i) ? 'issue' : missing.includes(i) ? lossClass :
       optional.includes(i) ? 'optional' : '')
     const range = ranges[i]
     if (range && range[0] !== range[1]) {
       chip.classList.add('question')
       chip.append(make('small',formatScore(range)+'?'))
+      if (contact) {
+        chip.type = 'button'
+        chip.title = 'Увеличить попадание'
+        chip.setAttribute('aria-label','Увеличить попадание '+(i+1)+', '+v+' ('+formatScore(range)+')')
+        chip.onclick = () => zoomContact(contact)
+      }
     }
     seq.append(chip)
   })
@@ -631,21 +648,25 @@ function displayScores(r,key) {
   }
   for (const k of [key,...kinds.filter(k => k !== key)]) {
     const result = r[k]
+    const inspect = reviewingRanges() && k === key
+    let ordered = []
     let values = result.scores.slice().reverse()
     let flags = flagIndices(values,result.extra)
     if (r.kind === 'points' && result.proposals.length) {
       // Keep predictions in reference order, with additional marks at the end.
-      values = r.points.map((_,i) => {
+      ordered = r.points.map((_,i) => {
         const pair = result.pairs.find(p => p.truth === i)
-        return pair ? result.proposals[pair.pred].score : '–'
+        return pair && result.proposals[pair.pred]
       })
-      for (const j of result.fp) values.push(result.proposals[j].score)
+      for (const j of result.fp) ordered.push(result.proposals[j])
+      values = ordered.map(p => p?.score ?? '–')
       flags = values.map((_,i) => i).filter(i => !result.pairs.some(p => p.truth === i && p.ok))
     }
-    if (r.kind !== 'points' && result.proposals.some(p => p.code === 'X')) {
-      const byGrade = result.proposals.slice().sort((a,b) => a.score-b.score ||
+    if (r.kind !== 'points' && (inspect || result.proposals.some(p => p.code === 'X'))) {
+      // Same stable order as score_row, including ties with different contacts.
+      ordered = result.proposals.slice().sort((a,b) => a.score-b.score ||
         (a.range[1]-a.range[0])-(b.range[1]-b.range[0])).reverse()
-      values = values.map((value,i) => byGrade[i].code === 'X' ? 'X' : value)
+      values = values.map((value,i) => ordered[i]?.code === 'X' ? 'X' : value)
     }
     const label = modeLabels[k]
     const match = count(r) ? ' · '+result.matches+'/'+count(r) : ''
@@ -656,11 +677,12 @@ function displayScores(r,key) {
     const optional = (result.optionalIndices || []).map(reverse)
     const issues = (result.rangeIssues || []).map(p => reverse(p.index))
     if (result.extraIndices) flags = result.extraIndices.map(reverse)
-    const ranges = r.kind !== 'points' && (possible || result.proposals.some(p => p.reason === 'nearby') ||
+    const contacts = inspect ? ordered.map(p => hasRange(p) ? p : null) : []
+    const showRanges = r.kind !== 'points' && (possible || result.proposals.some(p => p.reason === 'nearby') ||
       r.kind === 'manual' && (r.expected.some(Array.isArray) || r.optional?.some(Array.isArray)))
-      ? result.ranges.slice().reverse() : []
+    const ranges = reviewingRanges() ? contacts.map(p => p?.range) : showRanges ? result.ranges.slice().reverse() : []
     scoreLine(label+match+conditional+(bonus ? ' + '+bonus+' необяз.' : ''),values,flags,
-      result.scores.length ? sum(result.scores) : '—','diff',result.status,optional,issues,ranges)
+      result.scores.length ? sum(result.scores) : '—','diff',result.status,optional,issues,ranges,contacts)
   }
 }
 function show() {
@@ -812,9 +834,10 @@ async function openReview() {
     saveStatus('ready','Автосохранение выключено. Для работы с общим файлом запустите Open-Score06.cmd.')
   }
   $('tools').hidden = false
-  const first = Number(location.hash.match(/^#frame-(\d+)$/)?.[1])
+  const first = Number(location.hash.match(/^#(?:frame|ranges)-(\d+)$/)?.[1])
   if (first) active = rows.find(r => r.ordinal === first) || active
   updateGroups()
+  if (/^#ranges(?:-\d+)?$/.test(location.hash)) $('group').value = 'ranges'
   drawList()
   if (first && active?.ordinal === first) {
     $('grid').style.scrollMarginTop = $('toolbar').offsetHeight+'px'
@@ -1288,8 +1311,21 @@ $('marks').onclick = () => {
   hideMarks = !hideMarks
   photo()
 }
+function zoomContact(p) {
+  const big = $('large')
+  const img = $('photo').querySelector('img').cloneNode()
+  const side = Math.min(active.width,active.height)*.2
+  img.style.width = (100*active.width/side)+'%'
+  img.style.left = (50+100*(active.width/2-p.pt[0])/side)+'%'
+  img.style.top = (50+100*(active.height/2-p.pt[1])/side)+'%'
+  img.alt = 'Попадание '+formatScore(p.range)+' в центре фрагмента'
+  big.classList.add('contact')
+  big.replaceChildren(img)
+  $('zoom').showModal()
+}
 $('enlarge').onclick = () => {
   const big = $('large')
+  big.classList.remove('contact')
   big.replaceChildren(...Array.from($('photo').children,c => c.cloneNode(true)))
   const dlg = $('zoom')
   dlg.showModal()

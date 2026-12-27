@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_TARGET, spotPoint, TARGET_PROFILES } from '../src/target.ts';
 import { isVisionResult, supportsScore06Profile } from '../src/vision/contracts.ts';
-import { observationCopy } from '../src/vision/diagnostics.ts';
+import { diagnosticReview, observationCopy } from '../src/vision/diagnostics.ts';
 import { createDraft, draftMarks, editDraft, needsReview, reviewShot } from '../src/vision/review.ts';
 import { paperToPreview, previewToPaper } from '../src/vision/geometry.ts';
-import type { VisionResult } from '../src/vision/contracts.ts';
+import type { Score06Detail, VisionResult } from '../src/vision/contracts.ts';
 import { cam05Capture } from './vision-native-sample.ts';
 
 function ringsCapture() {
@@ -20,6 +20,32 @@ function ringsCapture() {
   return { ...capture, tracks: [], observations: [{ ...capture.observations[0], cam05: undefined, candidates: [],
     engineVersion: 'score06-paper/1', calibration: { quality: 'usable' as const, uncertaintyRadius: .025 }, score06: paper }] };
 }
+
+test('a backstop contact needs confirmation and keeps its coordinates only on the photo', () => {
+  const result = ringsCapture(), spec = DEFAULT_TARGET;
+  const observation = result.observations[0];
+  const contact = { uncertaintyMm: 5, positionUncertain: true, nearby: false, score: 0, range: [0, 0] as const };
+  const scan = (y: number, detail: Score06Detail = contact) =>
+    createDraft({ ...result, observations: [{ ...observation, score06: { ...observation.score06,
+      proposals: [{ x: 0, y }], details: [detail] } }] }, spec);
+  const draft = scan(1.16);
+  const [mark] = draftMarks(draft);
+  assert.deepEqual(mark.point, { x: 0, y: 1.16 });
+  assert.equal(reviewShot(mark, spec), null);
+  const confirmed = editDraft(draft, { type: 'confirm', id: mark.id }, spec);
+  assert.deepEqual(reviewShot(draftMarks(confirmed)[0], spec), { code: 'M', points: 0, point: null });
+  const [saved] = diagnosticReview(draftMarks(confirmed), spec, draft.frames.map(frame => frame.observation));
+  assert.equal(saved.label, 'accepted-prediction');
+  assert.equal(saved.coordinateSource, 'prediction');
+  const fixed = editDraft(draft, { type: 'move', id: mark.id, point: { x: 0, y: .15 } }, spec);
+  assert.equal(reviewShot(draftMarks(fixed)[0], spec)?.points, 9);
+  assert.equal(draftMarks(scan(1.3))[0].miss, true);
+  assert.equal(draftMarks(scan(1.1))[0].miss, false);
+  for (const invalid of [scan(1.31), scan(1.16, observation.score06.details[1]), scan(1.16, { ...contact, positionUncertain: false })]) {
+    assert.equal(draftMarks(invalid)[0].point, null);
+    assert.equal(editDraft(invalid, { type: 'confirm', id: mark.id }, spec), invalid);
+  }
+});
 
 test('rings keeps location and grade uncertainty separate, including adjacent marks', () => {
   const result = ringsCapture(), spec = DEFAULT_TARGET;

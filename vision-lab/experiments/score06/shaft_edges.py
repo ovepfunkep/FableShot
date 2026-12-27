@@ -673,7 +673,7 @@ def _cap(image, trace):
     r, u = trace.width, trace.axis
     v = u[::-1]*[1, -1]
     across = np.linspace(-.75, .75, 13)
-    along = np.arange(-.5, 2.71, .05)
+    along = np.arange(-10, 55)/20
     grid = trace.tip + r*(along[:, None, None]*u + across[:, None]*v)
     val = cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR,
                    borderMode=cv.BORDER_REPLICATE).max(axis=2)
@@ -683,7 +683,8 @@ def _cap(image, trace):
     # Subtract the forward projection of the radius on every chord.
     centre = along[first] - np.sqrt(1-across**2)
     shift = np.median(centre)
-    if np.std(centre) < .18 and .25 < shift < .85:
+    # Include the 0.85 grid point even when 1.85 - 1 rounds just above it.
+    if np.std(centre) < .18 and .25 < shift <= .85 + 1e-10:
         # Average the independent axial and rounded-end estimates.
         trace.tip = trace.tip + .5*shift*r*u
 

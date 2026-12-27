@@ -300,6 +300,18 @@ class ShaftEdgeTests(unittest.TestCase):
         _cap(image, shaft)
         np.testing.assert_allclose(shaft.tip, [360, 100])
 
+    def test_rounded_end_includes_the_last_admissible_sample(self):
+        # A slight tilt puts the central chord exactly at the median.
+        across = np.arange(-6, 7)/8
+        cap = np.sqrt(1-across**2) + .15*across
+        for shift, expected in ((.85, .85), (.90, 0.)):
+            shaft = self.horizontal()
+            edge = np.rint(20*(.5+shift+cap))
+            samples = np.uint8(np.arange(65)[:, None] >= edge)*200
+            with patch('shaft_edges.cv.remap', return_value=samples[:, :, None]):
+                _cap(None, shaft)
+            self.assertAlmostEqual(shaft.tip[0], 360+.5*expected*shaft.width)
+
     def test_reflection_fade_is_bounded_by_independent_sides(self):
         image = np.full((200, 460, 3), 95, np.uint8)
         image[:, 371:378] = 12

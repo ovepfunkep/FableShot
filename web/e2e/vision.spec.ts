@@ -351,6 +351,31 @@ for (const width of [320, 390]) {
     await expect(guide).toHaveCount(0);
     await expect.poll(async () => (await cameraCalls(page)).filter(call => call === 'start').length).toBe(2);
   });
+  test(`Score06 confirms a backstop miss without inventing a diary point at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 740 });
+    const sample = cam05Capture(sampleSession, '42');
+    const hit = { positionUncertain: false, nearby: false, score: 9, range: [9, 9] as const, uncertaintyMm: 3.5 };
+    const observation = { ...sample.observations[0], cam05: undefined, engineVersion: 'score06-paper/1',
+      candidates: [], calibration: { quality: 'usable' as const, uncertaintyRadius: .025 },
+      score06: { requestId: '42', manualReview: true as const, status: 'ok' as const,
+        registration: 'rings' as const, balanced: false, damageAdjusted: true,
+        proposals: [{ x: .15, y: 0 }, { x: -.15, y: 0 }, { x: 0, y: 1.16 }], pending: [], pendingDetails: [],
+        details: [hit, hit, { ...hit, positionUncertain: true, score: 0, range: [0, 0] as const }] } };
+    await enableMockCamera(page, { ...sample, observations: [observation], tracks: [] });
+    const original = await readDiary(page);
+    await page.getByTestId('vision-open').click();
+    await expect.poll(() => cameraCalls(page)).toEqual(['start']);
+    await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-42', requestId: '42', test: false, score06: true } });
+    const review = page.getByTestId('vision-dialog');
+    await expect(review).toContainText('Проверь промах');
+    expect(await readDiary(page)).toEqual(original);
+    await page.screenshot({ path: info.outputPath('backstop.png') });
+    await review.getByRole('button', { name: 'Подтвердить', exact: true }).click();
+    await expect(review).toHaveCount(0);
+    const stored = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
+    expect(stored[2]).toMatchObject({ points: 0, code: 'M', point: null });
+    expect(stored[2].missPoint).toBeUndefined();
+  });
   test(`Score06 rings reviews location, adjacent grade and correction at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 740 });
     const sample = cam05Capture(sampleSession, '42');

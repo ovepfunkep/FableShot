@@ -522,7 +522,7 @@ function HitReviewContent({ access, snapshot, onClose, onSave, onDiscard, initia
             <button type="button" className="vision-quiet" onClick={() => { setCorrecting(true); setView('target'); }}>Исправить точку</button>
           </> : selected.positionUncertain && selected.state !== 'confirmed' && selected.point &&
               selected.scoreRange?.[0] === selected.scoreRange?.[1] ? <>
-            <div className="vision-single-label"><strong>Проверь место входа</strong></div>
+            <div className="vision-single-label"><strong>{selected.miss ? 'Проверь промах' : 'Проверь место входа'}</strong></div>
             <div className="vision-decision">
               <button type="button" className="vision-secondary" disabled={saving} onClick={() => { setCorrecting(true); setView('target'); }}>Исправить точку</button>
               <button type="button" className="primary" disabled={saving} onClick={() => advance({ type: 'confirm', id: selected.id })}>Подтвердить</button>

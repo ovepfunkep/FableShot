@@ -351,7 +351,22 @@ test('home starts the expanded practice timeline at the newest training and open
 });
 
 
-for (const [width, height] of [[360, 680], [390, 760], [393, 852]]) {
+for (const width of [360, 390]) {
+  test(`Home keeps recent practice above navigation at ${width}x680`, async ({ page }) => {
+    const practice = appendShot(emptyPractice(), { code: '10', points: 10, point: { x: 0, y: 0 } });
+    const date = '2026-01-01T11:00:00Z';
+    await page.addInitScript(entries => {
+      localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries }));
+    }, [{ id: 'previous', startedAt: date, practice: completePractice(practice, date) },
+      { id: 'active', startedAt: new Date().toISOString(), practice }]);
+    await page.setViewportSize({ width, height: 680 });
+    await page.goto('./');
+    await expect(page.getByTestId('home-practice-session')).toBeVisible();
+    await expect(page.getByTestId('home-week')).toBeInViewport({ ratio: 1 });
+  });
+}
+
+for (const [width, height] of [[360, 680], [390, 760], [393, 801], [393, 852]]) {
   test(`Home fits with a running tournament and rescales visible averages at ${width}x${height}`, async ({ page }) => {
     const entries = Array.from({ length: 14 }, (_, index) => {
       const date = `2026-01-${String(index + 1).padStart(2, '0')}T11:00:00Z`;
@@ -500,6 +515,22 @@ test('home starts new sessions, keeps earlier results and connects all four tabs
   await page.getByTestId('equipment-catalog-name').fill('Клубный комплект');
   await page.getByTestId('equipment-catalog-save').click();
   const kit = page.locator('[data-testid^="equipment-catalog-card-"]').filter({ has: page.getByRole('heading', { name: 'Клубный комплект' }) });
+  await expect(kit).toBeVisible();
+  const catalog = page.getByTestId('equipment-catalog');
+  const search = catalog.getByRole('button', { name: 'Поиск по названию' });
+  await search.click();
+  const field = catalog.getByRole('searchbox');
+  await expect(field).toBeFocused();
+  await field.fill('Лето');
+  await expect(catalog.getByText('По этому названию ничего не найдено.')).toBeVisible();
+  await search.click();
+  await expect(kit).toBeVisible();
+  await search.click();
+  await field.fill('Лето');
+  await page.getByTestId('equipment-catalog-tab-arrows').click();
+  await expect(field).toHaveCount(0);
+  await expect(page.getByTestId('equipment-catalog-add')).toHaveText('Добавить стрелы');
+  await page.getByTestId('equipment-catalog-tab-kits').click();
   await expect(kit).toBeVisible();
   await kit.locator('[data-testid^="equipment-catalog-favorite-"]').click();
   await expect(kit.locator('[data-testid^="equipment-catalog-favorite-"]')).toHaveAttribute('aria-pressed', 'true');

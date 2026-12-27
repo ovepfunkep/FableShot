@@ -8,11 +8,16 @@ from geometry import matches_ink
 from paper import HALF, SCALE
 
 
-def _radial_samples(image, matrix, xy, radius, arc, offsets):
+def _radial_samples(image, matrix, xy, radius, arc, offsets, *, require_inside=False):
     angles = math.atan2(xy[1], xy[0]) + arc / radius
     unit = np.stack((np.cos(angles), np.sin(angles)), axis=1)
     rays = unit[:, None] * (radius + offsets[None, :, None]) / 200
     grid = cv.perspectiveTransform(rays, np.linalg.inv(matrix))
+    if require_inside:
+        # A clipped scan is not evidence of dark shaft material.
+        ends = grid[:, [0, -1]]
+        if np.any(ends < 0) or np.any(ends >= np.array(image.shape[1::-1])-1):
+            return None
     return cv.remap(image, grid.astype(np.float32), None, cv.INTER_LINEAR)
 
 
@@ -117,10 +122,43 @@ def _line_samples(image, matrix, xy, radius, arc):
     return offsets[4:-4][best], valid
 
 
+def _inner_divider(image, matrix, xy):
+    """Estimate a small displacement of the ten ring even if one arc is hidden."""
+    angle = np.arange(-120, 120)*math.pi/120
+    offsets, valid = _line_samples(image, matrix, xy, 20, 20*angle)
+    # A translated circle shifts each radius by the projection of the
+    # centre displacement on its ray. Angle zero points towards the shaft.
+    rays = np.column_stack((np.ones_like(angle), np.cos(angle), np.sin(angle)))
+    good = valid
+    for limit in (1.25, .75, .5):
+        if good.sum() < len(angle)//4:
+            return 0.
+        model = np.linalg.lstsq(rays[good], offsets[good], rcond=None)[0]
+        error = rays @ model - offsets
+        good = valid & (abs(error) <= limit)
+    shift = model[0] + model[1]
+    # A single short arc can give a good fit to a displaced circle.
+    # Require at least a quarter of the line, spanning both halves, and
+    # a shift larger than two raster steps and three times the RMS error.
+    seen = np.flatnonzero(good)
+    # Near the limit of our ±5 mm scan an arc can be truncated. Accept
+    # that displacement only if most of the circumference was measured.
+    displacement = math.hypot(*model[1:])
+    if (len(seen) < max(len(angle)//4, .8*valid.sum()) or
+            np.diff(np.r_[seen, seen[0]+len(angle)]).max() >= len(angle)//2 or
+            abs(model[0]) > 1 or displacement > 5 or
+            (max(displacement, abs(shift)) > 4 and len(seen) < 2*len(angle)//3) or
+            np.mean(error[good]**2) > min(.3**2, shift**2/9) or not .5 <= abs(shift) <= 5):
+        return 0.
+    return float(np.clip(shift, -4, 4))
+
+
 def sloping_divider(image, matrix, xy):
     """Interpolate a partially obscured printed line across a warped patch."""
     distance = math.hypot(*xy)
     radius = 20 * round(distance / 20)
+    if radius == 20 and abs(distance-23) <= 6:
+        return _inner_divider(image, matrix, xy)
     if radius not in (60, 100, 140, 180) or abs(distance-radius-3) > 4:
         return 0.
     # In polar coordinates a circle is flat. A locally tilted sheet gives
@@ -146,6 +184,30 @@ def sloping_divider(image, matrix, xy):
     return float(shift)
 
 
+def _blue_edge(image, matrix, xy):
+    """Interpolate the blue-to-black transition from the colour drop on both flanks."""
+    arc = np.arange(4, 14, .5)
+    samples = _radial_samples(image, matrix, xy, 120, np.r_[-arc, arc], np.arange(-6, 6.01, .25))
+    blue = samples[:, :, 0].astype(float) - samples[:, :, 2]
+    inner, outer = np.median(blue[:, :8], axis=1), np.median(blue[:, -8:], axis=1)
+    # The midpoint of the two measured colours is invariant to a common
+    # change of exposure. Reject holes and multiple crossings of the edge.
+    mask = blue > ((inner+outer)/2)[:, None]
+    # Black ink must still be visible. A clipped blue disk borders the
+    # black padding of remap, which cannot establish a scoring boundary.
+    ink = np.median(samples[:, -8:].max(axis=2), axis=1)
+    good = ((inner > 80) & (abs(outer) < 35) & (ink > 35) & (ink < 140)
+            & (np.count_nonzero(np.diff(mask, axis=1), axis=1) == 1))
+    shifts = (mask.sum(axis=1)-.5)*.25-6
+    sides = []
+    for data, keep in zip(np.split(shifts, 2), np.split(good, 2)):
+        if keep.sum() < 15 or np.std(data[keep]) > .5:
+            return 0.
+        sides.append(np.median(data[keep]))
+    shift = sum(sides)/2
+    return float(shift) if abs(sides[0]-sides[1]) <= 1 and 1 <= abs(shift) <= 4 else 0.
+
+
 def shaft_divider(image, matrix, xy, tolerance):
     """Local shift and uncertainty in mm, for the shaft-only experiment."""
     distance = math.hypot(*xy)
@@ -154,6 +216,10 @@ def shaft_divider(image, matrix, xy, tolerance):
     # of a hidden shaft. Preserve the wider range for occluded contacts.
     clear = 2. if tolerance <= 3.5 else tolerance
     if radius in (40, 80, 120, 160) and abs(distance - radius - 3) <= 5:
+        if radius == 120 and tolerance <= 3.5:
+            blue = _blue_edge(image, matrix, xy)
+            if blue:
+                return blue, tolerance
         shift = _colour_boundary(image, matrix, xy, radius)
         if shift is None:
             if radius in (40, 80):
@@ -190,7 +256,10 @@ def shaft_divider(image, matrix, xy, tolerance):
         return 0., tolerance
     if min(a, b) >= 12:
         # Six millimetres of support per side.
-        return (shift if abs(shift) >= 1 else 0.), clear
+        # A sub-mm correction needs the same quarter-mm bin on both
+        # flanks and no contradictory readings on either visible arc.
+        precise = min(a, b) >= 24 and left == right and a+b == valid.sum()
+        return (shift if abs(shift) >= (.5 if precise else 1) else 0.), clear
     if max(a, b) >= 16 and abs(shift) >= 1 and (radius + 3 - distance)*shift < 0:
         # A short second arc can corroborate a possible question, but
         # does not justify changing the primary grade.

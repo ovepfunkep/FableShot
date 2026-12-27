@@ -200,7 +200,7 @@ html[data-theme-appearance] #root :is(.primary, .notebook-header .notebook-add, 
   background: var(--action);
   color: var(--on-action);
 }
-html[data-theme-appearance] #root :is(.notebook-header .notebook-add, .equipment-catalog-add) {
+html[data-theme-appearance] #root .notebook-header .notebook-add {
   min-width: var(--control-height);
   min-height: var(--control-height);
   border-radius: var(--control-radius);
@@ -252,23 +252,20 @@ html[data-theme-appearance] #root :is(.choice-picker-trigger, .notebook-search i
   outline-offset: 2px;
 }
 html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .technique-chip, .technique-version-chip,
-  .notebook-filters button, .history-period-options button, .condition-number-choices button, .progress-filter-periods button,
-  .equipment-catalog-tabs button, .equipment-catalog-archive-filter) {
+  .notebook-filters button, .history-period-options button, .condition-number-choices button, .progress-filter-periods button) {
   min-height: 40px;
   border-radius: 999px;
   border: 1px solid var(--edge);
   background: var(--surface);
 }
 html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .technique-chip, .notebook-filters button,
-  .history-period-options button, .condition-number-choices button, .progress-filter-periods button,
-  .equipment-catalog-tabs button, .equipment-catalog-archive-filter)[aria-pressed="true"] {
+  .history-period-options button, .condition-number-choices button, .progress-filter-periods button)[aria-pressed="true"] {
   color: var(--accent);
   background: var(--accent-wash);
   border-color: var(--accent);
 }
 html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .technique-chip,
-  .history-period-options button, .condition-number-choices button, .progress-filter-periods button,
-  .equipment-catalog-tabs button, .equipment-catalog-archive-filter)[aria-pressed]::before {
+  .history-period-options button, .condition-number-choices button, .progress-filter-periods button)[aria-pressed]::before {
   content: '';
   display: inline-block;
   box-sizing: border-box;
@@ -281,8 +278,7 @@ html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .techniq
   visibility: hidden;
 }
 html[data-theme-appearance] #root :is(.condition-chip, .equipment-chip, .technique-chip,
-  .history-period-options button, .condition-number-choices button, .progress-filter-periods button,
-  .equipment-catalog-tabs button, .equipment-catalog-archive-filter)[aria-pressed="true"]::before {
+  .history-period-options button, .condition-number-choices button, .progress-filter-periods button)[aria-pressed="true"]::before {
   visibility: visible;
 }
 

@@ -378,8 +378,24 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
                     result.proposals.push_back(hit);
                 }
             }
-        } else if (h) result.proposals = shafts::detect(balanced, *h, cancelled, true, face);
-        else path = "classic"; // existing bridge value for no registration
+        } else if (h) {
+            result.proposals = shafts::detect(balanced, *h, cancelled, true, face);
+            // A clipped, empty neighbour can have more intact yellow than
+            // the sheet under the reticle. Never replace measured contacts.
+            if (!reduced && result.proposals.empty() && !ringVisible(balanced, *h, .2) &&
+                cv::norm(project(*h, {width * .5, height * .5})) > 1) {
+                auto candidate = registerRings(balanced, true, cancelled, false, 200, nullptr, false, true);
+                if (candidate) {
+                    candidate = refineProjection(balanced, *candidate, cancelled);
+                    auto hits = shafts::detect(balanced, *candidate, cancelled, true, face);
+                    if (!hits.empty()) {
+                        h = candidate;
+                        path = "outer_rings";
+                        result.proposals = std::move(hits);
+                    }
+                }
+            }
+        } else path = "classic"; // existing bridge value for no registration
     } else if (shaftFrame) {
         result.proposals = shafts::detect(balanced, *shaftFrame, cancelled, false);
         if (!result.proposals.empty()) {

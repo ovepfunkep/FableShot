@@ -16,6 +16,8 @@ type Draft = EquipmentEdit;
 const labels: Record<Kind, string> = { bows: 'Луки', arrows: 'Стрелы', kits: 'Комплекты' };
 const singular: Record<Kind, string> = { bows: 'лук', arrows: 'стрелы', kits: 'комплект' };
 const paths = {
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+  plus: 'M4 12h16M12 4v16',
   bows: 'M7 3q16 9 0 18M7 3v18M3 12h17m-4-4 4 4-4 4',
   arrows: 'm5 20 14-14m-6-1h7v7M4 15v5h5',
   kits: 'M4 7h16v14H4zM8 7V3h8v4M4 12h16m-10 0v4h4v-4',
@@ -79,6 +81,7 @@ export function EquipmentCatalog({ onBack, onSelect, history = [] }: {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [diameter, setDiameter] = useState('');
   const [numberedCount, setNumberedCount] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [archived, setArchived] = useState(false);
   const [visible, setVisible] = useState(40);
@@ -97,7 +100,13 @@ export function EquipmentCatalog({ onBack, onSelect, history = [] }: {
       setNumberedCount(value.value.numberedCount?.toString() ?? '');
     }
   }
+  function resetList() {
+    setSearchOpen(false);
+    setQuery('');
+    setVisible(40);
+  }
   function add() {
+    resetList();
     const id = crypto.randomUUID();
     setArchived(false);
     if (kind === 'bows') edit({ kind, value: { id, name: '', category: null } });
@@ -132,30 +141,36 @@ export function EquipmentCatalog({ onBack, onSelect, history = [] }: {
     ? `Изменить ${singular[draft.kind]}` : draft?.kind === 'arrows' ? 'Новые стрелы' : draft?.kind === 'bows' ? 'Новый лук' : 'Новый комплект';
 
   return <section className="equipment-catalog" aria-label="Моё снаряжение" data-testid="equipment-catalog">
-    <header className="equipment-catalog-header">
+    <div className="equipment-catalog-nav">
       {onBack && <button type="button" className="icon-button" aria-label="Назад" onClick={onBack}><Icon name="back" /></button>}
-      <CatalogIcon kind="kits" /><h1>Моё снаряжение</h1>
-      <button type="button" className="equipment-catalog-add" aria-label={`Добавить ${singular[kind]}`} data-testid="equipment-catalog-add" disabled={!library} onClick={add}>+</button>
-    </header>
-    <div className="equipment-catalog-tabs" role="group" aria-label="Вид снаряжения">
-      {(['bows', 'arrows', 'kits'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value} data-testid={`equipment-catalog-tab-${value}`} onClick={() => { setKind(value); setQuery(''); setVisible(40); }}>
-        <CatalogIcon kind={value} />{labels[value]}{library && <small>{library[value].length}</small>}
-      </button>)}
+      <div className="equipment-catalog-tabs design-segments design-segments-three" role="group" aria-label="Вид снаряжения">
+        {(['bows', 'arrows', 'kits'] as const).map(value => <button type="button" key={value} aria-pressed={kind === value}
+          data-testid={`equipment-catalog-tab-${value}`} onClick={() => { setKind(value); resetList(); }}>
+          {labels[value]}
+        </button>)}
+      </div>
     </div>
     {state.error && !draft && <div className="equipment-catalog-error" role="alert"><p>{state.error}</p><button type="button" onClick={() => setState(readLibrary())}>Обновить список</button></div>}
     {library && <>
       <div className="equipment-catalog-search-row">
-        {library[kind].length > 0 && <label className="equipment-catalog-search"><span className="sr-only">Найти по названию</span><input type="search" value={query} placeholder={labels[kind]} onChange={event => { setQuery(event.target.value); setVisible(40); }} /></label>}
+        {!archived && <button type="button" className="equipment-catalog-add" data-testid="equipment-catalog-add" onClick={add}>
+          <CatalogIcon kind="plus" />{kind === 'kits' ? 'Собрать комплект' : `Добавить ${singular[kind]}`}
+        </button>}
+        {(searchOpen || values.length > 0) && <button type="button" className="icon-button" aria-label="Поиск по названию"
+          aria-expanded={searchOpen} onClick={() => searchOpen ? resetList() : setSearchOpen(true)}><CatalogIcon kind="search" /></button>}
         <button type="button" className="equipment-catalog-archive-filter" aria-pressed={archived} data-testid="equipment-catalog-show-archive"
-          onClick={() => { setArchived(value => !value); setQuery(''); setVisible(40); }}><CatalogIcon kind="archive" />Архив</button>
+          onClick={() => { setArchived(value => !value); resetList(); }}><CatalogIcon kind="archive" />Архив</button>
       </div>
-      {!values.length && <div className="equipment-catalog-empty"><CatalogIcon kind={kind} /><p>{query.trim() ? 'По этому названию ничего не найдено.' : archived ? 'В архиве пока ничего нет.' : `Здесь пока нет снаряжения. Добавьте ${singular[kind]} кнопкой «+».`}</p></div>}
+      {searchOpen && <label className="equipment-catalog-search"><span className="sr-only">Найти по названию</span>
+        <input type="search" autoFocus value={query} placeholder="Найти по названию"
+          onChange={event => { setQuery(event.target.value); setVisible(40); }} />
+      </label>}
+      {!values.length && <div className="equipment-catalog-empty"><CatalogIcon kind={kind} /><p>{query.trim() ? 'По этому названию ничего не найдено.' : archived ? 'В архиве пока ничего нет.' : 'Здесь пока нет снаряжения.'}</p></div>}
       <div className="equipment-catalog-items">
         {values.slice(0, visible).map(item => {
           const available = kind !== 'kits' || kitAvailable(library, item as EquipmentKit);
           return <article className="equipment-catalog-card" key={item.id} data-testid={`equipment-catalog-card-${item.id}`}>
-            <header><CatalogIcon kind={kind} /><h2>{item.name}</h2><button type="button" className="icon-button" aria-label={`Изменить ${item.name}`}
-              data-testid={`equipment-catalog-edit-${item.id}`} onClick={() => edit(itemDraft(kind, item))}><CatalogIcon kind="edit" /></button></header>
+            <header><CatalogIcon kind={kind} /><h2>{item.name}</h2></header>
             <CatalogValues kind={kind} item={item} library={library} />
             {!archived && !available && <p className="equipment-catalog-notes">В комплекте есть архивное снаряжение.</p>}
             <footer className="equipment-catalog-actions">
@@ -170,6 +185,8 @@ export function EquipmentCatalog({ onBack, onSelect, history = [] }: {
                 onClick={() => persist(itemDraft(kind, { ...item, archived: !item.archived }))}>
                 <CatalogIcon kind={item.archived ? 'restore' : 'archive'} />{item.archived ? 'Вернуть из архива' : 'В архив'}
               </button>
+              <button type="button" className="icon-button" aria-label={`Изменить ${item.name}`}
+                data-testid={`equipment-catalog-edit-${item.id}`} onClick={() => edit(itemDraft(kind, item))}><CatalogIcon kind="edit" /></button>
             </footer>
             {kind === 'kits' && available && onSelect && <button type="button" className="equipment-catalog-select" onClick={() => { const value = equipmentSnapshot(library, item.id); if (value) onSelect(value); }}>Выбрать комплект</button>}
           </article>;

@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from paper import HALF, RADIUS, SIDE
-from print_divider import visible_divider
+from print_divider import shaft_divider, sloping_divider, visible_divider
 
 
 def printed_line(radius=60, contrast=.6):
@@ -15,6 +15,39 @@ def mark(**changes):
 
 
 class PrintDividerTests(unittest.TestCase):
+    def test_large_ten_ring_shift_needs_most_of_the_circle_and_is_bounded(self):
+        y, x = np.indices((400, 400))
+        h = np.array([[1/800, 0, -.25], [0, 1/800, -.25], [0, 0, 1.]])
+        distance = np.hypot(x-218, y-200)/4
+        ink = np.uint8(220-160*np.exp(-.5*((distance-20)/.3)**2))
+        image = np.repeat(ink[:, :, None], 3, axis=2)
+        self.assertEqual(sloping_divider(image, h, [25, 0]), 4)
+        image[200:, 190:] = 20
+        image[:150, :200] = 20
+        self.assertEqual(sloping_divider(image, h, [25, 0]), 0)
+
+    def test_submillimetre_shift_needs_matching_long_arcs(self):
+        y, x = np.indices((600, 600))
+        h = np.array([[1/800, 0, -.375], [0, 1/800, -.375], [0, 0, 1.]])
+        distance = np.hypot(x-300, y-300)/4
+        ink = np.uint8(220-160*np.exp(-.5*((distance-60.5)/.3)**2))
+        image = np.repeat(ink[:, :, None], 3, axis=2)
+        self.assertEqual(shaft_divider(image, h, [63.1, 0], 3.5), (.5, 2.))
+        image[300:] = np.roll(image[300:], 1, axis=1)
+        self.assertEqual(shaft_divider(image, h, [63.1, 0], 3.5)[0], 0.)
+
+    def test_ten_ring_shift_follows_the_ray_and_requires_distributed_ink(self):
+        y, x = np.indices((400, 400))
+        h = np.array([[1/800, 0, -.25], [0, 1/800, -.25], [0, 0, 1.]])
+        distance = np.hypot(x-208, y-200)/4
+        ink = np.uint8(220-160*np.exp(-.5*((distance-20)/.3)**2))
+        image = np.repeat(ink[:, :, None], 3, axis=2)
+        image[140:215, 190:] = 10
+        self.assertAlmostEqual(sloping_divider(image, h, [27, 0]), 2, delta=.25)
+        self.assertAlmostEqual(sloping_divider(image, h, [-27, 0]), -2, delta=.25)
+        image[:, :210] = 220
+        self.assertEqual(sloping_divider(image, h, [27, 0]), 0)
+
     def test_either_uninterrupted_arc_is_sufficient(self):
         for half in (slice(None, HALF), slice(HALF, None)):
             light = printed_line()

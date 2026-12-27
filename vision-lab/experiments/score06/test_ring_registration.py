@@ -4,7 +4,8 @@ import cv2 as cv
 import numpy as np
 
 from geometry import check_rings
-from ring_registration import refine_projection, register_alternate, register_outer_rings, register_rings
+from ring_registration import (centred_alternative, refine_projection, register_alternate,
+                               register_outer_rings, register_rings)
 from test_geometry import printed_face
 
 
@@ -97,6 +98,21 @@ class RegisterRings(unittest.TestCase):
         image, _ = printed_face()
         self.assertIsNone(register_outer_rings(np.hstack((image, image))))
         self.assertIsNone(register_outer_rings(np.hstack((image, image)), prefer_complete=True))
+
+    def test_empty_neighbour_recovery_requires_a_unique_centred_face(self):
+        image, truth = printed_face()
+        # A clipped neighbour at the bottom still has its whole ten ring.
+        frame = np.vstack((np.full_like(image[:500], 230), image, image[:510]))
+        clipped = truth @ np.array([[1., 0, 0], [0, 1., -1400], [0, 0, 1.]])
+        self.assertIsNone(register_outer_rings(frame, prefer_complete=True))
+        recovered = centred_alternative(frame, clipped)
+        self.assertIsNotNone(recovered)
+        centre = cv.perspectiveTransform(np.array([[[450., 950.]]]), recovered)
+        self.assertLess(np.linalg.norm(centre)*200, 2)
+        self.assertIsNone(centred_alternative(frame, recovered))
+        self.assertIsNone(centred_alternative(np.vstack((image, image, image)), clipped))
+        self.assertIsNone(centred_alternative(frame[500:], truth @ np.array(
+            [[1., 0, 0], [0, 1., -900], [0, 0, 1.]])))
 
     def test_only_ignore_a_neighbour_cropped_through_its_innermost_ring(self):
         image, _ = printed_face()

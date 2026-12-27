@@ -158,7 +158,9 @@ export function diagnosticReview(marks: readonly DraftMark[], spec: VisionSnapsh
     const prediction = mark.prediction;
     const proposal = paper.get(mark.id);
     const original = prediction?.track.point ?? proposal?.point;
-    const unchanged = !!original && !!mark.point && !mark.miss && original.x === mark.point.x && original.y === mark.point.y;
+    // Confirming a backstop miss keeps its measured photo point. An
+    // explicit manual miss clears the point and remains a correction.
+    const unchanged = !!original && !!mark.point && original.x === mark.point.x && original.y === mark.point.y;
     const shot = reviewShot(mark, spec);
     return { markId: mark.id, point: mark.point && { x: mark.point.x, y: mark.point.y }, miss: mark.miss,
       frame: mark.frame && { sessionId: mark.frame.sessionId, frameId: mark.frame.frameId },

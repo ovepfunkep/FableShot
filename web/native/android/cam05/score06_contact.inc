@@ -103,6 +103,14 @@ std::optional<Point> refinedContact(const Image &im, const Trace &t, double unit
         121);
     if (light.empty()) return {};
     auto core = coreLight(light, 3), left = column(light, 0), right = column(light, 6);
+    // A diameter of black backing beyond a lit cylinder is a tear, not
+    // the rounded end of the shaft. Stop where its core disappears.
+    if (high(core, 96, 111) <= 6 && mid(core, 72, 84) > 15 && mid(core, 114, 121) > 100) {
+        int k = 96;
+        while (k && core[k - 1] <= 6) --k;
+        if (k > 84 && k <= 94 && cv::norm(light.rowRange(k + 3, 109).colRange(2, 5), cv::NORM_INF) < 12)
+            return t.tip + ((k - 96) / 8.) * t.width * t.axis;
+    }
     // The core disappears into a deep tear before the far lip.
     if (high(core, 84, 101) <= 6 && mid(core, 32, 56) > 15 && mid(core, 114, 121) > 85) {
         int k = 84;
@@ -249,11 +257,60 @@ bool blackArc(const Image &im, const Matrix &h, const Matrix &inv, const Trace &
     return ink >= .8 * 13 && white >= .9 * 17;
 }
 
+// A small translation of the ten ring projects onto each radial sample.
+// Solve for the radius error and the two components of the translation.
+double innerDivider(const Image &im, const Matrix &inv, double angle) {
+    auto theta = [](int i) { return (i - 120) * CV_PI / 120; };
+    auto strip = sample(im, 240, 49, [&](int i, int j) {
+        double a = angle + theta(i);
+        return project(inv, Point(std::cos(a), std::sin(a)) * ((14 + .25 * j) / 200));
+    }, cv::BORDER_CONSTANT);
+    std::vector<int> valid;
+    std::array<double, 240> offsets{};
+    for (int i = 0; i < 240; ++i)
+        if (auto offset = lineOffset(strip, i, 20)) {
+            offsets[i] = *offset;
+            valid.push_back(i);
+        }
+    auto ray = [&](int i) { return cv::Vec3d(1, std::cos(theta(i)), std::sin(theta(i))); };
+    auto good = valid;
+    cv::Vec3d model;
+    for (double limit : {1.25, .75, .5}) {
+        if (good.size() < offsets.size() / 4) return 0;
+        cv::Mat1d rays(int(good.size()), 3), values(int(good.size()), 1);
+        for (int j = 0; j < rays.rows; ++j) {
+            auto v = ray(good[j]);
+            for (int k = 0; k < 3; ++k) rays(j, k) = v[k];
+            values(j, 0) = offsets[good[j]];
+        }
+        if (!cv::solve(rays, values, model, cv::DECOMP_SVD)) return 0;
+        good.clear();
+        for (int i : valid)
+            if (std::abs(ray(i).dot(model) - offsets[i]) <= limit) good.push_back(i);
+    }
+    double shift = model[0] + model[1], error = 0;
+    if (good.size() < offsets.size() / 4 || good.size() < .8 * valid.size()) return 0;
+    int previous = good.back() - int(offsets.size());
+    for (int i : good) {
+        if (i - previous >= int(offsets.size()) / 2) return 0;
+        previous = i;
+        double residual = ray(i).dot(model) - offsets[i];
+        error += residual * residual;
+    }
+    double displacement = std::hypot(model[1], model[2]);
+    if (std::abs(model[0]) > 1 || displacement > 5 ||
+        (std::max(displacement, std::abs(shift)) > 4 && good.size() < 2 * offsets.size() / 3) ||
+        error > std::min(.09, shift * shift / 9) * good.size() ||
+        std::abs(shift) < .5 || std::abs(shift) > 5) return 0;
+    return std::clamp(shift, -4., 4.);
+}
+
 // A bent sheet changes the local slope of a divider in polar coordinates.
 // Only move the scoring boundary, never the measured shaft centre.
 double secondaryDivider(const Image &im, const Matrix &inv, Point xy, bool white) {
     double d = cv::norm(xy), angle = std::atan2(xy.y, xy.x);
     int radius = white ? 180 : 20 * cvRound(d / 20);
+    if (radius == 20 && std::abs(d - 23) <= 6) return innerDivider(im, inv, angle);
     if (white ? std::abs(d - 183) > 6
               : (radius < 60 || radius > 180 || radius % 40 != 20 || std::abs(d - radius - 3) > 4))
         return 0;
