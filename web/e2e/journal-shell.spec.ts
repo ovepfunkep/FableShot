@@ -2,7 +2,7 @@ import { readDiary, readStoredJournal, writeStoredSetting } from './stored-journ
 import { expect, test } from '@playwright/test';
 import { openHistoryEntry, openTraining } from './journal-navigation.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
-import { appendShot, applyConditions, completePractice, emptyPractice } from '../src/practice.ts';
+import { advanceSeries, appendShot, applyConditions, completePractice, emptyPractice } from '../src/practice.ts';
 import { conditionsKey } from '../src/composite-scoring.ts';
 import { DEFAULT_PREFERENCES } from '../src/preferences.ts';
 import { ACCENT_PRESETS, themeAccentProperties } from '../src/web-theme.ts';
@@ -256,6 +256,52 @@ test('progress controls stay above the chart in the real journal scroller', asyn
   await expect(sticky).toBeInViewport();
 });
 
+for (const width of [320, 390]) {
+  test(`recent practice switches labels without moving points or dates at ${width}`, async ({ page }) => {
+    const entries = [30, 60, 60, 60, 30, 60, 60].map((count, index) => {
+      let practice = emptyPractice();
+      const points = index % 2 ? 8 : 9;
+      for (let i = 0; i < count; i++) {
+        if (i && i % 3 === 0) practice = advanceSeries(practice);
+        practice = appendShot(practice, { points, code: String(points), point: { x: .2, y: 0 } });
+      }
+      const date = `2026-01-0${index + 1}T11:00:00Z`;
+      return { id: `scores-${index}`, startedAt: date, practice: completePractice(practice, date) };
+    });
+    await page.addInitScript(entries => {
+      localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries }));
+    }, entries);
+    await page.setViewportSize({ width, height: 740 });
+    await page.goto('./');
+    const card = page.getByTestId('home-week');
+    const sessions = card.getByTestId('home-practice-session');
+    const viewport = card.getByTestId('home-practice-viewport');
+    await expect(sessions.last().locator('strong')).toHaveText('9,0');
+    await expect(card.locator('line')).toHaveCount(6);
+    await viewport.evaluate(el => { el.scrollLeft = 0; });
+    await expect(card.locator('.journal-timeline-frame')).toHaveCSS('--position', '0');
+    const before = await card.evaluate(el => el.offsetHeight);
+    const heights = () => card.locator('line').evaluateAll(lines =>
+      lines.map(line => [Number(line.getAttribute('y1')), Number(line.getAttribute('y2'))]));
+    const averageHeights = await heights();
+    await card.getByRole('button', { name: 'Очки', exact: true }).click();
+    await expect(sessions.first().locator('strong')).toHaveText('270/300');
+    await expect(sessions.nth(1).locator('strong')).toHaveText('480/600');
+    await expect(card.locator('line')).toHaveCount(6);
+    await expect(card.locator('line[stroke-dasharray]')).toHaveCount(0);
+    expect(await heights()).toEqual(averageHeights);
+    // 270/300 is above 480/600 and level with 540/600.
+    expect(averageHeights[0][0]).toBeLessThan(averageHeights[0][1]);
+    expect(averageHeights[0][0]).toBe(averageHeights[1][1]);
+    expect(await card.evaluate(el => el.offsetHeight)).toBe(before);
+    expect(await viewport.evaluate(el => el.scrollLeft)).toBe(0);
+    await card.screenshot({ path: `../artifacts/design/points-${width}.png` });
+    await card.getByRole('button', { name: 'Средний балл', exact: true }).click();
+    await expect(sessions.first().locator('strong')).toHaveText('9,0');
+    await expect(card.locator('line')).toHaveCount(6);
+  });
+}
+
 test('recent practice plots each average at its own height across month boundaries', async ({ page }) => {
   const entries = [[9, 10, 9], [10, 10, 10]].map((scores, index) => {
     let practice = emptyPractice();
@@ -273,7 +319,7 @@ test('recent practice plots each average at its own height across month boundari
   await expect(cards.locator('strong')).toHaveText(['9,3','10,0']);
   const line = page.getByTestId('home-week').locator('line');
   expect(Number(await line.getAttribute('y1'))).toBeGreaterThan(Number(await line.getAttribute('y2')));
-  await expect(line).toHaveAttribute('stroke-dasharray', '4 4');
+  await expect(line).toHaveCSS('stroke-dasharray', 'none');
   const timeline = page.getByTestId('home-practice-horizontal');
   await expect(timeline.locator('time')).toHaveText(['1 янв', '1 февр']);
   await expect(cards.last()).toHaveAccessibleName(/1 февраля 2026/);
@@ -368,6 +414,9 @@ for (const width of [360, 390]) {
 
 for (const [width, height] of [[360, 680], [390, 760], [393, 801], [393, 852]]) {
   test(`Home fits with a running tournament and rescales visible averages at ${width}x${height}`, async ({ page }) => {
+    const animations = height !== 801;
+    const reduced = height === 852;
+    await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
     const entries = Array.from({ length: 14 }, (_, index) => {
       const date = `2026-01-${String(index + 1).padStart(2, '0')}T11:00:00Z`;
       const scores = index === 0 ? [10, 10, 10] : index % 2 ? [6, 7, 7] : [7, 7, 7];
@@ -385,7 +434,7 @@ for (const [width, height] of [[360, 680], [390, 760], [393, 801], [393, 852]]) 
       }));
       localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
     }, { entries, practice: appendShot(emptyPractice(), { code: '10', points: 10, point: { x: 0, y: 0 } }),
-      preferences: { ...DEFAULT_PREFERENCES, themeMode: width === 360 ? 'dark' : 'light', onboardingSeen: true, animations: false } });
+      preferences: { ...DEFAULT_PREFERENCES, themeMode: width === 360 ? 'dark' : 'light', onboardingSeen: true, animations } });
     await page.setViewportSize({ width, height });
     await page.goto('./');
     await expect(page.getByRole('button', { name: /Ближайший турнир.*Кубок клуба.*Продолжить/ })).toBeVisible();
@@ -408,7 +457,24 @@ for (const [width, height] of [[360, 680], [390, 760], [393, 801], [393, 852]]) 
       Math.abs(Number(line.getAttribute('y1')) - Number(line.getAttribute('y2'))));
     await expect.poll(() => spread(12)).toBeGreaterThan(70);
     await page.getByTestId('home-screen').screenshot({ path: `../.tools/recent-practice-zoom-${width}.png` });
-    await viewport.evaluate(el => { el.scrollLeft = 0; });
+    const frames = await viewport.evaluate(async el => {
+      const line = el.querySelectorAll('line')[1];
+      const point = el.querySelectorAll('li')[2];
+      const trace = [];
+      el.scrollLeft = 0;
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        const y = Number(line.getAttribute('y2'));
+        trace.push({ spread: Math.abs(Number(line.getAttribute('y1')) - y),
+          error: Math.abs(y - Number(point.style.getPropertyValue('--point-y')) * 120) });
+      } while (performance.now() - start < 400);
+      return trace;
+    });
+    expect(frames.every(frame => frame.error < .01)).toBe(true);
+    const intermediate = frames.filter(frame => frame.spread > 9 && frame.spread < 79);
+    if (animations && !reduced) expect(intermediate.length).toBeGreaterThan(1);
+    else expect(intermediate).toHaveLength(0);
     await expect.poll(() => spread(1)).toBeLessThan(12);
     await expect.poll(() => spread(0)).toBeGreaterThan(70);
     await expect(viewport.getByTestId('home-practice-session').first().locator('strong')).toHaveText('10,0');
@@ -838,5 +904,115 @@ for (const kind of ['rank', 'record'] as const) {
     expect(button!.width).toBeCloseTo(metrics!.width, 0);
     await open.click();
     await expect(page.getByTestId('report-screen')).toBeVisible();
+  });
+}
+
+for (const width of [320, 390]) {
+  test(`pinch scales recent practice through intermediate windows at ${width}`, async ({ page, context, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Two-finger input uses Chromium CDP');
+    const entries = Array.from({ length: 24 }, (_, i) => {
+      const date = new Date(Date.UTC(2026, 0, 1 + i * 5, 11)).toISOString();
+      let practice = emptyPractice();
+      for (const points of [7 + i % 3, 9, 8 + i % 2]) {
+        practice = appendShot(practice, { points, code: String(points), point: { x: .2, y: 0 } });
+      }
+      return { id: `zoom-${i}`, title: `Тренировка ${i + 1}`, startedAt: date, practice: completePractice(practice, date) };
+    });
+    await page.addInitScript(({ entries, preferences }) => {
+      localStorage.setItem('app.fableshot.practice-diary.v1', JSON.stringify({ version: 1, entries }));
+      localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+    }, { entries, preferences: { ...DEFAULT_PREFERENCES, onboardingSeen: true, animations: false, themeMode: width === 320 ? 'dark' : 'light' } });
+    await page.setViewportSize({ width, height: 740 });
+    await page.goto('./');
+    const card = page.getByTestId('home-week');
+    const plot = card.locator('.journal-timeline-plot');
+    const viewport = page.getByTestId('home-practice-viewport');
+    const points = page.getByTestId('home-practice-session');
+    const cells = () => viewport.evaluate(el => Math.round(el.clientWidth / el.querySelector('li')!.getBoundingClientRect().width));
+    const touch = await context.newCDPSession(page);
+    const pinch = async (start: number, end: number) => {
+      const rect = (await viewport.boundingBox())!;
+      const pair = (gap: number) => [-1, 1].map((side, id) => ({
+        id, x: rect.x + rect.width / 2 + side * gap / 2, y: rect.y + rect.height / 2,
+      }));
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pair(start) });
+      for (const gap of [(start + end) / 2, end]) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pair(gap) });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    await expect(points).toHaveCount(24);
+    const share = () => card.locator('.journal-timeline-frame').evaluate(el =>
+      Number(getComputedStyle(el).getPropertyValue('--visible-share')));
+    const track = () => card.locator('h2').evaluate(el => getComputedStyle(el, '::after').backgroundSize);
+    const initial = await cells();
+    expect(initial).toBe(width === 320 ? 4 : 6);
+    const height = await card.evaluate(el => el.offsetHeight);
+    expect(await share()).toBeCloseTo(initial / 24, 2);
+    const detailTrack = await track();
+    await card.screenshot({ path: `../artifacts/design/zoom-detail-${width}.png` });
+    await pinch(180, 90);
+    await expect.poll(cells).toBe(initial * 2);
+    expect(await share()).toBeCloseTo(initial / 12, 2);
+    expect(await track()).not.toBe(detailTrack);
+    await expect(plot).toHaveAttribute('data-zoom', 'overview');
+    await expect(plot.locator('strong')).toHaveCount(0);
+    await expect(plot.locator('.practice-axis span')).toHaveCount(3);
+    await expect(points.last()).toBeInViewport();
+    const dates = plot.locator('time');
+    expect(await dates.count()).toBeGreaterThanOrEqual(2);
+    expect(await dates.count()).toBeLessThan(initial * 2);
+    await card.screenshot({ path: `../artifacts/design/zoom-overview-${width}.png` });
+    await pinch(150, 100);
+    await expect.poll(cells).toBe(initial * 3);
+    await expect(plot).toHaveAttribute('data-zoom', 'overview');
+    const ticks = plot.locator('.practice-axis span');
+    const averages = await ticks.allTextContents();
+    await card.getByRole('button', { name: 'Очки', exact: true }).click();
+    await expect(ticks).toHaveText(averages);
+    await expect.poll(cells).toBe(initial * 3);
+    await pinch(180, 70);
+    await expect(plot).toHaveAttribute('data-zoom', 'history');
+    await expect(plot.locator('line')).toHaveCount(23);
+    await expect(plot.locator('line[stroke-dasharray]')).toHaveCount(0);
+    await expect(ticks).toHaveText(['9', '8,5', '8']);
+    expect(await share()).toBe(1);
+    await expect(card.locator('h2')).toHaveCSS('display', 'flex');
+    await expect(points.first()).toBeInViewport();
+    await expect(points.last()).toBeInViewport();
+    await expect(plot.locator('.practice-axis small')).toHaveText(['янв', 'февр', 'март', 'апр']);
+    await expect(plot.locator('strong')).toHaveCount(0);
+    await card.screenshot({ path: `../artifacts/design/zoom-history-${width}.png` });
+    expect(await card.evaluate(el => el.offsetHeight)).toBe(height);
+    await pinch(80, 160);
+    await expect.poll(cells).toBe(12);
+    await expect(points.nth(12)).toBeInViewport();
+    expect(await share()).toBeCloseTo(.5, 2);
+    const frame = card.locator('.journal-timeline-frame');
+    expect(await frame.evaluate(el => Number(getComputedStyle(el).getPropertyValue('--position')))).toBeCloseTo(.5, 1);
+    await pinch(60, 190);
+    await expect.poll(cells).toBe(initial);
+    await expect(plot.locator('.practice-axis')).toHaveCount(0);
+    expect(await track()).toBe(detailTrack);
+    await expect(points.nth(12).locator('strong')).toHaveText('24/30');
+    const target = points.nth(12);
+    await target.hover();
+    const cursor = await target.evaluate(el => el.getBoundingClientRect().left + el.clientWidth / 2);
+    const pageScroll = await page.locator('.journal-content').evaluate(el => el.scrollTop);
+    await page.mouse.wheel(0, 100);
+    await expect.poll(cells).toBeGreaterThan(initial);
+    await expect(plot).toHaveAttribute('data-zoom', 'overview');
+    expect(await target.evaluate((el, x) => {
+      const rect = el.getBoundingClientRect();
+      return rect.left <= x && x <= rect.right;
+    }, cursor)).toBe(true);
+    await page.mouse.wheel(0, 900);
+    await expect(plot).toHaveAttribute('data-zoom', 'history');
+    expect(await share()).toBe(1);
+    await page.mouse.wheel(0, -900);
+    await expect.poll(cells).toBe(initial);
+    expect(await page.locator('.journal-content').evaluate(el => el.scrollTop)).toBe(pageScroll);
+    await points.nth(12).tap();
+    await expect(page.getByRole('heading', { name: 'Тренировка 13' })).toBeVisible();
   });
 }

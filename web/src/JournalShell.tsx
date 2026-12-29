@@ -9,7 +9,7 @@ import { Icon } from './TrainingChrome.tsx';
 import { ProfileAvatar } from './ProfileAvatar.tsx';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { statisticVisible } from './statistics-visibility.ts';
-import { progressConditionKey } from './progress-scoring.ts';
+import { blendPracticeRange, practicePeriods, practiceRange, practiceScale, type PracticeRange } from './practice-timeline.ts';
 import { timelineDate } from './progress-timeline.ts';
 import type { DiaryNote } from './diary-notes.ts';
 import { homeInsight } from './home-insight.ts';
@@ -133,54 +133,187 @@ const fullDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' });
 
 type PracticeWindow = { first: number; last: number };
 
-function PracticeTimelineViewport({ count, render }: { count: number; render: (visible: PracticeWindow) => ReactNode }) {
-  const [visible, setVisible] = useState<PracticeWindow>({ first: 0, last: count });
+function usePracticeScale(averages: number[], visible: PracticeWindow | null, columns: number, animations: boolean) {
+  const detail = columns === 0;
+  const history = columns === averages.length;
+  const target = useMemo(() => {
+    if (!visible) return null;
+    return practiceRange(history ? averages : averages.slice(visible.first, visible.last), detail);
+  }, [averages, visible, history, detail]);
+  const [shown, setShown] = useState<PracticeRange | null>(null);
+  const current = useRef<PracticeRange | null>(null);
+  const low = target?.low;
+  const span = target?.span;
+  useLayoutEffect(() => {
+    if (low === undefined || span === undefined) return;
+    const to = { low, span };
+    const from = current.current;
+    function draw(range: PracticeRange) {
+      current.current = range;
+      setShown(range);
+    }
+    if (!from || !animations || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      draw(to);
+      return;
+    }
+    const start = performance.now();
+    let frame: number;
+    const step = (now: number) => {
+      const t = Math.max(0, Math.min(1, (now - start) / 220));
+      draw(blendPracticeRange(from, to, t * (2 - t)));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [low, span, animations]);
+  return practiceScale(shown ?? target ?? { low: 0, span: 10 }, detail);
+}
+
+function PracticeTimelineViewport({ averages, animations, controls, render }: {
+  averages: number[];
+  animations: boolean;
+  controls: ReactNode;
+  render: (visible: PracticeWindow, columns: number, scale: ReturnType<typeof practiceScale>) => { plot: ReactNode; axis: ReactNode };
+}) {
+  const count = averages.length;
+  const [visible, setVisible] = useState<PracticeWindow | null>(null);
+  // Zero delegates the closest zoom to the existing responsive detail layout.
+  const [columns, setColumns] = useState(0);
   const frame = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ index: number; x: number } | null>(null);
+  const refresh = useRef<() => void>(() => {});
   useLayoutEffect(() => {
-    if (!viewport.current) return;
-    const wrapper = frame.current!;
     const scroll = viewport.current;
+    const plot = scroll?.parentElement;
+    const list = scroll?.querySelector<HTMLElement>('.journal-timeline');
+    if (!scroll || !plot || !list) return;
+    const wrapper = frame.current!;
+    const detailCount = () => Number(getComputedStyle(list).getPropertyValue('--detail-columns'));
+    const cellWidth = () => list.firstElementChild!.getBoundingClientRect().width;
+    const changeZoom = (next: number, index: number, x: number) => {
+      anchor.current = { index, x };
+      const limited = Math.min(count, next);
+      setColumns(limited <= detailCount() ? 0 : limited);
+    };
+    let pinch: { distance: number; columns: number; index: number } | null = null;
+    const touch = (event: TouchEvent) => {
+      if (event.touches.length !== 2 || event.type === 'touchcancel' || event.type === 'touchend') {
+        pinch = null;
+        return;
+      }
+      if (event.cancelable) event.preventDefault();
+      const [a, b] = event.touches;
+      const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      const x = (a.clientX + b.clientX) / 2;
+      if (event.type === 'touchstart') {
+        const rect = scroll.getBoundingClientRect();
+        const width = cellWidth();
+        pinch = { distance, columns: Math.round(rect.width / width), index: (scroll.scrollLeft + x - rect.left) / width };
+      } else if (pinch && distance > 0) {
+        changeZoom(Math.round(pinch.columns * pinch.distance / distance), pinch.index, x);
+      }
+    };
+    let wheelColumns = 0;
+    let lastWheel = -Infinity;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        Math.abs(event.deltaY) <= Math.abs(event.deltaX) || count <= detailCount()) return;
+      event.preventDefault();
+      const rect = scroll.getBoundingClientRect();
+      const width = cellWidth();
+      const current = Math.round(rect.width / width);
+      // Accumulate small trackpad deltas before rounding to whole sessions.
+      if (event.timeStamp - lastWheel > 250 || Math.round(wheelColumns) !== current) wheelColumns = current;
+      lastWheel = event.timeStamp;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? rect.height : 1;
+      wheelColumns = Math.min(count, Math.max(detailCount(), wheelColumns * Math.exp(event.deltaY * unit * .0025)));
+      const x = Math.max(rect.left, event.clientX);
+      changeZoom(Math.round(wheelColumns), (scroll.scrollLeft + x - rect.left) / width, x);
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || !['+', '-', '='].includes(event.key)) return;
+      event.preventDefault();
+      const rect = scroll.getBoundingClientRect();
+      const width = cellWidth();
+      const next = Math.round(rect.width / width) + (event.key === '-' ? 1 : -1);
+      changeZoom(next, (scroll.scrollLeft + rect.width / 2) / width, rect.left + rect.width / 2);
+    };
     let atNewest = true;
     let pendingFrame = 0;
-    function update() {
+    const update = () => {
       const extent = scroll.scrollWidth - scroll.clientWidth;
       atNewest = extent - scroll.scrollLeft <= 2;
       wrapper.dataset.scrollable = String(extent > 2);
-      scroll.tabIndex = extent > 2 ? 0 : -1;
+      const zoomable = count > detailCount();
+      scroll.tabIndex = zoomable ? 0 : -1;
+      wrapper.dataset.zoomable = String(zoomable);
+      const share = plot.dataset.zoom === 'history' ? 1 : scroll.clientWidth / Math.max(1, scroll.scrollWidth);
+      wrapper.style.setProperty('--visible-share', String(share));
       wrapper.style.setProperty('--position', String(extent > 0 ? Math.max(0, Math.min(1, scroll.scrollLeft / extent)) : 0));
       // All timeline cells have the same width. A point enters the scale when its center enters the viewport.
-      const cell = scroll.querySelector('.journal-timeline-entry')?.getBoundingClientRect();
+      const cell = list.firstElementChild?.getBoundingClientRect();
       if (!cell?.width) return;
       const frame = scroll.getBoundingClientRect();
       const center = cell.left + cell.width / 2;
       const first = Math.max(0, Math.min(count - 1, Math.ceil((frame.left - center - .5) / cell.width)));
       const last = Math.min(count, Math.max(first + 1, Math.floor((frame.right - center + .5) / cell.width) + 1));
-      setVisible(previous => previous.first === first && previous.last === last ? previous : { first, last });
-    }
+      setVisible(previous => previous?.first === first && previous.last === last ? previous : { first, last });
+    };
+    refresh.current = update;
     function onScroll() {
       if (!pendingFrame) pendingFrame = requestAnimationFrame(() => { pendingFrame = 0; update(); });
     }
     const resize = new ResizeObserver(() => {
+      const minimum = detailCount();
+      setColumns(current => current <= minimum ? 0 : current);
       if (atNewest) scroll.scrollLeft = scroll.scrollWidth;
       update();
     });
     scroll.scrollLeft = scroll.scrollWidth;
     update();
     resize.observe(scroll);
+    plot.addEventListener('wheel', wheel, { passive: false });
+    plot.addEventListener('touchstart', touch, { passive: false });
+    plot.addEventListener('touchmove', touch, { passive: false });
+    plot.addEventListener('touchend', touch);
+    plot.addEventListener('touchcancel', touch);
+    scroll.addEventListener('keydown', keydown);
     scroll.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       cancelAnimationFrame(pendingFrame);
       resize.disconnect();
+      plot.removeEventListener('wheel', wheel);
+      plot.removeEventListener('touchstart', touch);
+      plot.removeEventListener('touchmove', touch);
+      plot.removeEventListener('touchend', touch);
+      plot.removeEventListener('touchcancel', touch);
+      scroll.removeEventListener('keydown', keydown);
       scroll.removeEventListener('scroll', onScroll);
     };
   }, [count]);
+  useLayoutEffect(() => {
+    const scroll = viewport.current;
+    const cell = scroll?.querySelector('.journal-timeline-entry');
+    if (!scroll || !cell || !anchor.current) return;
+    // Keep the session under the pinch midpoint, accounting for the axis appearing.
+    scroll.scrollLeft = anchor.current.index * cell.getBoundingClientRect().width
+      - (anchor.current.x - scroll.getBoundingClientRect().left);
+    anchor.current = null;
+    refresh.current();
+  }, [columns]);
+  const zoom = !columns ? 'detail' : columns === count ? 'history' : 'overview';
+  const scale = usePracticeScale(averages, visible, columns, animations);
+  const content = count > 0 ? render(visible ?? { first: 0, last: count }, columns, scale) : null;
   return <div className="journal-timeline-frame" ref={frame}>
     <h2>Твоя недавняя практика</h2>
-    <small>Средний балл по тренировкам</small>
-    {count > 0 ? <div className="journal-timeline-viewport" ref={viewport} role="region" aria-label="Шкала недавних тренировок"
-      data-testid="home-practice-viewport">
-      {render(visible)}
+    {count > 0 && controls}
+    {content ? <div className="journal-timeline-plot" data-zoom={zoom}>
+      {content.axis}
+      <div className="journal-timeline-viewport" ref={viewport} role="region" aria-label="Шкала недавних тренировок"
+        aria-keyshortcuts="+ -" data-testid="home-practice-viewport">
+        {content.plot}
+      </div>
     </div> : <p data-testid="home-practice-empty">Пока нет завершённых тренировок со стрелами и известной датой.</p>}
   </div>;
 }
@@ -189,6 +322,8 @@ function PracticeTimeline({ recent, onOpen, tournamentIds }: { recent: readonly 
   const { preferences } = useTrainingPreferences();
   const showResult = statisticVisible(preferences, 'result');
   const showVolume = statisticVisible(preferences, 'volume');
+  const [scores, setScores] = useState(false);
+  const showScores = showResult && scores;
   if (!statisticVisible(preferences, 'average')) return null;
   const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
   const ordered = recent
@@ -203,45 +338,60 @@ function PracticeTimeline({ recent, onOpen, tournamentIds }: { recent: readonly 
   const points = ordered.map(entry => {
     const series = entry.practice.rounds.flatMap(round => round.series).filter(item => item.shots.length);
     const shots = series.flatMap(item => item.shots);
-    const keys = new Set(series.map(item => progressConditionKey(item.conditions)));
     const distances = new Set(series.map(item => item.conditions.distanceMeters));
     const distance = distances.size === 1 ? `${series[0].conditions.distanceMeters.toLocaleString('ru-RU')} м` : 'Разные дистанции';
     const result = summarize(shots);
-    return { entry, key: keys.size === 1 ? keys.values().next().value : null, distance, result, count: shots.length };
+    const average = formatAverage(result.average, preferences.averageHundredths);
+    const tournament = tournamentIds.has(entry.id);
+    const description = [distance, 'средний ' + average, showResult && result.points + '/' + result.maximum,
+      showVolume && shots.length + ' стрел'].filter(Boolean).join(', ');
+    const label = `Открыть ${tournament ? 'турнир' : 'тренировку'}, ${fullDate.format(entry.date)}. ${description}`;
+    return { entry, result, average, tournament, label, date: briefDate.format(entry.date).replace(/\.$/u, '') };
   });
-  const timeline = ({ first, last }: PracticeWindow) => {
-    const values = points.slice(first, last).map(point => point.result.average!);
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const span = Math.max(.2, max - min);
-    const midpoint = (min + max) / 2;
-    const heights = points.map(point => {
-      const position = .5 + (midpoint - point.result.average!) / span;
-      return 27 + 80 * Math.max(0, Math.min(1, position));
-    });
-    return <ol className="journal-timeline" data-testid="home-practice-horizontal" aria-label="Тренировки от старых к новым">
-      {points.map(({ entry, key, distance, result, count }, index) => {
-        const average = formatAverage(result.average, preferences.averageHundredths);
-        const tournament = tournamentIds.has(entry.id);
-        const description = [distance, 'средний ' + average, showResult && result.points + '/' + result.maximum,
-          showVolume && count + ' стрел'].filter(Boolean).join(', ');
+  const controls = showResult ? <div className="practice-metric" role="group" aria-label="Подписи точек графика">
+    <button type="button" aria-pressed={!showScores} onClick={() => setScores(false)}>Средний балл</button>
+    <button type="button" aria-pressed={showScores} onClick={() => setScores(true)}>Очки</button>
+  </div> : <small>Средний балл по тренировкам</small>;
+  // Reserve the same columns in both modes so switching keeps the visible dates.
+  const digits = showResult ? points.reduce((n, { result }) => Math.max(n, String(result.maximum).length), 0) : 0;
+  const averages = points.map(point => point.result.average!);
+  const timeline = ({ first, last }: PracticeWindow, columns: number, scale: ReturnType<typeof practiceScale>) => {
+    const history = columns === points.length;
+    const heights = averages.map(scale.y);
+    const step = Math.ceil(columns / 4);
+    // Keep an entire date inside the viewport, including between scroll snaps.
+    const inset = Math.max(1, Math.ceil(columns / 9 - .5));
+    const axis = columns > 0 && <div className="practice-axis" aria-hidden="true">
+      {scale.ticks.map((tick, index) => <span key={index} style={{ top: `${tick.y / 120 * 100}%` }}>
+        {tick.value.toLocaleString('ru-RU', { useGrouping: false, maximumFractionDigits: 2 })}
+      </span>)}
+      {history && practicePeriods(points.map(point => point.entry.date)).map(period =>
+        <small key={period.position} style={{ left: `${period.position * 100}%` }}>{period.label}</small>)}
+    </div>;
+    const plot = <ol className="journal-timeline" style={columns ? { '--columns': columns } as CSSProperties : undefined}
+      data-scores={showScores} data-label-size={digits >= 4 ? 'long' : digits === 3 ? 'medium' : 'short'} data-testid="home-practice-horizontal" aria-label="Тренировки от старых к новым">
+      {points.map(({ entry, result, average, tournament, label, date }, index) => {
+        const showDate = !columns || (!history && index >= first + inset && index < last - inset &&
+          index % step === Math.floor(step / 2));
         return <li key={entry.id} className="journal-timeline-entry" style={{ '--point-y': heights[index] / 120 } as CSSProperties}>
           {index > 0 && <svg aria-hidden="true" viewBox="0 0 100 120" preserveAspectRatio="none">
-            <line x1="0" x2="100" y1={heights[index - 1]} y2={heights[index]} vectorEffect="non-scaling-stroke"
-              strokeDasharray={key && key === points[index - 1].key ? undefined : '4 4'} />
+            <line x1="0" x2="100" y1={heights[index - 1]} y2={heights[index]} vectorEffect="non-scaling-stroke" />
           </svg>}
           <button type="button" data-testid="home-practice-session" onClick={() => onOpen(entry.id)}
             data-tournament={tournament || undefined}
-            aria-label={`Открыть ${tournament ? 'турнир' : 'тренировку'}, ${fullDate.format(entry.date)}. ${description}`}>
-            <strong>{average}</strong>
-            <time dateTime={entry.localDate}>{briefDate.format(entry.date).replace(/\.$/u, '')}</time>
+            aria-label={label}>
+            {!columns && <strong>{showScores ? `${result.points}/${result.maximum}` : average}</strong>}
+            {showDate &&
+              <time dateTime={entry.localDate}>{date}</time>}
           </button>
         </li>;
       })}
     </ol>;
+    return { plot, axis };
   };
   return <section className="journal-home-card journal-home-practice" data-testid="home-week">
-    <PracticeTimelineViewport key={`${ordered.length}:${ordered.at(-1)?.id}`} count={points.length} render={timeline} />
+    <PracticeTimelineViewport key={`${ordered.length}:${ordered.at(-1)?.id}`} averages={averages}
+      animations={preferences.animations} controls={controls} render={timeline} />
   </section>;
 }
 

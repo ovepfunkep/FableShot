@@ -60,11 +60,31 @@ test('PNG and paged PDF preview offline without downloading, remain cached and s
   await page.getByTestId('report-export-png').click();
   await expect(sheet.locator('img')).toHaveAttribute('src', poster!);
   expect(downloads).toHaveLength(2);
-  await page.getByTestId('report-export-data').getByText('Дополнительно', { exact: true }).click();
+  const csvTab = page.getByTestId('report-export-csv-tab');
+  await csvTab.click();
+  await expect(csvTab).toHaveAttribute('aria-pressed', 'true');
+  await expect(sheet.getByTestId('report-export-csv-panel')).toBeVisible();
+  await expect(sheet.locator('.report-export-composition, .report-export-previews, [data-busy="true"]')).toHaveCount(0);
+  await expect(sheet.getByTestId('report-export-share')).toHaveCount(0);
+  expect(downloads).toHaveLength(2);
+  for (const width of [320, 393]) {
+    await page.setViewportSize({ width, height: 852 });
+    await expect(csvTab).toBeInViewport({ ratio: 1 });
+    await expect(sheet.getByTestId('report-export-csv')).toBeInViewport({ ratio: 1 });
+    expect(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await sheet.screenshot({ path: test.info().outputPath(`report-csv-${width}.png`) });
+  }
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await page.getByTestId('report-share').click();
+  await expect(csvTab).toHaveAttribute('aria-pressed', 'true');
   const csvDownload = page.waitForEvent('download');
   await page.getByTestId('report-export-csv').click();
   const csv = await readFile((await (await csvDownload).path())!, 'utf8');
   expect(csv.split('\r\n').filter(Boolean)).toHaveLength(37);
+  await page.getByTestId('report-export-png').click();
+  await expect(sheet.locator('img')).toHaveAttribute('src', poster!);
+  await expect(sheet.getByTestId('report-export-csv-panel')).toHaveCount(0);
   const after = await readDiary(page);
   expect(after.entries).toEqual(JSON.parse(diary).entries);
   expect(after.achievementLedger.grants.filter((grant: { id: string }) => grant.id === 'APP04')).toHaveLength(1);

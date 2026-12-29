@@ -150,24 +150,46 @@
   .home-insight-symbol { width: 36px; height: 36px; border-radius: 12px; }
 }
 
-.journal-timeline-viewport { --plot-height: 120px; container-type: inline-size; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; }
+.practice-metric { display: flex; align-items: center; gap: 2px; height: 30px; }
+.practice-metric button {
+  position: relative; border: 0; border-radius: 14px; padding: 4px 10px; background: transparent;
+  color: var(--muted); font-size: 12px; line-height: 16px; font-weight: 600;
+}
+.practice-metric button::after { content: ''; position: absolute; inset: -10px 0; }
+.practice-metric button[aria-pressed=true] { color: var(--orbit-on); background: var(--orbit-fill); }
+.journal-timeline-plot { position: relative; container-type: inline-size; touch-action: pan-x pan-y; user-select: none; }
+.journal-timeline-viewport { --plot-height: 120px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; }
 .journal-timeline-viewport::-webkit-scrollbar { display: none; }
-.journal-timeline-frame[data-scrollable=true] h2 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.journal-timeline-frame[data-scrollable=true] h2::after {
+.journal-timeline-frame[data-zoomable=true] h2 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.journal-timeline-frame[data-zoomable=true] h2::after {
   content: ''; flex: 0 0 44px; height: 4px; border-radius: 4px;
-  background: linear-gradient(var(--accent),var(--accent)) calc(var(--position) * 100%) 0 / 16px 100% no-repeat,
+  /* Leave a round tip visible even for a long diary. The remaining track represents the full history. */
+  background: linear-gradient(var(--accent),var(--accent)) calc(var(--position) * 100%) 0 / calc(4px + (100% - 4px) * var(--visible-share)) 100% no-repeat,
     color-mix(in srgb, var(--muted) 24%, transparent);
 }
 .journal-timeline-frame > small { display: block; margin: 3px 0 12px; color: var(--muted); font-size: 12px; }
-.journal-timeline-viewport {
+[data-zoom=detail] .journal-timeline-viewport {
   background: repeating-linear-gradient(transparent 0 calc(100% / 3 - 1px), var(--orbit-border) calc(100% / 3 - 1px) calc(100% / 3)) 0 0 / 100% var(--plot-height) no-repeat;
 }
-.journal-timeline { display: flex; padding: 0; margin: 0; list-style: none; }
-.journal-timeline-entry {
-  position: relative; flex: 1 0 calc(100% / 6); min-width: 0; scroll-snap-align: end;
+.journal-timeline { --detail-columns: 6; display: flex; padding: 0; margin: 0; list-style: none; }
+@container (width < 312px) { .journal-timeline { --detail-columns: 5; } }
+@container (width < 260px) { .journal-timeline { --detail-columns: 4; } }
+.journal-timeline[data-label-size=medium] { --detail-columns: 5; }
+.journal-timeline[data-label-size=long] { --detail-columns: 4; }
+@container (width < 310px) {
+  .journal-timeline[data-label-size=medium] { --detail-columns: 4; }
+  .journal-timeline[data-label-size=long] { --detail-columns: 3; }
 }
-@container (width < 312px) { .journal-timeline-entry { flex-basis: 20%; } }
-@container (width < 260px) { .journal-timeline-entry { flex-basis: 25%; } }
+.journal-timeline-entry {
+  position: relative; flex: 1 0 calc(100% / var(--columns, var(--detail-columns))); min-width: 0; scroll-snap-align: end;
+}
+.practice-axis { position: absolute; inset: 0 0 22px 38px; pointer-events: none; color: var(--muted); font-size: 11px; }
+.practice-axis span { position: absolute; left: -38px; width: 32px; text-align: right; translate: 0 -50%; font-variant-numeric: tabular-nums; }
+.practice-axis span::after { content: ''; position: absolute; left: 38px; width: calc(100cqw - 38px); top: 50%; border-top: 1px solid var(--orbit-border); }
+.practice-axis small { position: absolute; bottom: -19px; translate: -50% 0; font-size: 11px; white-space: nowrap; }
+.practice-axis + .journal-timeline-viewport { margin-left: 38px; scroll-snap-type: none; }
+[data-zoom=history] .journal-timeline-entry { flex-basis: 0; }
+[data-zoom=history] .journal-timeline-viewport { overflow: clip; }
 .journal-timeline-entry > svg { position: absolute; left: -50%; width: 100%; height: var(--plot-height); pointer-events: none; stroke: var(--accent); stroke-width: 2; }
 .journal-timeline-entry button {
   position: relative; z-index: 1; width: 100%; height: calc(var(--plot-height) + 22px); padding: 0; border: 0; background: transparent; color: var(--ink);
@@ -177,13 +199,25 @@
   content: ''; position: absolute; top: calc(var(--point-y) * var(--plot-height)); left: 50%; translate: -50% -50%;
   width: 7px; height: 7px; border: 2px solid var(--accent); background: var(--orbit-base); border-radius: 50%;
 }
+[data-zoom=overview] .journal-timeline-entry button::before { width: 6px; height: 6px; border-width: 1px; }
+[data-zoom=history] .journal-timeline-entry button::before { width: 4px; height: 4px; border-width: 1px; }
+.practice-axis + .journal-timeline-viewport .journal-timeline-entry > svg { stroke-width: 1.4; }
 .journal-timeline-entry:last-child button::before, .journal-timeline-entry button:active::before {
   background: var(--accent); box-shadow: 0 0 0 5px var(--accent-wash), 0 0 14px var(--accent-line);
 }
 .journal-timeline-entry button[data-tournament]::before { border-color: var(--tournament-gold); border-radius: 2px; rotate: 45deg; }
 .journal-timeline-entry strong, .journal-timeline-entry time { position: absolute; left: 0; width: 100%; text-align: center; }
 .journal-timeline-entry strong { top: max(0px, calc(var(--point-y) * var(--plot-height) - 23px)); font-size: 13px; line-height: 16px; }
+.journal-timeline[data-scores=true] .journal-timeline-entry strong {
+  left: 50%; translate: -50% 0; width: max-content; padding: 1px 4px;
+  top: max(0px, calc(var(--point-y) * var(--plot-height) - 25px));
+  border-radius: 8px; font-size: 12px; font-variant-numeric: tabular-nums;
+  background: transparent;
+  backdrop-filter: blur(3px);
+  box-shadow: inset 0 0 0 1px var(--orbit-border);
+}
 .journal-timeline-entry time { bottom: 3px; font-size: 11px; color: var(--muted); }
+[data-zoom=overview] .journal-timeline-entry time { width: max-content; left: 50%; translate: -50% 0; white-space: nowrap; }
 .journal-timeline-entry:last-child :is(strong,time) { color: var(--accent); font-weight: 800; }
 
 .journal-upcoming { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; text-align: start; }

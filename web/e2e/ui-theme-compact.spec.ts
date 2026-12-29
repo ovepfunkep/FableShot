@@ -62,6 +62,8 @@ for (const themeMode of ['light', 'dark'] as const) {
     await page.getByTestId('nav-history').click();
     const card = page.getByTestId('session-contrast-outline');
     await expect(card).toHaveAttribute('data-score-outline', 'true');
+    await expect(card).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+    expect(await card.evaluate(node => getComputedStyle(node).boxShadow)).not.toContain('inset');
     const outline = card.getByTestId('history-score-border');
     await expect(outline.locator('path')).toHaveCount(6);
     const bands = await outline.locator('path').evaluateAll(nodes => nodes.map(node => ({
@@ -84,5 +86,20 @@ for (const themeMode of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 852 });
       await card.screenshot({path: test.info().outputPath(`history-outline-${themeMode}-${width}.png`)});
     }
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(outline).toBeHidden();
+    await expect(card).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+    await page.emulateMedia({ forcedColors: 'none' });
+    await page.getByTestId('open-settings').click();
+    await page.getByTestId('settings-appearance').click();
+    const toggle = page.getByTestId('setting-color-training-borders');
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await page.getByRole('button', { name: 'Назад', exact: true }).click();
+    await page.getByRole('button', { name: 'Назад', exact: true }).click();
+    await page.getByTestId('nav-history').click();
+    await expect(card).not.toHaveAttribute('data-score-outline', 'true');
+    await expect(outline).toHaveCount(0);
+    await expect(card).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
   });
 }

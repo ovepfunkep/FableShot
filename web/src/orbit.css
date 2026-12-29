@@ -339,6 +339,13 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
 #root .journal-tab-conditions .journal-tab-icon-value { gap: 3px; }
 #root .journal-tab-conditions .journal-tab-icon-value svg { width: 14px; }
 #root .journal-tab-history-card.is-tournament { border-color: var(--tournament-border); }
+/* When the SVG score border is visible, leave its gaps free of the ordinary frame. */
+@media (forced-colors: none) {
+  html[data-theme-appearance] #root button.journal-tab-history-card[data-score-outline=true]:has(> .history-score-border) {
+    border-color: transparent;
+    box-shadow: 0 6px 20px light-dark(#283d9210,#05081714);
+  }
+}
 #root .journal-home-conditions .home-kit-info { display: grid; grid-template-columns: minmax(0,1fr) calc((100% + 17px) / 2.55); flex: 1; gap: 8px; }
 #root .home-arrow-diameter { justify-self: start; }
 #root .journal-home-conditions dd.home-kit-info:not(:has(.home-arrow-diameter)) { grid-template-columns: 1fr; }
@@ -376,6 +383,7 @@ html[data-theme-appearance] #root .profile-metrics .profile-metric {
   #root .journal-home[data-has-tournament=true] .journal-home-conditions { margin-block: 0; gap: 4px 9px; }
   #root .journal-home[data-has-tournament=true] .journal-home-insight { padding-block: 10px; }
   #root .journal-home[data-has-tournament=true] .journal-home-practice { padding-block: 8px; }
+  #root .journal-home[data-has-tournament=true] .practice-metric { height: 24px; }
   #root .journal-home[data-has-tournament=true] .journal-timeline-frame > small { margin-bottom: 5px; }
   #root .journal-home[data-has-tournament=true] .journal-timeline-viewport { --plot-height: clamp(92px, 14vh, 110px); }
 }

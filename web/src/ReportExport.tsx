@@ -28,7 +28,7 @@ export function ReportExport({ entry, entries, open, onClose, onAchievement, gra
     { grants, entries, includeBestPhoto: galleryEnabled(preferences), disabledStatistics: preferences.disabledStatistics,
       maximumSpread: preferences.maximumSpread, distributionView: preferences.statisticsView?.distributionView }), [source, entries, entry.galleryPhotos]);
   const order = useMemo(() => reportBlockOrder(preferences), [preferences.reportOrder]);
-  const [format, setFormat] = useState<ReportFormat>('png');
+  const [format, setFormat] = useState<ReportFormat | 'csv'>('png');
   const [draftChoices, setDraftChoices] = useState<typeof preferences.reportComposition>();
   const choiceWrite = useRef(0);
   const [choiceError, setChoiceError] = useState('');
@@ -43,9 +43,10 @@ export function ReportExport({ entry, entries, open, onClose, onAchievement, gra
     return { png: build('png'), pdf: build('pdf') };
   }, [snapshot, choices, order]);
   const session = useMemo(() => createReportShareSession(snapshot, compositions), [snapshot, compositions]);
-  const composition = compositions[format];
-  const sectionOptions = exportSectionOptions(snapshot, format, order);
+  const composition = format === 'csv' ? null : compositions[format];
+  const sectionOptions = format === 'csv' ? [] : exportSectionOptions(snapshot, format, order);
   function setComposition(next: ReportComposition) {
+    if (format === 'csv') return;
     const saved = readReportComposition(choices?.[format], format);
     const unavailable = new Set(sectionOptions.filter(option => !option.available).map(option => option.id));
     const preserved = saved?.sections.filter(id => unavailable.has(id)) ?? [];
@@ -75,8 +76,10 @@ export function ReportExport({ entry, entries, open, onClose, onAchievement, gra
   useEffect(() => { setPdfPage(1); setPngPage(1); setStatus(''); }, [session]);
   useEffect(() => {
     if (!open) return;
+    setError(''); setStatus('');
+    if (format === 'csv') { setBusy(false); return; }
     let active = true;
-    setBusy(true); setError('');
+    setBusy(true);
     void session.get(format).then(value => {
       if (!active) return;
       setPrepared({ session, format, value });
@@ -98,7 +101,8 @@ export function ReportExport({ entry, entries, open, onClose, onAchievement, gra
     } finally { if (mounted.current) setSending(false); }
   }
   async function csv() {
-    setSending(true); setError('');
+    if (sending) return;
+    setSending(true); setError(''); setStatus('');
     try {
       const result = await exportDocument({ name: `${session.name}.csv`, mimeType: 'text/csv', bytes: reportCsv(entry) });
       if (mounted.current) setStatus(result.saved ? 'CSV передан на сохранение.' : '');
@@ -110,10 +114,12 @@ export function ReportExport({ entry, entries, open, onClose, onAchievement, gra
   const available = sectionOptions.filter(option => option.available);
   const unavailable = sectionOptions.filter(option => !option.available);
   return <BottomSheet startAtTop className="export-sheet" title="Поделиться" onClose={onClose} tag="report-export">
-    <div className="report-export-actions design-segments" role="group" aria-label="Вид отчёта">
-      <button type="button" aria-pressed={format === 'png'} data-testid="report-export-png" onClick={() => setFormat('png')}>Картинка (PNG)</button>
-      <button type="button" aria-pressed={format === 'pdf'} data-testid="report-export-pdf" onClick={() => setFormat('pdf')}>Документ (PDF)</button>
+    <div className="report-export-actions design-segments design-segments-three" role="group" aria-label="Вид отчёта">
+      <button type="button" aria-pressed={format === 'png'} disabled={sending} data-testid="report-export-png" onClick={() => setFormat('png')}>Картинка (PNG)</button>
+      <button type="button" aria-pressed={format === 'pdf'} disabled={sending} data-testid="report-export-pdf" onClick={() => setFormat('pdf')}>Документ (PDF)</button>
+      <button type="button" aria-pressed={format === 'csv'} disabled={sending} data-testid="report-export-csv-tab" onClick={() => setFormat('csv')}>Таблица (CSV)</button>
     </div>
+    {composition && <>
     <details className="report-export-composition" open>
       <summary>Состав отчёта <span>{composition.sections.length} из {available.length}</span></summary>
       {choiceError && <p role="alert">{choiceError}</p>}
@@ -139,7 +145,6 @@ export function ReportExport({ entry, entries, open, onClose, onAchievement, gra
         <span>Все выстрелы<small>Показывать каждую стрелу в сериях</small></span>
       </label>}
     </details>
-    {error && <p role="alert">{error}</p>}
     <div className="report-export-previews" aria-busy={busy}>
       {!ready && <div className={`report-export-example ${format}`} data-testid="report-export-example" aria-label="Пример оформления отчёта">
         <span>Пример оформления</span><strong>FABLESHOT</strong><small>18 м · 40 см</small>
@@ -158,15 +163,18 @@ export function ReportExport({ entry, entries, open, onClose, onAchievement, gra
       {ready && format === 'pdf' && <PdfReportPreview file={ready.files[0]} page={pdfPage} onPage={setPdfPage} />}
     </div>
     {busy && <p role="status" className="motion-status" data-busy="true">Готовлю отчёт…</p>}
+    </>}
+    {format === 'csv' && <div className="report-export-data" data-testid="report-export-csv-panel">
+      <p>Все попадания тренировки в таблице для Excel и импорта в другие программы.</p>
+    </div>}
+    {error && <p role="alert">{error}</p>}
     {status && <p role="status" className="motion-status" data-busy="false" key={status}>{status}</p>}
-    <details className="report-export-data" data-testid="report-export-data"><summary>Дополнительно</summary>
-      <p>CSV подходит для Excel и импорта результатов в другие программы.</p>
-      <button type="button" data-testid="report-export-csv" disabled={sending} onClick={() => void csv()}>Для таблиц (CSV)</button>
-    </details>
     <footer className="export-footer">
-      <button type="button" className="report-export-share" data-testid="report-export-share" disabled={!ready || busy || sending} onClick={() => void share()}>
+      {format === 'csv' ? <button type="button" className="report-export-share" data-testid="report-export-csv" disabled={sending} onClick={() => void csv()}>
+        {sending ? 'Открываю…' : 'Сохранить CSV'}
+      </button> : <button type="button" className="report-export-share" data-testid="report-export-share" disabled={!ready || busy || sending} onClick={() => void share()}>
         {sending ? 'Открываю…' : 'Поделиться'}
-      </button>
+      </button>}
     </footer>
   </BottomSheet>;
 }
