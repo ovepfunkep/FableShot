@@ -12,7 +12,7 @@ import { normalizeProgressConditionKey, progressConditionKey } from './progress-
 export type Series = { id: number; shots: Shot[]; conditions: Conditions; plannedCount?: number; initialTargetCount?: number; progressBaselineId?: number };
 export type Round = { id: number; series: Series[] };
 export type TechniqueUse = { seriesId: number; arrowsBefore: number | null; selection: TechniqueSelection };
-export type Practice = { rounds: Round[]; savedAt: string | null; nextId: number; roundRule: RoundRule; numberedArrows?: boolean | null; techniqueUses?: TechniqueUse[]; techniqueReflections?: TechniqueReflections; progressBaselines?: Record<string, ProgressBaseline> } & PracticeDisplay;
+export type Practice = { goal?: import("./competition-practice.ts").Goal; sparrings?: import("./competition-practice.ts").Sparring[]; rounds: Round[]; savedAt: string | null; nextId: number; roundRule: RoundRule; numberedArrows?: boolean | null; techniqueUses?: TechniqueUse[]; techniqueReflections?: TechniqueReflections; progressBaselines?: Record<string, ProgressBaseline> } & PracticeDisplay;
 
 export function attachProgressBaseline(practice: Practice, baseline: ProgressBaseline): Practice {
   const current = currentSeries(practice);

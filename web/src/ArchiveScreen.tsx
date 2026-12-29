@@ -147,7 +147,7 @@ export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: {
         records = Object.fromEntries(DATA_KEYS.map(key => [key, null]));
         records[DIARY_KEY] = JSON.stringify({ version: 1, entries: [] });
       } else throw new Error('Выбери действие заново.');
-      await preserveArchiveSource(records, source);
+      await preserveArchiveSource(records, source,operation==='restore'?confirmedPreview?.protocols:undefined);
       if (!alive.current) return;
       await replaceArchiveRecords(records, current);
       if (operation === 'reset') {
@@ -211,6 +211,7 @@ export function ArchiveScreen({ onBack, onAchievement, restoreFirst = false }: {
           <button type="button" className="preference-switch" role="switch" aria-label="Восстановить архивированные данные?"
             disabled={busy || !!confirm} aria-checked={restoreArchived} onClick={() => setRestoreArchived(value => !value)}><span /></button>
         </div>}
+        {shownPreview.protocols && <p>Оригиналы протоколов · {Object.keys(shownPreview.protocols).length}</p>}
         {shownPreview.nativeSource && <p>Исходный ZIP Android входит в копию.</p>}
         <Summary summary={shownPreview.summary} />
         <button type="button" className="archive-action" disabled={busy} data-testid="archive-restore" onClick={() => {

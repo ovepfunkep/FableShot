@@ -25,6 +25,7 @@ import { statisticVisible } from './statistics-visibility.ts';
 import './journal-tabs.css';
 import { Icon } from './TrainingChrome.tsx';
 import { tournamentLinks, tournamentTitle } from './tournaments.ts';
+import { tournamentView } from './tournament-stages.ts';
 import { ChoicePicker } from './ChoicePicker.tsx';
 import type { Tournament } from './tournaments.ts';
 import { TrainingHitMap } from './TrainingHitMap.tsx';
@@ -123,6 +124,8 @@ function HistoryCard({ entry, hundredths, onOpen, tournament }: {
   </button>;
 }
 
+import {competitionHistory} from './competition-history.ts';
+import {DuelHistory,DuelScoreLine} from './DuelSheet.tsx';
 export function JournalHistory({ entries, filters, onFilters, onOpen, tournaments, onTournaments }: {
   entries: readonly JournalEntry[]; filters: HistoryFilters; onFilters: (filters: HistoryFilters) => void; onOpen: (id: string) => void;
   tournaments: readonly Tournament[]; onTournaments: () => void;
@@ -130,12 +133,21 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
   const { preferences } = useTrainingPreferences();
   const [filterOpen, setFilterOpen] = useState(false);
   const links = useMemo(() => tournamentLinks(tournaments), [tournaments]);
-  const tournamentIds = useMemo(() => new Set(links.keys()), [links]);
-  const filtered = useMemo(() => filterDiary(entries, filters, tournamentIds), [entries, filters, tournamentIds]);
-  const { distances, bows } = useMemo(() => historyFilterOptions(entries, filters, tournamentIds), [entries, filters, tournamentIds]);
+  const view = useMemo(() => tournamentView(entries, links, filters.tournament), [entries, links, filters.tournament]);
+  const filtered = useMemo(() => filterDiary(view.entries, filters, view.ids), [view, filters]);
+  const { distances, bows } = useMemo(() => historyFilterOptions(view.entries, filters, view.ids), [view, filters]);
   const bowLabel = (value: string) => BOW_CATEGORIES.find(item => item.value === value)?.label ?? 'Не указан';
   const dateLabel = (value: string) => value.split('-').reverse().join('.');
+  const duels=useMemo(()=>{
+    if(!filters.duels || filters.deleted)return null;
+    const allowed=new Set(filterDiary(entries,{...filters,query:'',from:'',to:'',tournament:undefined}).map(e=>e.id));
+    return competitionHistory(tournaments,entries,null).matches.filter(m=>
+      (m.entry || m.view?[m.entry?.id,...m.stage.additional?.map(p=>p.entryId)??[]].some(id=>id && allowed.has(id)):!filters.bow && !filters.distance && !filters.participation) &&
+      (!filters.from || m.date>=filters.from) && (!filters.to || m.date<=filters.to) &&
+      [m.stage.opponent,m.stage.title,m.source].join(' ').toLowerCase().includes(filters.query.trim().toLowerCase()));
+  },[filters,tournaments,entries]);
   const chips: { key: string; label: string; clear: Partial<HistoryFilters> }[] = [
+    ...(duels ? [{key:'duels',label:'Дуэли',clear:{duels:undefined}}]:[]),
     ...(filters.distance ? [{ key: 'distance', label: `${filters.distance} м`, clear: { distance: '' } }] : []),
     ...(filters.bow ? [{ key: 'bow', label: bowLabel(filters.bow), clear: { bow: '' } }] : []),
     ...(filters.participation ? [{ key: 'participation', label: filters.participation === 'group' ? 'Групповые' : 'Личные', clear: { participation: undefined } }] : []),
@@ -144,7 +156,31 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
   ];
   const resetFilters = () => onFilters({ ...DEFAULT_HISTORY_FILTERS, query: filters.query, deleted: filters.deleted });
   const groups = new Map<string, { title: string; entries: { entry: JournalEntry; date: Date }[] }>();
+  const competitions=new Map<string,JournalEntry[]>();
+  if(!filters.deleted) for(const entry of filtered) {
+    const tournament=view.ids.has(entry.id)?links.get(entry.id)?.tournament:null;
+    if(!tournament) continue;
+    const series=competitions.get(tournament.id)??[];
+    series.push(entry);
+    competitions.set(tournament.id,series);
+  }
+  function historyItem(entry:JournalEntry) {
+    const link=view.ids.has(entry.id)?links.get(entry.id):undefined;
+    const cards=link && competitions.get(link.tournament.id);
+    const card=(item:JournalEntry)=><HistoryCard key={item.id} entry={item} hundredths={preferences.averageHundredths}
+      tournament={view.ids.has(item.id)?links.get(item.id):undefined} onOpen={()=>onOpen(item.id)}/>;
+    if(!link || !cards || cards.length<2) return card(entry);
+    return <details className="history-competition">
+      <summary>{tournamentTitle(link.tournament)} · {cards.length}</summary>
+      {[...cards].reverse().map(item=><div key={item.id}>
+        <small>{item.startedAt && shortDate.format(new Date(item.startedAt))} · {links.get(item.id)?.start.category}</small>
+        {card(item)}
+      </div>)}
+    </details>;
+  }
   for (const entry of filtered) {
+    const id=links.get(entry.id)?.tournament.id;
+    if(id && competitions.has(id) && competitions.get(id)![0]!==entry) continue;
     const date = new Date(entry.startedAt);
     const known = Number.isFinite(date.getTime());
     const key = known ? `${date.getFullYear()}-${date.getMonth()}` : 'unknown';
@@ -155,8 +191,9 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
 
   return <section className="journal-tab-content" aria-label="История тренировок" data-testid="history-screen">
     <div className="history-tools">
-      <input type="search" aria-label="Найти тренировку" placeholder="Поиск" value={filters.query}
+      <input type="search" aria-label={duels?'Найти дуэль':'Найти тренировку'} placeholder={duels?'Соперник или турнир':'Поиск'} value={filters.query}
         onChange={event => onFilters({ ...filters, query: event.target.value })} />
+      <button type="button" className="icon-button" aria-label="Турниры" data-testid="history-tournaments" onClick={onTournaments}><Icon name="trophy" /></button>
       <button type="button" className="icon-button" aria-label="Фильтры истории" data-testid="history-filters" aria-haspopup="dialog"
         aria-description={chips.length || filters.deleted ? 'Есть активные фильтры' : undefined}
         data-has-filters={!!(chips.length || filters.deleted) || undefined}
@@ -170,26 +207,35 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
         aria-label={`Снять фильтр: ${chip.label}`} onClick={() => onFilters({ ...filters, ...chip.clear })}>{chip.label}<span aria-hidden="true">×</span></button>)}
       {chips.length > 0 && <button type="button" className="text-action history-filter-reset" onClick={resetFilters}>Сбросить</button>}
     </div>}
-    {groups.size === 0 && <EmptyState icon="history" title={filters.deleted ? 'Корзина пуста' : entries.length ? 'Тренировки не найдены' : 'История пока пуста'}>
+    {duels?.length===0 && <p>Дуэли не найдены</p>}
+    {duels?.map(({key,stage,source,date,entry,view})=>{
+      const series=entry?.practice.rounds.flatMap(r=>r.series)??[];
+      return <details key={key} className="tournament-card" data-testid="history-duel">
+        <summary>{stage.opponent||'Без имени'} · {dateLabel(date)} · {source} {stage.result}</summary>
+        <DuelScoreLine stage={view?.stage??stage} series={view?.series??series}/><DuelHistory stage={view?.stage??stage} series={view?.series??series}/>
+        {[entry,...stage.additional?.map(p=>entries.find(e=>e.id===p.entryId && !e.deletedAt))??[]].map((e,i)=>e &&
+          <button key={e.id} className="text-action" onClick={()=>onOpen(e.id)}>Открыть тренировку{view?' '+(i+1):''}</button>)}
+      </details>;
+    })}
+    {!duels && groups.size === 0 && <EmptyState icon="history" title={filters.deleted ? 'Корзина пуста' : entries.length ? 'Тренировки не найдены' : 'История пока пуста'}>
       {filters.deleted ? 'Здесь появятся удалённые тренировки.' : entries.length ? 'Попробуй изменить фильтры.' : 'Начни тренировку на главной — она появится здесь.'}
     </EmptyState>}
-    {[...groups].map(([key, group]) => <section key={key} className="journal-tab-month">
+    {!duels && [...groups].map(([key, group]) => <section key={key} className="journal-tab-month">
       <h2>{group.title}</h2>
       <ol className="journal-tab-timeline">
         {group.entries.map(({ entry, date }) => <li key={entry.id}>
           {Number.isFinite(date.getTime())
             ? <time className="journal-tab-day" dateTime={entry.startedAt} aria-label={shortDate.format(date)}>{date.getDate()}</time>
             : <span className="journal-tab-day" aria-label="Без даты">—</span>}
-          <HistoryCard entry={entry} hundredths={preferences.averageHundredths} tournament={links.get(entry.id)} onOpen={() => onOpen(entry.id)} />
+          {historyItem(entry)}
         </li>)}
       </ol>
     </section>)}
     {filterOpen && <BottomSheet title="Фильтры истории" tag="history-filter-sheet" onClose={() => setFilterOpen(false)}>
       <div className="history-filter-fields">
-        <div className="history-filter-field history-filter-wide"><span>Тип записи</span><div className="history-record-filter"><ChoicePicker label="Тип записи" value={filters.tournament ?? 'all'}
-          options={[{ value: 'all', label: 'Все записи' }, { value: 'ordinary', label: 'Только тренировки' }, { value: 'linked', label: 'Только турниры' }]}
-          onChange={selected => onFilters({ ...filters, tournament: selected === 'linked' || selected === 'ordinary' ? selected : undefined })} />
-          <button className="text-action" type="button" onClick={() => { setFilterOpen(false); onTournaments(); }}><Icon name="trophy" />Турниры</button>
+        <div className="history-filter-field history-filter-wide"><span>Тип записи</span><div className="history-record-filter"><ChoicePicker label="Тип записи" value={duels?'duels':filters.tournament ?? 'all'}
+          options={[{ value: 'all', label: 'Все записи' }, { value: 'ordinary', label: 'Только тренировки' }, { value: 'linked', label: 'Только турниры' },{value:'duels',label:'Дуэли'}]}
+          onChange={selected => onFilters({ ...filters, duels:selected==='duels'?true:undefined, tournament: selected === 'linked' || selected === 'ordinary' ? selected : undefined })} />
         </div></div>
         <div className="history-filter-field history-filter-wide"><span>Период</span><div className="history-period-options" role="group" aria-label="Период истории">
           {CALENDAR_PERIODS.map(period => {
@@ -252,9 +298,10 @@ export function JournalProgress({ entries, tournaments = [], standaloneNotes, on
   const notes = useMemo(() => standaloneNotes ?? loadDiary().notes ?? [], [entries, standaloneNotes]);
   const showAverage = statisticVisible(preferences, 'average');
   const showVolume = statisticVisible(preferences, 'volume');
-  const tournamentIds = useMemo(() => new Set(tournamentLinks(tournaments).keys()), [tournaments]);
-  const filtered = useMemo(() => filterProgressEntries(entries, filters, today, tournamentIds)
-    .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length))), [entries, filters, today, tournamentIds]);
+  const { entries: portion, ids: tournamentIds } = useMemo(() =>
+    tournamentView(entries, tournamentLinks(tournaments), filters.tournament), [entries, tournaments, filters.tournament]);
+  const filtered = useMemo(() => filterProgressEntries(portion, filters, today, tournamentIds)
+    .filter(entry => entry.practice.rounds.some(round => round.series.some(series => series.shots.length))), [portion, filters, today, tournamentIds]);
   const scopeEntry = entries.find(entry => entry.id === view.scopeId && !entry.deletedAt);
   const scopeId = scopeEntry?.id ?? null;
   const scoped = useMemo(() => scopeId ? filtered.filter(entry => entry.id === scopeId) : filtered, [filtered, scopeId]);
@@ -337,7 +384,7 @@ export function JournalProgress({ entries, tournaments = [], standaloneNotes, on
         onOpen={onOpen} selectedId={selectedId} onSelect={selectedId => onView({ ...view, selectedId })}
         afterPlot={<NoteImpactCard key="note-impact" entries={scoped} originals={entries} standalone={activeCriteria ? [] : notes} range={range} today={today} />} />
     {sessions.length > 0 && <ProgressDetails totals={totals} wholeSessions={wholeSessions} ranks={ranks} onOpen={onOpen} />}
-    {filterOpen && <ProgressFiltersSheet entries={entries} tournamentIds={tournamentIds} today={today}
+    {filterOpen && <ProgressFiltersSheet entries={entries} tournaments={tournaments} today={today}
       value={filterOpen === 'custom' && filters.period !== -1 ? { ...filters, period: -1, from: range.from ?? '', to: range.to ?? '', periodOffset: 0 } : filters} onClose={() => setFilterOpen(false)}
       onApply={next => { setFilters(next); setFilterOpen(false); }} />}
     {exportOpen && scoped.length > 0 && <ProgressExport entries={scoped}

@@ -22,9 +22,50 @@
 .tournament-form :is(input:not([type="checkbox"]), select, textarea) { width: 100%; min-width: 0; min-height: 44px; padding: 6px 8px; border: 1px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--ink); font: inherit; font-size: 14px; }
 .tournament-start legend { font-size: 13px; font-weight: 700; padding-inline: 5px; }
 .tournament-link-picker, .tournament-extras label + label { margin-top: 8px; }
+.tournament-link-picker :is(button:not(.text-action),select), .tournament-card .ts-block button {
+  max-width:100%; min-height:44px; margin-block:4px; padding:6px 12px; border:1px solid var(--edge);
+  border-radius:12px; background:var(--raised); color:var(--ink); font:inherit; font-size:14px; overflow-wrap:anywhere;
+}
+.tournament-link-picker :is(button:disabled,select:disabled) {opacity:.55}
+.tournament-link-picker p {overflow-wrap:anywhere;font-size:14px}
+@media (max-width:350px) {
+  .tournament-start .tournament-fields {grid-template-columns:minmax(0,1fr)}
+}
 .tournament-link-list { display: grid; gap: 4px; max-height: 220px; overflow: auto; }
 .tournament-link-list label { display: flex; align-items: center; gap: 8px; min-height: 40px; overflow-wrap: anywhere; }
 .tournament-danger { color: light-dark(#9a2f24, #ffaaa0); }
+.ts-editor, .ts-block { display: grid; gap: 9px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.ts-block, .ts-reports details { border-top: 1px solid var(--edge); }
+.ts-block summary { overflow-wrap: anywhere; min-height: 44px; }
+.ts-block details label + label { margin-top: 8px; }
+.tournament-start .tournament-link-picker label:has(> input[type=checkbox]),
+.ts-editor .ts-block > label:has(> input[type=checkbox]), .competition-options > label:has(> input[type=checkbox]) {
+  display:flex; flex-direction:row; align-items:center; gap:9px; min-height:44px; font-size:14px; cursor:pointer;
+}
+.ts-editor small, .ts-line span:first-child { color: var(--muted); font-size: 12px; }
+.ts-head, .ts-add, .ts-line, .ts-reports label { display: flex; align-items: center; gap: 8px; }
+.ts-head, .ts-line { justify-content: space-between; }
+.ts-add { flex-wrap: wrap; gap: 2px 10px; }
+.ts-add button, .ts-head button, .ts-reports label, .ts-reports summary { min-height: 44px; }
+.ts-head button { min-width: 44px; color: var(--muted); }
+.ts-reports { font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ts-reports summary { padding-block: 13px; }
+.ts-reports summary b { color: var(--accent); margin-left: 4px; }
+.ts-reports details[open] { padding-bottom: 10px; }
+.ts-line { margin-top: 8px; }
+.ts-reports label { cursor: pointer; }
+.ts-reports output { display: block; font-weight: 700; }
+.ts-end { display: grid; gap: 7px; padding-block: 10px; border-top: 1px solid var(--edge); }
+.ts-score { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-block: 10px; }
+.ts-score strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.ts-score[data-state=conflict] { color: light-dark(#992611, #ffb59e); }
+.ts-duel > small { display: block; margin-bottom: 10px; }
+.protocol-page { overflow:auto; max-height:40dvh; max-width:100%; min-width:0; }
+.tournament-link-picker .protocol-page button { width:100%; max-width:none; padding:0; }
+.tournament-link-picker .protocol-page button[aria-pressed=true] { width:300%; }
+.protocol-page canvas { display:block; width:100%; height:auto; }
+.tournament-start .ts-block details label:has(> input[type=checkbox]) { display:flex; align-items:center; min-height:44px; gap:8px; }
+.ts-history:not(:empty) { padding-bottom: 10px; }
 .tournament-attachments summary { padding: 8px 0; cursor: pointer; font-weight: 700; font-size: 13px; }
 .tournament-attachments figure { margin: 8px 0; }
 .tournament-attachments img { display: block; max-width: 100%; max-height: 420px; object-fit: contain; border-radius: 10px; }
@@ -53,3 +94,27 @@
 #root .history-tournament-badge { background: var(--surface); color: var(--tournament-gold); border: 1px solid var(--tournament-border); }
 .history-tournament-badge { display: inline-flex; align-self: start; align-items: center; gap: 5px; border-radius: 8px; padding: 3px 7px; background: light-dark(#f2e3bd, #4c3e22); color: light-dark(#67460d, #f0ce80); font-size: 12px; font-weight: 700; }
 .history-tournament-badge svg { width: 15px; height: 15px; flex: none; }
+.competition-bar { display:flex; align-items:center; justify-content:center; gap:6px; font-size:14px; font-variant-numeric:tabular-nums; }
+.competition-bar button { background:none; color:var(--ink); border:0; min-height:44px; min-width:44px; padding:0 6px; font:inherit; }
+.competition-options { display:grid; gap:12px; padding-block:12px; overflow-wrap:anywhere; }
+.competition-options label { display:grid; gap:5px; font-size:14px; min-width:0; }
+.competition-options :is(input:not([type=checkbox]),select,button) { padding:8px 12px; font-size:16px; }
+.competition-end { display:grid; gap:10px; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); align-items:end; }
+.competition-options .competition-end :is(input,select) { padding-inline:7px; }
+.competition-end > label:only-child { grid-column:1 / -1; }
+.competition-options:has(.ts-duel[open]) .competition-end { display:none; }
+.competition-options [role=alert] { margin:0; font-weight:650; }
+.competition-options .duel-submit { position:sticky; bottom:var(--safe-bottom, 0px); z-index:1; }
+.competition-options :is(input,select,summary,button:not(.duel-submit)) { scroll-margin-block-end:68px; }
+.tournament-submit { display:grid; position:sticky; bottom:var(--safe-bottom, 0px); z-index:1; padding-bottom:6px; }
+.tournament-submit > p { background:var(--raised); border-radius:12px; margin:4px 0; padding:8px; }
+.tournament-form:not(.arena-setup) :is(input,textarea,select,summary) { scroll-margin-block-end:68px; }
+.tournament-form summary, .tournament-list > details > summary { min-height:44px; align-content:center; }
+.competition-options :is(input,select,button:not(.icon-button)) { width:100%; min-width:0; min-height:44px; border:1px solid var(--edge); border-radius:12px; }
+.competition-options :is(input,select,button:not(.primary,.icon-button)) { background:var(--raised); color:var(--ink); }
+.history-competition { min-width:0; border:1px solid var(--edge); border-radius:18px; padding:6px 12px; background:var(--raised); }
+.history-competition summary { min-height:44px; padding-block:12px; font-weight:650; overflow-wrap:anywhere; }
+.history-competition small { display:block; margin:10px 0 4px; color:var(--muted); }
+.competition-options input[type=checkbox] { width:20px; min-height:20px; vertical-align:middle; }
+.competition-bar [data-testid=sparring] { font-size:18px; }
+.tournament-card > :is(input,select),.tournament-card .ts-block textarea { width:100%; min-height:44px; color:var(--ink); background:var(--raised); border:1px solid var(--edge); border-radius:12px; padding:8px; margin-top:6px; }

@@ -179,6 +179,10 @@ dialog.arena {
 .arena [role="alert"] { color: var(--danger); }
 .arena-error { margin: 0; padding: 10px 16px; background: var(--danger-wash); }
 .arena .club-audit { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow-y: auto; font-size: 11px; }
+@media (max-width: 410px) {
+  .arena .arena-setup > .arena-form-section:first-child > .arena-form-fields,
+  .arena .arena-setup .arena-form-fields:has(.choice-picker-trigger) { grid-template-columns:minmax(0,1fr); }
+}
 @media (max-width: 380px) {
   .arena .condition-sheet-body { padding-inline: 12px; }
   .arena .arena-form-section { padding: 10px; }
@@ -217,3 +221,8 @@ dialog.arena {
 .arena .arena-edit-rules { width: 100%; }
 .arena .arena-form-section .arena-form-section { padding: 0; border: 0; background: transparent; }
 .arena .arena-roster-form { scroll-margin-top: 6px; }
+.target-tournament {flex:none; padding-block:2px; text-align:center}
+.arena .arena-role { position:sticky; bottom:calc(8px + env(safe-area-inset-bottom)); z-index:5; margin:auto; display:flex; gap:4px; padding:4px; width:fit-content; border:1px solid var(--edge); border-radius:30px; background:var(--raised); box-shadow:0 6px 20px #0003; }
+.arena .arena-role button { display:grid; place-items:center; width:48px; height:44px; min-height:44px; border:0; border-radius:24px; background:transparent; color:var(--ink); }
+.arena .arena-role button[aria-pressed=true] { background:var(--accent); color:var(--surface); }
+.arena .arena-scorecard[hidden],.arena .arena-audit[hidden] { display:none; }

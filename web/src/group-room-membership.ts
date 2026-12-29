@@ -7,12 +7,13 @@ import { signRoomRequest } from './room-signing.ts';
 import type { RoomCapabilities, RoomMembership } from './room-signing.ts';
 export { createRoomMembership } from './room-signing.ts';
 export type { RoomMembership } from './room-signing.ts';
-export type RoomStatus = RoomCapabilities & { invitation?: string; roomId?: string; checks?: number; acceptedSeries?: number;
+export type RoomStatus = RoomCapabilities & { clubBoardV1?:boolean; invitation?: string; roomId?: string; checks?: number; acceptedSeries?: number;
   participantCount?: number; finishedCount?: number; roomName?: string; restorable?: boolean; finalizedAt?: number; trainingCompletion?: true };
 export const roomBridge = registerPlugin<{
   addresses(): Promise<{ addresses: string[] }>;
   start(options: { address: string; roomName?: string }): Promise<RoomStatus>;
   status(): Promise<RoomStatus>;
+  clubBoard(options:{roomId:string;text:string;contest?:string}):Promise<void>;
   check(options: { invitation: string }): Promise<{ milliseconds: number }>;
   stop(): Promise<void>;
   finalizeResults(options?: { roomId: string }): Promise<unknown>;

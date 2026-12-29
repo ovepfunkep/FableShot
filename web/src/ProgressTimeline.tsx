@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { DiaryEntry } from './persistence.ts';
+import { tournamentLinks, type Tournament } from './tournaments.ts';
+import { tournamentView } from './tournament-stages.ts';
 import { formatAverage } from './preferences.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { BottomSheet } from './ConditionsScreen.tsx';
@@ -315,11 +317,13 @@ export function ProgressTimeline({ groups, history, comparisonKey, onCompare, on
   </>;
 }
 
-export function ProgressFiltersSheet({ entries, tournamentIds, today = localToday(), value, onApply, onClose }: {
-  entries: readonly DiaryEntry[]; tournamentIds?: ReadonlySet<string>; today?: string;
+export function ProgressFiltersSheet({ entries: originals, tournaments, today = localToday(), value, onApply, onClose }: {
+  entries: readonly DiaryEntry[]; tournaments: readonly Tournament[]; today?: string;
   value: ProgressFilters; onApply: (next: ProgressFilters) => void; onClose: () => void;
 }) {
   const [draft, setDraft] = useState(value);
+  const { entries, ids: tournamentIds } = useMemo(() =>
+    tournamentView(originals, tournamentLinks(tournaments), draft.tournament), [originals, tournaments, draft.tournament]);
   const [choosing, setChoosing] = useState(false);
   const [visible, setVisible] = useState(40);
   const range = progressPeriodRange(draft, today);

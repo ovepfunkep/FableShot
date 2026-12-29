@@ -9,7 +9,7 @@ const serviceRules = new Set(['APP01', 'APP04', 'APP08', 'APP11', 'APP12', 'APP1
 const recordRules = new Set(['PROGRESS04', 'PROGRESS06', 'PROGRESS10']);
 const roomRules = new Set(['ROOM01', 'ROOM02', 'ROOM03']);
 
-export const dependsOnTraining = (id: string) => !serviceRules.has(id);
+export const dependsOnTraining = (id: string) => !serviceRules.has(id) && !id.startsWith('CUP');
 
 export function removeAchievementEvidence(previous: Diary, next: Diary, entryId: string, now: string): Diary {
   const ledger = next.achievementLedger;
@@ -61,7 +61,7 @@ export function achievementValidity(diary: Diary): Map<string, boolean> {
     const key = `${grant.id}:${grant.scope}`;
     const storedValid = !('valid' in grant && grant.valid === false);
     const definition = getAchievementDefinition(grant.id);
-    if (grant.nativeSnapshot || serviceRules.has(grant.id) || !definition) {
+    if (grant.nativeSnapshot || grant.id.startsWith('CUP') || serviceRules.has(grant.id) || !definition) {
       validity.set(key, storedValid);
     } else if (roomRules.has(grant.id)) {
       const sources = grant.id === 'ROOM02' ? eligible.filter(entry => entry.achievementEnrollment?.roomAwards).map(entry => entry.id)

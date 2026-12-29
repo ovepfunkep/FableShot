@@ -1,4 +1,5 @@
 import { zipSync } from 'fflate';
+import { withSessions } from './tournament-stages.ts';
 import { checkedUnzip } from './checked-zip.ts';
 import { ACTIVE_DATA_KEY, CORE_DATA_KEYS, DATA_KEYS, LEGACY_DATA_KEYS, RECOVERY_DATA_KEY, VIEW_DATA_KEYS, appStorage, isViewDataKey, validViewRecord } from './app-storage.ts';
 import type { DataRecords, StoredData } from './app-storage.ts';
@@ -23,9 +24,9 @@ const payloadPath = 'data/web/records.json';
 const nativePath = 'sources/android.zip';
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encoder = new TextEncoder();
-type WebManifest = { format: 'fableshot-web-archive'; version: 1 | 2 | 3 | 4; appVersion: string; createdAt: string;
+type WebManifest = { format: 'fableshot-web-archive'; version: 1 | 2 | 3 | 4 | 5; appVersion: string; createdAt: string;
   payloads: { path: string; bytes: number; sha256: string }[] };
-export type WebArchivePreview = { manifest: WebManifest; records: DataRecords; summary: ArchiveSummary; nativeSource?: Uint8Array };
+export type WebArchivePreview = { manifest: WebManifest; records: DataRecords; summary: ArchiveSummary; nativeSource?: Uint8Array; protocols?:Record<string,Uint8Array> };
 export type ArchiveSummary = { trainings: number; arrows: number; bows: number; arrowSets: number; kits: number; techniques: number; notes: number; archivedNotes: number; rooms: number; tournaments: number; viewSettings: number };
 
 export async function archiveDigest(bytes: Uint8Array): Promise<string> {
@@ -39,8 +40,8 @@ export function unpackArchive(bytes: Uint8Array): Record<string, Uint8Array> {
   const expandedBudget = Math.max(legacyExpansionFloor, bytes.length * 32);
   try {
     return checkedUnzip(bytes, { maxInputBytes: bytes.length, maxExpandedBytes: expandedBudget + NATIVE_ARCHIVE_BYTE_LIMIT,
-      maxEntries: 3, allowedName: name => name === 'manifest.json' || name === payloadPath || name === nativePath,
-      maxEntryBytes: name => name === nativePath ? NATIVE_ARCHIVE_BYTE_LIMIT : name === payloadPath ? expandedBudget : 1024 * 1024 });
+      maxEntries: 1003, allowedName: name => name === 'manifest.json' || name === payloadPath || name === nativePath || /^sources\/protocols\/[0-9a-f]{64}$/.test(name),
+      maxEntryBytes: name => name === nativePath ? NATIVE_ARCHIVE_BYTE_LIMIT : name === payloadPath ? expandedBudget : name.startsWith("sources/protocols/") ? 5*1024*1024 : 1024 * 1024 });
   } catch (cause) {
     const code = cause instanceof Error ? cause.message : '';
     throw new Error(code === 'archive_too_large' ? 'Распакованный архив слишком большой.'
@@ -117,9 +118,7 @@ export function projectArchiveRecords(records: DataRecords, includeArchived: boo
     if (diary.notes) diary.notes = diary.notes.filter(note => note.deletedAtMs == null);
     const activeIds = new Set(diary.entries.map(entry => entry.id));
     if (diary.tournaments) diary.tournaments = diary.tournaments.map(tournament => ({
-      ...tournament, starts: tournament.starts.map(start => ({
-        ...start, sessionIds: start.sessionIds.filter(id => activeIds.has(id)),
-      })),
+      ...tournament, starts: tournament.starts.map(start => withSessions(start, start.sessionIds.filter(id => activeIds.has(id)))),
     }));
     if (diary.achievementLedger) {
       const removedIds = new Set(current.entries.filter(entry => entry.deletedAt != null).map(entry => entry.id));
@@ -162,7 +161,7 @@ export function projectArchiveRecords(records: DataRecords, includeArchived: boo
 
 export function projectArchivePreview(preview: WebArchivePreview, includeArchived: boolean): WebArchivePreview {
   const records = projectArchiveRecords(preview.records, includeArchived);
-  return { manifest: preview.manifest, records, summary: validateArchiveRecords(records),
+  return { manifest: preview.manifest, ...(preview.protocols && {protocols:preview.protocols}), records, summary: validateArchiveRecords(records),
     ...(includeArchived && preview.nativeSource ? { nativeSource: preview.nativeSource } : {}) };
 }
 
@@ -170,7 +169,24 @@ export function nativeArchiveReference(records: DataRecords): NativeArchiveRefer
   return (JSON.parse(records[DIARY_KEY] ?? 'null') as Diary | null)?.nativeArchive;
 }
 
-export async function preserveArchiveSource(records: DataRecords, bytes?: Uint8Array): Promise<void> {
+function protocolRefs(records:DataRecords) {
+  const d=JSON.parse(records[DIARY_KEY]??'null') as Diary|null;
+  const refs=new Map<string,number>();
+  for(const t of d?.tournaments??[]) for(const start of t.starts) {
+    for(let item=start.imported;item;item=item.previous) if(item.original) {
+      const {sha256,bytes}=item.original;
+      if(refs.has(sha256) && refs.get(sha256)!==bytes) throw Error('Размеры протокола расходятся.');
+      refs.set(sha256,bytes);
+    }
+  }
+  return refs;
+}
+export async function preserveArchiveSource(records: DataRecords, bytes?: Uint8Array,protocols?:Record<string,Uint8Array>): Promise<void> {
+  for(const [hash,size] of protocolRefs(records)) {
+    const data=protocols?.[hash]??await getNativeSource(hash);
+    if(data.length!==size || await archiveDigest(data)!==hash) throw Error('Протокол повреждён.');
+    if(protocols?.[hash]) await putNativeSource(data);
+  }
   const reference = nativeArchiveReference(records);
   if (!reference) return;
   const source = bytes ?? await getNativeSource(reference.sha256);
@@ -180,7 +196,8 @@ export async function preserveArchiveSource(records: DataRecords, bytes?: Uint8A
   if (bytes) await putNativeSource(bytes);
 }
 
-export async function createWebArchive(records: DataRecords, appVersion: string, createdAt = new Date().toISOString()): Promise<Uint8Array> {
+export async function createWebArchive(records: DataRecords, appVersion: string, createdAt = new Date().toISOString(),
+  loadProtocol:(hash:string)=>Promise<Uint8Array>=getNativeSource): Promise<Uint8Array> {
   records = normalizeRecords(records);
   validateArchiveRecords(records);
   const payload = encoder.encode(JSON.stringify(records));
@@ -190,7 +207,16 @@ export async function createWebArchive(records: DataRecords, appVersion: string,
   const manifest: WebManifest = { format: 'fableshot-web-archive', version: original ? 4 : 3, appVersion, createdAt,
     payloads: [{ path: payloadPath, bytes: payload.byteLength, sha256: await archiveDigest(payload) }] };
   if (original) manifest.payloads.push({ path: nativePath, bytes: original.length, sha256: reference!.sha256 });
-  const bytes = zipSync({ 'manifest.json': encoder.encode(JSON.stringify(manifest)), [payloadPath]: [payload, { level: 0 }] as const,
+  const originals:Record<string,[Uint8Array,{level:0}]>={};
+  for(const [hash,size] of protocolRefs(records)) {
+    const path='sources/protocols/'+hash;
+    const source=await loadProtocol(hash);
+    if(source.length!==size) throw Error('Изменился размер протокола.');
+    manifest.version=5;
+    manifest.payloads.push({path,bytes:size,sha256:hash});
+    originals[path]=[source,{level:0}];
+  }
+  const bytes = zipSync({ ...originals,'manifest.json': encoder.encode(JSON.stringify(manifest)), [payloadPath]: [payload, { level: 0 }] as const,
     ...(original ? { [nativePath]: [original, { level: 0 }] as const } : {}) }, { level: 6 });
   await inspectWebArchive(bytes);
   return bytes;
@@ -202,16 +228,17 @@ export async function inspectWebArchive(bytes: Uint8Array): Promise<WebArchivePr
   const manifest = JSON.parse(decoder.decode(files['manifest.json'])) as WebManifest;
   if (typeof manifest !== 'object' || manifest === null) throw new Error('Неверный манифест архива.');
   if ('formatVersion' in manifest) throw new Error('Это архив Android. Его перенос подключается отдельно; текущие данные не изменены.');
-  const hasNative = manifest.version === 2 || manifest.version === 4;
-  const payloadCount = hasNative ? 2 : 1;
-  if (manifest.format !== 'fableshot-web-archive' || (![1, 2, 3, 4].includes(manifest.version)) || typeof manifest.appVersion !== 'string' ||
+  const hasNative = manifest.version === 2 || manifest.version === 4 || manifest.version===5 && !!files[nativePath];
+  const paths=Object.keys(files).filter(name=>name.startsWith('sources/protocols/'));
+  const payloadCount = (hasNative ? 2 : 1)+(manifest.version===5?paths.length:0);
+  if (manifest.format !== 'fableshot-web-archive' || (![1, 2, 3, 4, 5].includes(manifest.version)) || typeof manifest.appVersion !== 'string' ||
     typeof manifest.createdAt !== 'string' || !Number.isFinite(Date.parse(manifest.createdAt)) ||
     !Array.isArray(manifest.payloads) || manifest.payloads.length !== payloadCount || Object.keys(files).length !== payloadCount + 1) throw new Error('Неподдерживаемый формат архива.');
   const payload = manifest.payloads[0];
   const content = files[payloadPath];
   if (!content || payload?.path !== payloadPath || payload.bytes !== content.length || payload.sha256 !== await archiveDigest(content)) throw new Error('Размер или контрольная сумма архива не совпадают.');
   const rawRecords: unknown = JSON.parse(decoder.decode(content));
-  if ((manifest.version === 3 || manifest.version === 4) &&
+  if (manifest.version >= 3 &&
     (!rawRecords || typeof rawRecords !== 'object' || !DATA_KEYS.every(key => Object.hasOwn(rawRecords, key)))) {
     throw new Error('Неполный состав нового архива.');
   }
@@ -225,7 +252,18 @@ export async function inspectWebArchive(bytes: Uint8Array): Promise<WebArchivePr
       sourcePayload.sha256 !== reference!.sha256 || await archiveDigest(nativeSource) !== reference!.sha256))) {
     throw new Error('В резервной копии отсутствует целый исходный архив Android.');
   }
-  return { manifest, records: records as DataRecords, summary, ...(nativeSource ? { nativeSource } : {}) };
+  const refs=protocolRefs(records as DataRecords);
+  if(paths.length!==refs.size || (manifest.version===5)!==(refs.size>0)) throw Error('Неполный комплект протоколов.');
+  const protocols:Record<string,Uint8Array>={};
+  const declarations=new Map(manifest.payloads.slice(hasNative?2:1).map(item=>[item.path,item]));
+  for(const [hash,size] of refs) {
+    const path='sources/protocols/'+hash;
+    const source=files[path], declared=declarations.get(path);
+    if(source?.length!==size || declared?.bytes!==size || declared.sha256!==hash || await archiveDigest(source)!==hash)
+      throw Error('Оригинал протокола повреждён.');
+    protocols[hash]=source;
+  }
+  return { manifest, records: records as DataRecords, summary, ...(refs.size && {protocols}), ...(nativeSource ? { nativeSource } : {}) };
 }
 
 export function archiveSourceToken(source?: Pick<Storage, 'getItem'>): string {

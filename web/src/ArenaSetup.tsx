@@ -50,14 +50,16 @@ function Conditions({ value, update }: { value: ArenaConditions; update: (patch:
 }
 
 type PlanInput = Omit<Category, 'arenaId' | 'categoryId' | 'organizerId'>;
-export function ArenaSetup({ create }: { create: (name: string, plan: PlanInput) => void }) {
-  const [name, setName] = useState('');
+export function ArenaSetup({ create, name, setName, visible }: {
+  create: (name: string, plan: PlanInput) => void; name:string; setName:(s:string)=>void; visible:boolean;
+}) {
   const [mode, setMode] = useState<Category['mode']>('combined');
   const [bow, setBow] = useState<Category['bow']>('recurve');
   const [rounds, setRounds] = useState<QualificationRound[]>([firstRound, firstRound]);
   const [bronze, setBronze] = useState(true);
   const [separate, setSeparate] = useState(false);
   const [duel, setDuel] = useState(initial);
+  if(!visible) return null;
   const qualifying = mode !== 'duels';
   const matches = mode !== 'qualification';
   function updateRound(index: number, patch: Partial<QualificationRound>) {

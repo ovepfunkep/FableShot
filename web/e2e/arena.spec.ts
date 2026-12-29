@@ -5,11 +5,17 @@ import { readStoredJournal } from './stored-journal.ts';
 
 const button = (parent: Locator, name: string) => parent.getByRole('button', { name, exact: true });
 
+async function expectOnlyHostReceipt(page:Page,before:Awaited<ReturnType<typeof readStoredJournal>>['diary']) {
+  await expect.poll(async()=> (await readStoredJournal(page)).diary?.achievementLedger?.grants.map(g=>g.id)).toEqual(['CUP09']);
+  const {achievementLedger,...rest}=(await readStoredJournal(page)).diary!;
+  expect(rest).toEqual(before??{version:1,entries:[]});
+  expect(achievementLedger!.grants[0]).toMatchObject({scope:'global',id:'CUP09',earnedAt:expect.any(String)});
+}
+
 async function openArena(page: Page) {
   await page.goto('./');
   await page.getByTestId('nav-history').click();
-  await page.getByTestId('history-filters').click();
-  await button(page.getByTestId('history-filter-sheet'), 'Турниры').click();
+  await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
   const tournaments = page.getByTestId('tournaments-screen');
   await expect(button(tournaments, 'Добавить турнир')).toBeVisible();
   await button(tournaments, 'Провести турнир').click();
@@ -65,7 +71,7 @@ async function shoot(editor: Locator, codes: string[]) {
   for (const code of codes) await button(editor, code).click();
 }
 
-test('mobile organizer resolves a qualification tie and resumes a real match without writing to the diary', async ({ page }) => {
+test('mobile organizer resolves a qualification tie and resumes a real match without adding shots to the diary', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const arena = await openArena(page);
   const before = (await readStoredJournal(page)).diary;
@@ -119,7 +125,7 @@ test('mobile organizer resolves a qualification tie and resumes a real match wit
   await button(arena, 'Назад').click();
   await button(arena, 'Назад').click();
   await expect(page.getByTestId('tournaments-screen')).toBeVisible();
-  expect((await readStoredJournal(page)).diary).toEqual(before);
+  await expectOnlyHostReceipt(page,before);
 });
 
 test('damaged local event stays isolated when a new one is created', async ({ page }) => {
@@ -230,7 +236,7 @@ test('club organizer runs warmups, records member-owned arrows and resumes the f
   await expect(arena.getByRole('button',{name:/R2-1/})).toContainText('Победа: Юг');
   await button(arena,'Завершить турнир и закрыть карточки').click();
   await expect(arena.getByRole('heading',{name:'Итоги зафиксированы'})).toBeVisible();
-  expect((await readStoredJournal(page)).diary).toEqual(diary);
+  await expectOnlyHostReceipt(page,diary);
 });
 
 async function flexClub(page:Page, title:string, size:number) {
@@ -291,7 +297,7 @@ test('club team totals, explicit tie, scoreless winner correction and reload',as
   await openArena(page);
   await arena.getByRole('button',{name:/Кубок пар/}).click();
   await expect(arena.getByLabel('Итоговые места').locator('li')).toHaveText(['Команда 2','Команда 1']);
-  expect((await readStoredJournal(page)).diary).toEqual(diary);
+  await expectOnlyHostReceipt(page,diary);
 });
 
 test('club individual manual seeds without points, bye and mixed match sources',async ({page}) => {
@@ -314,6 +320,31 @@ test('club individual manual seeds without points, bye and mixed match sources',
   await expect(semi).toBeDisabled();
   await button(arena,'Завершить турнир и закрыть карточки').click();
   await expect(arena.getByLabel('Итоговые места').locator('li')).toHaveText(['Борис','Вера','Анна']);
+  await arena.getByText('Пересмотр сетки · версия 1').click();
+  await arena.getByRole('combobox',{name:'Матч',exact:true}).selectOption('Q');
+  await arena.getByLabel('Основание пересмотра').fill('Новый посев');
+  await button(arena,'Вернуться к квалификации').click();
+  await button(page.getByRole('dialog',{name:'Открыть квалификацию заново?'}),'Отмена').click();
+  await expect(arena.getByLabel('Итоговые места')).toBeVisible();
+  await button(arena,'Вернуться к квалификации').click();
+  await button(page.getByRole('dialog',{name:'Открыть квалификацию заново?'}),'Открыть').click();
+  await expect(button(arena,'Зафиксировать посев')).toBeVisible();
+  await expect.poll(async()=> (await readStoredJournal(page)).diary?.achievementLedger?.grants
+    .find(g=>g.id==='CUP09')?.competitionChanges?.map(c=>c.valid)).toEqual([true,false]);
+  await button(arena,'Зафиксировать посев').click();
+  await page.reload();
+  const again=await openArena(page);
+  await again.getByRole('button',{name:/Личная сетка/}).click();
+  await again.getByText('Пересмотр сетки · версия 2').click();
+  await again.getByText('Версия 1 · Новый посев').click();
+  await expect(again.getByText('R2-1 · Борис',{exact:true})).toBeVisible();
+  await expect(again.getByLabel('Итоговые места')).toHaveCount(0);
+  await page.reload();
+  await page.getByTestId('nav-history').click();
+  await page.getByTestId('history-tournaments').click();
+  await page.getByText('Турнирные достижения · 0',{exact:true}).click();
+  await page.getByText('История подтверждений · 2',{exact:true}).click();
+  await expect(page.getByText(/Личная сетка · Отозвано · версия 2/)).toBeVisible();
 });
 
 test('arena setup stays compact and usable at narrow mobile widths', async ({page}) => {

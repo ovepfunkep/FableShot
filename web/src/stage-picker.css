@@ -164,7 +164,7 @@
   color: inherit;
 }
 
-.stage-picker-confirm__content { padding: 24px; }
+.stage-picker-confirm__content { padding: 24px; overflow-wrap: anywhere; }
 .stage-picker-confirm p { margin: 12px 0 20px; color: var(--muted); font-size: .875rem; line-height: 1.3rem; }
 .stage-picker-confirm__actions { display: flex; justify-content: flex-end; gap: 8px; }
 .stage-picker-confirm__actions button {

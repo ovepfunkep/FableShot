@@ -8,7 +8,7 @@ export type CalendarPeriod = 0 | 7 | 30 | 365;
 export const CALENDAR_PERIODS: readonly { value: CalendarPeriod; label: string }[] = [
   { value: 0, label: 'Всё время' }, { value: 365, label: 'Год' }, { value: 30, label: 'Месяц' }, { value: 7, label: 'Неделя' },
 ];
-export type HistoryFilters = { query: string; from: string; to: string; distance: string; bow: string; deleted: boolean; tournament?: 'linked' | 'ordinary'; participation?: ParticipationFilter };
+export type HistoryFilters = { duels?:true; query: string; from: string; to: string; distance: string; bow: string; deleted: boolean; tournament?: 'linked' | 'ordinary'; participation?: ParticipationFilter };
 export const DEFAULT_HISTORY_FILTERS: HistoryFilters = { query: '', from: '', to: '', distance: '', bow: '', deleted: false };
 const localDateFormat = new Intl.DateTimeFormat('sv-SE');
 

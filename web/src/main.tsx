@@ -9,6 +9,9 @@ import { createRoot } from 'react-dom/client';
 import { useAppBack } from './app-back.ts';
 import { captureReportPosition, ReportOverview } from './ReportOverview.tsx';
 import type { ReportPosition } from './ReportOverview.tsx';
+import { grantHost, reconcileTournamentAwards } from './competition-history.ts';
+import { CompetitionBar } from './CompetitionBar.tsx';
+import { promoteMatches, linkNextEnd } from './competition-practice.ts';
 import { BottomSheet, ConditionsScreen } from './ConditionsScreen.tsx';
 import { PracticeTimerBadge, PracticeTimerWindow } from './PracticeTimerWindow.tsx';
 import { FatigueNotice, recordFatigueClose, rememberFatigueBreak, useFatigueSession } from './FatigueNotice.tsx';
@@ -29,8 +32,11 @@ import { Icon, shotStripCapacity, TrainingFooter, TrainingShotStrip, TrainingSum
 import { JournalHome, JournalShell } from './JournalShell.tsx';
 import type { JournalTab } from './JournalShell.tsx';
 import { defaultProgressView, JournalHistory, JournalProgress } from './JournalTabs.tsx';
+import {ArenaScreen} from './ArenaScreen.tsx';
+import {clubLibrary} from './arena-club-local.ts';
 import { TournamentsScreen } from './TournamentsScreen.tsx';
-import { finishTournament, linkTournamentSession, saveTournament, unlinkTournamentSession } from './tournaments.ts';
+import { stagesForEntry } from './tournament-stages.ts';
+import { finishTournament, linkTournamentSession, reviseTournamentDuel, saveTournament, unlinkTournamentSession } from './tournaments.ts';
 import type { TournamentChoice } from './tournaments.ts';
 import { EquipmentCatalog } from './EquipmentCatalog.tsx';
 import { ProfileScreen } from './ProfileScreen.tsx';
@@ -203,6 +209,8 @@ function App() {
   const [reportTrail, setReportTrail] = useState<string[]>([]);
   const [conditionsBack, setConditionsBack] = useState<'journal' | 'training' | 'report' | 'group-room'>('training');
   const [futureConditions, setFutureConditions] = useState(false);
+  const [liveClub,setLiveClub]=useState<{event:string;self:string;training:string;visible:boolean}>();
+  const [roomBack,setRoomBack]=useState<'journal'|'training'>('journal');
   const [roomSetup, setRoomSetup] = useState<RoomMembership | null>(null);
   const [roomSwitch, setRoomSwitch] = useState<RoomMembership | null>(null);
   const [joiningOwnTraining, setJoiningOwnTraining] = useState(false);
@@ -316,6 +324,10 @@ function App() {
           }
           next = { ...next, entries: next.entries.map(entry => entry.id === trainingId ? { ...entry, personalRecords: newRecords } : entry) };
         }
+      }
+      if (previous.tournaments!==next.tournaments || (trainingId && next.tournaments?.some(t=>t.completed &&
+          t.starts.some(s=>s.sessionIds.includes(trainingId))))) {
+        next=reconcileTournamentAwards(next,preferences.rankCategory??null,now);
       }
       const known = new Set(previous.achievementLedger?.grants.map(grant => `${grant.id}:${grant.scope}`));
       const added = next.achievementLedger?.grants.filter(grant => !known.has(`${grant.id}:${grant.scope}`)) ?? [];
@@ -505,7 +517,11 @@ function App() {
         ? startTrainingTime(Date.now(), entry.trainingTime, true)
         : practice.savedAt !== null && entry.practice.savedAt === null && entry.trainingTime
           ? finishTrainingTime(entry.trainingTime, Date.parse(practice.savedAt)) : entry.trainingTime;
-      return { ...updateGroupSeriesInDiary(previous, entry.id, practice), ...(rememberSetup && { lastSetup: trainingSetup(practice) }), entries: previous.entries.flatMap(item => {
+      const promoted = remove && !notes?.length && previous.tournaments
+        ? { diary: { ...previous, tournaments: unlinkTournamentSession(previous.tournaments, entry.id) }, practice }
+        : promoteMatches(previous, entry.id, practice);
+      practice=promoted.practice;
+      return { ...updateGroupSeriesInDiary(promoted.diary, entry.id, practice), ...(rememberSetup && { lastSetup: trainingSetup(practice) }), entries: previous.entries.flatMap(item => {
         if (item.id !== entry.id) return [item];
         if (remove && !notes?.length) return [];
         const updated = shotAt === undefined ? { ...item, practice } : recordTrainingShot(item, practice, shotAt);
@@ -626,11 +642,28 @@ function App() {
     }
   }
 
+  function openClubTarget(event:string) {
+    if(!ongoing)return;
+    const club=clubLibrary().clubs.find(c=>c.log.id===event);
+    const binding=club?.state.bindings?.filter(b=>b.training===ongoing.id && b.device==='target').at(-1);
+    if(!binding)return;
+    selectEntry(ongoing,'training');
+    setLiveClub({event,self:binding.athlete,training:ongoing.id,visible:false});
+  }
   function selectEntry(item: DiaryEntry, next: 'training' | 'report' | 'conditions') {
     setFinishMoment(null);
     setFinishHighlighting(false);
     setSeriesTransition(undefined);
     setRemovedMarker(undefined);
+    if(next==='training' && !item.practice.savedAt) {
+      try {
+        const linked=clubLibrary().clubs.filter(c=>!c.state.finished).flatMap(c=>{
+          const binding=c.state.bindings?.filter(b=>b.training===item.id && b.device==='target').at(-1);
+          return binding?[{event:c.log.id,self:binding.athlete,training:item.id,visible:false}]:[];
+        });
+        setLiveClub(linked.length===1?linked[0]:undefined);
+      } catch {setLiveClub(undefined);}
+    }
     setSessionId(item.id);
     setSelection(null);
     setEdit(null);
@@ -1046,7 +1079,7 @@ function App() {
   async function closeTrainingSeries(change: (previous: Practice) => Practice, startsNewBlock = false) {
     let afterSave: (() => void) | undefined;
     const saved = await update(previous => {
-      const next = change(previous);
+      const next = linkNextEnd(previous, change(previous));
       if (next !== previous && entry && !entry.deletedAt && !entry.paused) {
         const nextSeries = currentSeries(next)?.series;
         afterSave = () => {
@@ -1316,7 +1349,7 @@ function App() {
     }
     switch (page) {
       case 'journal': setTab('home'); break;
-      case 'group-room': setPage('journal'); break;
+      case 'group-room': setPage(roomBack); break;
       case 'conditions': leaveConditions(); break;
       case 'report': leaveReport(); break;
       case 'editor':
@@ -1370,7 +1403,7 @@ function App() {
     {tab === 'home' && <AndroidUpdateCard updates={androidUpdates} />}
     {tab === 'home' && importReceipt && <MyTargetsImportReceipt result={importReceipt} onClose={() => setImportReceipt(null)}
       onHistory={() => { setImportReceipt(null); setTab('history'); }} />}
-    {tab === 'home' && state.diary && <JournalHome active={!!ongoing || !!paused} paused={!ongoing && !!paused} recent={recent}
+    {tab === 'home' && state.diary && <JournalHome onTarget={ongoing?openClubTarget:undefined} onHosted={host=>writeDiary(d=>grantHost(d,new Date().toISOString(),host))} roomEntries={entries} active={!!ongoing || !!paused} paused={!ongoing && !!paused} recent={recent}
       tournaments={tournaments} activeId={ongoing?.id ?? paused?.id}
       onTournament={({ item, days, starts, canContinue }) => {
         if (days > 0) { setTournamentPassportId(item.id); setTournamentsBack('journal'); setPage('tournaments'); return; }
@@ -1383,7 +1416,7 @@ function App() {
       conditions={homeConditions}
       onProgress={() => setTab('progress')}
       onEquipment={() => setTab('equipment')}
-      onGroup={supportsLocalRoom() ? () => setPage('group-room') : undefined}
+      onGroup={supportsLocalRoom() ? () => {setRoomBack('journal');setPage('group-room');} : undefined}
       needsEquipment={!ongoing && !paused && needsHomeEquipment} onStart={() => startPractice()} onOpen={openSaved}
       onConditions={() => {
         setSetupMemo(null);
@@ -1430,14 +1463,18 @@ function App() {
     onSaveSession={(id, notes) => writeDiary(previous => ({
       ...previous, entries: previous.entries.map(item => item.id === id ? { ...item, notes } : item),
     }))} />;
-  if (page === 'tournaments') return <TournamentsScreen tournaments={tournaments} entries={entries} passportId={tournamentPassportId}
+  if (page === 'tournaments') return <TournamentsScreen onStart={setup=>{
+      if (ongoing) { setTab('home'); setPage('journal'); setConfirmTournament(setup); }
+      else prepareTournament(setup);
+    }} onTarget={ongoing?openClubTarget:undefined} cupGrants={grants.filter(g=>g.id.startsWith('CUP'))} write={change=>writeDiary(change)} excluded={state.diary?.achievementLedger?.excludedCompetitions ?? []} tournaments={tournaments} entries={entries} passportId={tournamentPassportId}
     onBack={() => setPage(tournamentsBack)} onSave={item => writeDiary(previous => saveTournament(previous, item))}
     onFinish={id => writeDiary(previous => finishTournament(previous, id))}
     onRemove={id => writeDiary(previous => ({ ...previous, tournaments: previous.tournaments?.filter(item => item.id !== id) }))}
-    onOpenSession={id => {
+    onOpenSession={(id,pauseId) => {
       const selected = entries.find(item => item.id === id && !item.deletedAt);
       if (!selected) return;
-      setReportTrail([]); setReportBack('tournaments'); selectEntry(selected, 'report');
+      if (!selected.practice.savedAt && selected.paused) { void resumeEntry(selected,pauseId); return; }
+      setReportTrail([]); setReportBack('tournaments'); selectEntry(selected, selected.practice.savedAt ? 'report' : 'training');
     }} />;
   if (page === 'profile') return <><ProfileScreen entries={recent} grants={grants} onAchievements={() => setPage('achievements')}
     tournamentCount={tournaments.filter(item => item.starts.some(start => start.status === 'participated')).length}
@@ -1449,7 +1486,7 @@ function App() {
   if (page === 'archive') return <><ArchiveScreen onBack={() => setPage(archiveBack)} restoreFirst={archiveBack === 'journal'} onAchievement={recordServiceAchievement} />{notice}{error}</>;
   if (page === 'group-room') return <main className="conditions-page settings-page">
     <header className="topbar">
-      <button type="button" className="icon-button" aria-label="Назад" onClick={() => setPage('journal')}><Icon name="back" /></button>
+      <button type="button" className="icon-button" aria-label="Назад" onClick={() => setPage(roomBack)}><Icon name="back" /></button>
       <h1>Групповая тренировка</h1>
       <RoomHelpButton onClick={() => setRoomHelpOpen(true)} />
     </header>
@@ -1538,7 +1575,10 @@ function App() {
     {achievementResetOpen && <BottomSheet title="Обнулить достижения?" onClose={() => setAchievementResetOpen(false)}>
       <p>Тренировки останутся в истории. Достижения начнут начисляться с новых занятий.</p>
       <button type="button" className="primary" data-testid="achievement-reset-confirm" onClick={async () => {
-        if (await writeDiary(diary => ({ ...diary, achievementLedger: { epoch: crypto.randomUUID(), grants: [] } }))) {
+        if (await writeDiary(diary => ({ ...diary, achievementLedger: { epoch: crypto.randomUUID(), grants: [],
+          excludedCompetitions:[...new Set([...(diary.achievementLedger?.excludedCompetitions??[]),
+            ...(diary.tournaments??[]).filter(t=>t.completed).map(t=>t.id),
+            ...diary.achievementLedger?.grants.find(g=>g.id==='CUP09')?.competitionChanges?.map(c=>c.evidence.event)??[]])] } }))) {
           setAchievementQueue([]); setAchievementResetOpen(false);
         }
       }}>Обнулить</button>
@@ -1763,6 +1803,13 @@ function App() {
       mySeries={lastClosedRoomSeries}
       myOpenSeries={practice.savedAt === null ? roomJournal.ends.length + 1 : undefined}
       onClose={() => setRoomLeaderboardOpen(false)} />}
+    {!seriesEditor && !completed && !past && entry && <CompetitionBar key={entry.id} practice={projectedPractice}
+      category={rankCategory} hidden={hideInputScores} update={change=>update(change).then(ok=>{if(ok)setSelection(null);return ok;})}
+      reviseStage={(before,after)=>writeDiary(previous=>reviseTournamentDuel(previous,entry.id,before,after))}
+      linked={tournaments.some(t=>t.starts.some(s=>s.sessionIds.includes(entry.id)))}
+      room={entry.groupRoomHistory} device={roomJournal?.entryId}
+      openRoom={!roomJournal && !entry.groupRoomName && supportsLocalRoom()?()=>{setRoomBack('training');setPage('group-room');}:undefined}
+      stages={stagesForEntry(tournaments.flatMap(t=>t.starts.flatMap(s=>s.stages??[])),entry.id)} />}
     {!seriesEditor && <TrainingSummary roundNumber={practice.rounds.indexOf(round) + 1}
       roundEmphasis={newRoundMotion?.session === sessionId && newRoundMotion.round === round.id ? round.id : undefined}
       seriesNumber={`${round.series.indexOf(series) + 1}${practice.roundRule.unit === 'series' ? `/${practice.roundRule.limit}` : ''}`}
@@ -1813,6 +1860,9 @@ function App() {
         </div>;
       })}
     </section>}
+    {liveClub && liveClub.training===entry?.id && !seriesEditor && !completed &&
+      <ArenaScreen entries={entries} attached={{...liveClub,show:()=>setLiveClub({...liveClub,visible:true})}}
+        close={()=>setLiveClub({...liveClub,visible:false})} onHosted={host=>writeDiary(d=>grantHost(d,new Date().toISOString(),host))}/>}
     <TrainingFooter mainText={visionContext ? "Сканировать" : mainText} newRound={!visionContext && nextIsRound} showPrevious={!seriesEditor}
       onPrevious={!seriesEditor && !editing && !pendingShot && position > 0 ? () => showSeries(seriesIds[position - 1]) : undefined}
       mainEnabled={!!visionContext || (!!entry && !pendingShot && (seriesEditor ? dirty : editing !== null || completed || past || shots.length > 0 || roundFull))}
@@ -1868,7 +1918,9 @@ function App() {
     {numberTarget && <PhysicalArrowPicker count={arrowCount} selected={numberTarget.shot.physicalArrowNumber}
       used={usedArrowNumbers(shots, numberTarget.index)} error={numberSaveError}
       onChoose={chooseArrowNumber} onClose={closeNumberPicker} />}
-    {picker && <StagePicker kind={picker} practice={practice} roundId={round.id} seriesId={series.id}
+    {picker && <StagePicker kind={picker} practice={practice}
+      tournamentName={tournaments.find(t=>t.starts.some(s=>entry && s.sessionIds.includes(entry.id)))?.title}
+      stages={stagesForEntry(tournaments.flatMap(t=>t.starts.flatMap(s=>s.stages??[])),entry?.id)} roundId={round.id} seriesId={series.id}
       onChoose={showSeries} onClose={() => setPicker(null)}
       onNewRound={async () => {
         const saved = await closeTrainingSeries(startRound, true);

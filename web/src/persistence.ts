@@ -127,8 +127,10 @@ function isRound(value: unknown, legacy = false): value is Round {
     (!legacy || series.reduce((count, item) => count + item.shots.length, 0) <= ROUND_LIMIT);
 }
 
+import { validCompetitionPractice } from './competition-practice.ts';
 function isPractice(value: unknown, legacy = false): value is Practice {
   if (value === null || typeof value !== 'object') return false;
+  if (!validCompetitionPractice(value as Partial<Practice>)) return false;
   const { rounds, savedAt, nextId, roundRule, techniqueUses, techniqueReflections, numberedArrows, progressBaselines } = value as Partial<Practice>;
   if (!validPracticeDisplay(value as Partial<Practice>)) return false;
   if (numberedArrows != null && typeof numberedArrows !== 'boolean') return false;

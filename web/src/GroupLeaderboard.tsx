@@ -19,11 +19,16 @@ const averageLabel = (average: number) => average.toLocaleString('ru-RU', { mini
 const divisionName = (row: ReturnType<typeof roomClassicTable>[number], division: RoomDivision) =>
   bowName(row.bow) + (division === 'category' ? ' · ' + (row.category === 'male' ? 'Мужчины' : row.category === 'female' ? 'Женщины' : 'Категория не указана') : '');
 
+import {readDesk} from './contest.ts';
+import {ContestPanel} from './ContestPanel.tsx';
+import { readClubBoard } from './club-board.ts';
 export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, saved, title, archived, onRefresh, onFinalSnapshot }: {
   entryId?: string; mySeries: number; myOpenSeries?: number; onClose: () => void; saved?: RoomHistory; title?: string; archived?: boolean;
   onRefresh?: () => Promise<RoomHistory>;
   onFinalSnapshot?: (history: RoomHistory, name?: string) => void;
 }) {
+  const [table,setTable]=useState<ReturnType<typeof readDesk>>();
+  const [board,setBoard]=useState('');
   const [live, setLive] = useState<RoomHistory>();
   const [selected, setSelected] = useState<number | null>(null);
   const [sort, setSort] = useState<'total' | 'series'>('total');
@@ -56,6 +61,7 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
         if (!cancelled) {
           const name = readRoomName(snapshot) ?? membership.roomName ?? title;
           if (results.finalizedAt) persistFinalSnapshot(results, name);
+          setBoard(readClubBoard(snapshot));setTable(readDesk(snapshot));
           setLive(results); setRoomName(name); setError('');
         }
       } catch {
@@ -126,6 +132,10 @@ export function GroupLeaderboard({ entryId, mySeries, myOpenSeries, onClose, sav
         onClick={() => setFiltersOpen(true)}><Icon name="filter" /></button>
     </div>}>
     <section className="room-leaderboard room-board-new" aria-label="Результаты участников" data-sheet-gesture="ignore">
+      {board && <details className="arena-advanced"><summary>Турнир · {board.split('\n')[0]}</summary>
+        {table && entryId && <ContestPanel device={entryId} table={table}/>}
+        <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{board.split('\n').slice(1).join('\n')}</div>
+      </details>}
       <RoomSeriesNavigator ordinal={ordinal} choices={choices} onSeries={selectSeries} latest={automatic} onLatest={() => setSelected(null)} />
       <div className="room-scope room-board-mode design-segments" role="group" aria-label="Сортировка личного зачёта">
         <button type="button" aria-pressed={sort === 'total'} onClick={() => setSort('total')}>Общий результат</button>

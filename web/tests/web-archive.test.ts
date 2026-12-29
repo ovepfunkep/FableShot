@@ -4,7 +4,9 @@ import { unzipSync, zipSync } from 'fflate';
 import { ACTIVE_DATA_KEY, CORE_DATA_KEYS, DATA_KEYS, RECOVERY_DATA_KEY, VIEW_DATA_KEYS, createAppStorage, decodeStoredData } from '../src/app-storage.ts';
 import type { DataRecords } from '../src/app-storage.ts';
 import { archiveDigest, archiveSourceToken, createWebArchive, inspectWebArchive, lastRecovery, projectArchivePreview, projectArchiveRecords, replaceArchiveRecords, unpackArchive, validateArchiveRecords } from '../src/web-archive.ts';
-import { appendShot, applyConditions, emptyPractice } from '../src/practice.ts';
+import { advanceSeries, appendShot, applyConditions, emptyPractice } from '../src/practice.ts';
+import { tournamentPortion, tournamentView, validStages, withSessions } from '../src/tournament-stages.ts';
+import { tournamentLinks } from '../src/tournaments.ts';
 import { DEFAULT_CONDITIONS } from '../src/conditions.ts';
 import { equipmentSnapshot } from '../src/equipment.ts';
 import type { EquipmentLibrary } from '../src/equipment.ts';
@@ -24,6 +26,52 @@ function records(count: number): DataRecords {
   result['app.fableshot.training-preferences.v1'] = JSON.stringify({ version: 1, preferences: DEFAULT_PREFERENCES });
   return result;
 }
+
+test('stage IDs survive ZIP, exclude warmup and leave unassigned series in ordinary history', async () => {
+  const original = records(1);
+  const diary = JSON.parse(original[DATA_KEYS[0]]!);
+  let practice = emptyPractice();
+  for (let i = 0; i < 12; i++) {
+    if (i) practice = advanceSeries(practice);
+    for (let j = 0; j < 3; j++) practice = appendShot(practice, { code: '10', points: 10, point: { x: 0, y: 0 } });
+  }
+  const entry = diary.entries[0];
+  entry.practice = { ...practice, savedAt: entry.practice.savedAt };
+  const series = practice.rounds.flatMap(r => r.series.map(s => s.id));
+  const base = { entryId: entry.id, opponent: '', result: '', place: null };
+  const start = { ...emptyTournamentStart(), sessionIds: [entry.id], stages: [
+    { ...base, id: 'a', kind: 'warmup' as const, seriesIds: series.slice(0, 1) },
+    { ...base, id: 'b', kind: 'duel' as const, seriesIds: series.slice(1, 6), opponent: 'A', result: '6:5',
+      duel: { version: 1 as const, format: 'sets' as const, ends: Array.from({ length: 5 }, () => ({ them: '30' })),
+        attempts: [{ us: 'M', them: 'M' }, { us: '9', them: '9', ourMm: 24, theirMm: 27,
+          decision: 'win' as const, reason: 'Ближе к центру' }] } },
+    { ...base, id: 'c', kind: 'duel' as const, seriesIds: series.slice(6, 11), opponent: 'B', result: '4:6' },
+  ] };
+  const event: Tournament = { id: 'cup', title: 'Кубок', from: '2026-11-11', to: null, venue: '', note: '', protocol: '', starts: [start] };
+  const saved = saveTournament(diary, event);
+  const count = (portion: typeof entry) => portion.practice.rounds.flatMap(r => r.series.flatMap(s => s.shots)).length;
+  assert.equal(count(tournamentPortion(entry, start, 'scored')), 30);
+  const links = tournamentLinks([event]);
+  const ordinary = tournamentView([entry], links, 'ordinary');
+  assert.equal(count(ordinary.entries[0]), 3);
+  assert.equal(ordinary.ids.has(entry.id), false);
+  assert.equal(count(tournamentView([entry], links, 'linked').entries[0]), 33);
+  assert.equal(tournamentPortion(entry, { ...start, stages: [] }, 'linked'), entry);
+  assert.equal(validStages({ ...start, stages: [...start.stages, { ...start.stages[1], id: 'overlap' }] }), false);
+  assert.equal(validStages({ ...start, sessionIds: [] }), false);
+  const detached = withSessions(start, []);
+  assert.ok(validStages(detached));
+  assert.equal(detached.stages?.[1].result, '6:5');
+  assert.equal(detached.stages?.[1].duel?.attempts[1].ourMm, 24);
+  assert.throws(() => saveTournament(diary, { ...event, starts: [{ ...start, stages: [{
+    ...start.stages[0], duel: start.stages[1].duel,
+  }] }] }));
+  assert.equal(detached.stages?.[1].entryId, null);
+  original[DATA_KEYS[0]] = JSON.stringify(saved);
+  const restored = await inspectWebArchive(await createWebArchive(original, 'test'));
+  assert.deepEqual(restored.records, original);
+  assert.equal(count(entry), 36);
+});
 
 test('archive preserves tournament starts and links without creating or modifying training', async () => {
   const original = records(1);
@@ -279,4 +327,27 @@ test('restoring a checked diary preserves the exact bytes of a corrupt previous 
   assert.equal(backup.records[DATA_KEYS[0]], '{broken diary');
   assert.equal(backup.originalSource, token);
   assert.equal(destination.getItem(DATA_KEYS[0]), '{broken diary');
+});
+
+test('protocol originals use one payload per digest and a checked v5 manifest',async()=>{
+  const data=records(1);
+  const bytes=new TextEncoder().encode('Имя;Место;Очки\nПример;1;510');
+  const hash=await archiveDigest(bytes);
+  const imported={row:{name:'Пример',place:1,result:'510'},before:{place:null,result:''},source:'table.csv',
+    original:{sha256:hash,bytes:bytes.length,extension:'csv'}};
+  const diary=JSON.parse(data[DATA_KEYS[0]]!);
+  diary.tournaments=[{id:'one',title:'Пример',from:'2026-11-11',to:null,venue:'',note:'',protocol:'',
+    starts:[{...emptyTournamentStart(),result:'510',place:1,imported:{...imported,previous:imported}}]}];
+  data[DATA_KEYS[0]]=JSON.stringify(diary);
+  let reads=0;
+  const archive=await createWebArchive(data,'test',undefined,async id=>{reads++;assert.equal(id,hash);return bytes;});
+  assert.equal(reads,1);
+  const preview=await inspectWebArchive(archive);
+  assert.equal(preview.manifest.version,5);
+  assert.deepEqual(preview.protocols?.[hash],bytes);
+  const files=unzipSync(archive);
+  files['sources/protocols/'+hash][0]^=1;
+  await assert.rejects(inspectWebArchive(zipSync(files)),/повреждён/);
+  delete files['sources/protocols/'+hash];
+  await assert.rejects(inspectWebArchive(zipSync(files)));
 });

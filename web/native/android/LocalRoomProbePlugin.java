@@ -159,11 +159,27 @@ public class LocalRoomProbePlugin extends Plugin {
         call.resolve(roomStatus());
     }
 
+    // Host-only bridge. Remote participants cannot submit or replace a board via publish().
+    @PluginMethod
+    public synchronized void clubBoard(PluginCall call) {
+        String text = call.getString("text");
+        if (store == null || !store.roomId().equals(call.getString("roomId")) ||
+                text == null || text.length() > 65536) {
+            call.reject("Проверь комнату и размер таблицы.");
+            return;
+        }
+        String desk = call.getString("contest");
+        if (desk != null && desk.length() > 131072) { call.reject("Слишком много участников."); return; }
+        store.setContest(desk);
+        store.setClubBoard(text.isEmpty() ? null : text);
+        call.resolve();
+    }
+
     private JSObject roomStatus() {
         if (room != null) return new JSObject().put("invitation", invitation).put("checks", room.checks())
             .put("acceptedSeries", store.acceptedSeries()).put("participantCount", store.participantCount())
             .put("roomName", roomName).put("cg3", true).put("pg1", true).put("shotPositions", true).put("tableV2", true)
-            .put("roomId", store.roomId()).put("trainingCompletion", true).put("finishedCount", store.finishedCount())
+            .put("roomId", store.roomId()).put("clubBoardV1", true).put("trainingCompletion", true).put("finishedCount", store.finishedCount())
             .put("finalizedAt", store.finalizedAt());
         SharedPreferences saved = savedRoom();
         return saved.contains("secret") ? new JSObject().put("restorable", true).put("roomName", saved.getString("name", "")) : new JSObject();

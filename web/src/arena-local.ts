@@ -15,7 +15,7 @@ export class ArenaStorageError extends Error {}
 
 // One atomic value per tournament. Keep the reducer checkpoint (including its
 // final snapshot) together with the original commands and their receipts.
-function encode({ name, created, state, room }: LocalArena) {
+export function encode({ name, created, state, room }: LocalArena) {
   return JSON.stringify({ schema: room ? 2 : 1, name, created, state, room });
 }
 
@@ -200,5 +200,11 @@ export function localArenas(storage: Storage = localStorage) {
     return { arenaV1: true, arena: { roomId, arenaId, categoryId: event.state.config.categoryId } } as const;
   }
 
-  return { list, create, send, read, attach, registerMember, advertisement, receive };
+  function importEvent(raw:string) {
+    const id=JSON.parse(raw)?.state?.config?.arenaId;
+    if(typeof id!=='string' || !id || id.length>512) throw new Error('Проверь идентификатор турнира.');
+    const event=restore(prefix+id,raw);
+    return serialized(id,()=>write(null,event));
+  }
+  return { list, create, send, read, attach, registerMember, advertisement, receive, importEvent };
 }

@@ -7,8 +7,10 @@ import { EXERCISE_RANK_VERSION } from './exercise-rank.ts';
 export type AchievementEnrollment = { epoch: string; rankCategory: RankCategory | null; stageRankVersion?: 1; roomAwards?: true; seriesStories?: true;
   stageRankCategories?: Record<string, RankCategory | null>; exerciseRankVersion?: typeof EXERCISE_RANK_VERSION };
 export type SeriesSwing = { seriesIds: number[]; points: number[]; arrows: number };
-export type AchievementGrant = { id: string; scope: string; earnedAt: string; sessionId?: string; notifiedAt?: string; noticeMoment?: string; valid?: boolean; nativeSnapshot?: true; stageRank?: StageRankBasis; seriesSwing?: SeriesSwing };
-export type AchievementLedger = { epoch: string; grants: AchievementGrant[]; publications?: { documentId: string; fingerprint: string }[] };
+export type CupEvidence={event:string;start:string;stage?:string;date:string;result:string;revision:number};
+export type CupChange={evidence:CupEvidence;source:string;valid:boolean;at:string};
+export type AchievementGrant = { competitionChanges?:CupChange[]; competitionEvidence?:CupEvidence; competitionSource?:string; id: string; scope: string; earnedAt: string; sessionId?: string; notifiedAt?: string; noticeMoment?: string; valid?: boolean; nativeSnapshot?: true; stageRank?: StageRankBasis; seriesSwing?: SeriesSwing };
+export type AchievementLedger = { excludedCompetitions?:string[]; epoch: string; grants: AchievementGrant[]; publications?: { documentId: string; fingerprint: string }[] };
 export type AchievementObservation = { id: string; scope: string; progress: number; stageRank?: StageRankBasis; seriesSwing?: SeriesSwing };
 
 const identity = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
@@ -48,9 +50,18 @@ function validSeriesSwing(value: unknown): boolean {
     basis.points.every(value => Number.isSafeInteger(value) && value >= 0 && value <= 10 * basis.arrows);
 }
 
+function validEvidence(e:CupEvidence) {
+  return !!e && [e.event,e.start,e.stage??'-'].every(x=>typeof x==='string' && x.length>0 && x.length<=512) &&
+    typeof e.result==='string' && e.result.length<=1024 &&
+    typeof e.date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date) &&
+    Number.isSafeInteger(e.revision) && e.revision>=1;
+}
+
 export function isAchievementLedger(value: unknown): value is AchievementLedger {
   if (!value || typeof value !== 'object') return false;
   const ledger = value as Partial<AchievementLedger>;
+  if (ledger.excludedCompetitions!==undefined && (!Array.isArray(ledger.excludedCompetitions) ||
+    !ledger.excludedCompetitions.every(id=>typeof id==='string' && id.length<=512))) return false;
   if (!identity(ledger.epoch) || !Array.isArray(ledger.grants) || ledger.grants.length > 10_000) return false;
   if (ledger.publications !== undefined) {
     if (!Array.isArray(ledger.publications) || ledger.publications.length > 10_000) return false;
@@ -66,6 +77,11 @@ export function isAchievementLedger(value: unknown): value is AchievementLedger 
   for (const grant of ledger.grants) {
     if (!grant || typeof grant.id !== 'string' || !/^[A-Z]+\d{2}$/.test(grant.id) || !identity(grant.scope) ||
       typeof grant.earnedAt !== 'string' || !Number.isFinite(Date.parse(grant.earnedAt)) ||
+      (grant.competitionEvidence!==undefined && (!grant.id.startsWith('CUP') || !validEvidence(grant.competitionEvidence))) ||
+      (grant.competitionChanges!==undefined && (!grant.id.startsWith('CUP') || !Array.isArray(grant.competitionChanges) ||
+        !grant.competitionChanges.every(c=>c && validEvidence(c.evidence) && typeof c.source==='string' && c.source.length<=200 &&
+          typeof c.valid==='boolean' && typeof c.at==='string' && Number.isFinite(Date.parse(c.at))))) ||
+      (grant.competitionSource!==undefined && (!grant.id.startsWith('CUP') || typeof grant.competitionSource!=='string' || grant.competitionSource.length>200)) ||
       (grant.valid !== undefined && typeof grant.valid !== 'boolean') ||
       (grant.nativeSnapshot !== undefined && grant.nativeSnapshot !== true) ||
       (grant.notifiedAt !== undefined && (typeof grant.notifiedAt !== 'string' || !Number.isFinite(Date.parse(grant.notifiedAt)))) ||

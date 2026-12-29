@@ -5,6 +5,7 @@ import { currentSeries, findSeries, roundShots } from './practice.ts';
 import { StagePicker } from './StagePicker.tsx';
 import type { Practice } from './practice.ts';
 import type { DiaryEntry } from './persistence.ts';
+import { stagesForEntry } from './tournament-stages.ts';
 import { tournamentLinks, tournamentTitle } from './tournaments.ts';
 import type { Tournament } from './tournaments.ts';
 import { getTargetProfile, summarize } from './target.ts';
@@ -270,7 +271,7 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
           onClick={() => { setMenuOpen(false); setTrashOpen(true); }}>Удалить тренировку</button>}
       </div>
     </dialog>}
-    {structure !== null && current && <StagePicker key={structure} kind={structure === 'rounds' ? 'round' : 'series'}
+    {structure !== null && current && <StagePicker key={structure} tournamentName={tournamentName} stages={stagesForEntry(tournament?.start.stages??[],entryId)} kind={structure === 'rounds' ? 'round' : 'series'}
       practice={practice} roundId={structure === 'rounds' ? current.round.id : structure} seriesId={-1} keepOneShot={practice.savedAt !== null}
       onClose={() => setStructure(structure === 'rounds' ? null : 'rounds')}
       onChoose={id => {

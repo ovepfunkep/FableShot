@@ -113,8 +113,7 @@ html[data-theme-appearance="dark"] .journal-tab-history-card {
 .journal-tab-conditions { display: flex; gap: 4px 10px; min-width: 0; color: var(--muted); font-size: .75rem; white-space: nowrap; }
 .journal-tab-conditions > span > span { overflow: hidden; text-overflow: ellipsis; }
 .history-rank { padding: 2px 7px; border-radius: 7px; background: var(--raised); color: var(--accent); font-size: .75rem; font-weight: 700; }
-.history-record-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; grid-column: 1 / -1; }
-.history-record-filter > button:last-child { display: inline-flex; align-items: center; gap: 6px; }
+.history-record-filter { display: grid; min-width:0; grid-column: 1 / -1; }
 .history-tools [data-has-filters] { position: relative; }
 .history-tools [data-has-filters]::after { position: absolute; inset: 5px 5px auto auto; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); content: ''; }
 

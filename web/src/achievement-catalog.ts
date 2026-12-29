@@ -1,3 +1,4 @@
+import { tournamentAwards } from './tournament-awards.ts';
 import { RANK_LABELS, STAGE_RANK_FORMATS, STAGE_RANK_LABELS } from './sport-ranks.ts';
 
 export const ACHIEVEMENT_RARITY_ORDER = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic', 'Mystery'] as const;
@@ -618,6 +619,7 @@ export const ACHIEVEMENT_CATALOG: readonly AchievementDefinition[] = [
     description: 'Завершите групповую тренировку с подтверждённым улучшением от +5% по PG1. Нужны готовая база, от 12 стрел и ещё один стрелок на сопоставимом срезе.',
     family: 'room.progress', rarity: 'Rare', target: 5, priority: 1, categorySpecific: true, performanceFormat: false },
   ...STAGE_RANK_RULES,
+  ...tournamentAwards,
 ];
 
 const definitionsById = new Map(ACHIEVEMENT_CATALOG.map(rule => [rule.id, rule]));

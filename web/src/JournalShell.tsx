@@ -15,7 +15,7 @@ import type { DiaryNote } from './diary-notes.ts';
 import { homeInsight } from './home-insight.ts';
 import { BottomSheet } from './BottomSheet.tsx';
 import { ImportantNoteIcon } from './ImportantNoteMarker.tsx';
-import { tournamentLinks, tournamentTitle, upcomingTournament } from './tournaments.ts';
+import { tournamentLinks, tournamentTitle, upcomingEvents, upcomingTournament } from './tournaments.ts';
 import type { Tournament } from './tournaments.ts';
 import './journal-shell.css';
 
@@ -319,7 +319,7 @@ const QuickArena = lazy(() => import('./ArenaScreen.tsx').then(module => ({ defa
 const quickModeKey = 'app.fableshot.home-quick-mode.v1';
 type QuickMode = 'group' | 'arena';
 
-function HomeQuickAction({ onGroup }: { onGroup?: () => void }) {
+function HomeQuickAction({ onTarget,onGroup,entries,onHosted }: { onTarget?:(event:string)=>void; onHosted?:import('./competition-history.ts').OnHosted; entries:readonly DiaryEntry[]; onGroup?: () => void }) {
   const { preferences } = useTrainingPreferences();
   const [stored, setStored] = useState<QuickMode>(() => {
     try { return localStorage.getItem(quickModeKey) === 'arena' ? 'arena' : 'group'; }
@@ -393,12 +393,15 @@ function HomeQuickAction({ onGroup }: { onGroup?: () => void }) {
         </button>)}
       </div>
     </BottomSheet>}
-    {arena && <Suspense fallback={null}><QuickArena close={() => setArena(false)} /></Suspense>}
+    {arena && <Suspense fallback={null}><QuickArena onTarget={onTarget} onHosted={onHosted} entries={entries} close={() => setArena(false)} /></Suspense>}
   </>;
 }
 
-export function JournalHome({ active, paused, recent, notes, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onEquipment,
+export function JournalHome({ active, paused, onTarget,onHosted, roomEntries, recent, notes, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onEquipment,
   tournaments, activeId, onTournament, onProgress }: {
+  onTarget?:(event:string)=>void;
+  onHosted?:import('./competition-history.ts').OnHosted;
+  roomEntries?:readonly DiaryEntry[];
   active: boolean;
   paused?: boolean;
   recent: readonly DiaryEntry[];
@@ -424,7 +427,10 @@ export function JournalHome({ active, paused, recent, notes, conditions, needsEq
     document.addEventListener('visibilitychange', refresh);
     return () => { window.clearInterval(interval); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, []);
-  const tournament = upcomingTournament(tournaments, today, activeId);
+  const upcoming = upcomingEvents(tournaments, today, activeId);
+  const tournament = upcoming[0];
+  const currentEvents=upcoming.filter(t=>!t.days);
+  const [chooseEvent,setChooseEvent]=useState(false);
 
   return <div className="journal-home" data-testid="home-screen" data-has-tournament={!!tournament}>
     <section className="journal-home-hero" data-active={active} data-testid="home-hero">
@@ -438,15 +444,20 @@ export function JournalHome({ active, paused, recent, notes, conditions, needsEq
         <button type="button" className="primary journal-home-primary" data-testid="home-start-training" onClick={needsEquipment ? onConditions : onStart}>
           {active ? 'Продолжить тренировку' : needsEquipment ? 'Выбрать снаряжение' : 'Начать'}<JournalGlyph name="start" />
         </button>
-        <HomeQuickAction onGroup={onGroup} />
+        <HomeQuickAction onTarget={onTarget} onHosted={onHosted} entries={roomEntries??recent} onGroup={onGroup} />
       </div>
     </section>
-    {tournament && <button type="button" className="journal-home-card journal-upcoming" onClick={() => onTournament(tournament)}>
+    {tournament && <button type="button" className="journal-home-card journal-upcoming" onClick={() => currentEvents.length>1?setChooseEvent(true):onTournament(tournament)}>
       <Icon name="trophy" />
-      <span><small>Ближайший турнир</small><strong>{tournamentTitle(tournament.item)}</strong></span>
+      <span><small>Ближайший турнир</small><strong>{currentEvents.length>1?'Сегодня · '+currentEvents.length:tournamentTitle(tournament.item)}</strong></span>
       <b>{tournament.days ? <>{tournament.days}<small>{new Intl.PluralRules('ru').select(tournament.days) === 'one' ? 'день' :
-        new Intl.PluralRules('ru').select(tournament.days) === 'few' ? 'дня' : 'дней'}</small></> : tournament.canContinue ? 'Продолжить' : 'Начать'}</b>
+        new Intl.PluralRules('ru').select(tournament.days) === 'few' ? 'дня' : 'дней'}</small></> : currentEvents.length>1?'Выбрать':tournament.canContinue ? 'Продолжить' : 'Начать'}</b>
     </button>}
+    {chooseEvent && <BottomSheet title="Турниры сегодня" onClose={()=>setChooseEvent(false)}>
+      {currentEvents.map(t=><button type="button" className="text-action" key={t.item.id} onClick={()=>{
+        setChooseEvent(false); onTournament(t);
+      }}>{tournamentTitle(t.item)} · {t.canContinue?'Продолжить':'Начать'}</button>)}
+    </BottomSheet>}
     <HomeInsightCard recent={recent} notes={notes} today={today} onOpen={onOpen} onProgress={onProgress} />
     <PracticeTimeline recent={recent} onOpen={onOpen} tournamentIds={new Set(tournamentLinks(tournaments).keys())} />
   </div>;

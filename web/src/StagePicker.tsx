@@ -16,17 +16,19 @@ import './stage-picker.css';
 type PickerKind = 'round' | 'series';
 
 const countPlural = new Intl.PluralRules('ru-RU');
+function count(value: number, one: string, few: string, many: string) {
+  const form = countPlural.select(value);
+  return value + ' ' + (form === 'one' ? one : form === 'few' ? few : many);
+}
 function stageVolume(series: number, arrows: number): string {
-  const count = (value: number, one: string, few: string, many: string) => {
-    const form = countPlural.select(value);
-    return value + ' ' + (form === 'one' ? one : form === 'few' ? few : many);
-  };
   return count(series, 'серия', 'серии', 'серий') + ' · ' + count(arrows, 'стрела', 'стрелы', 'стрел');
 }
 
 type StagePickerProps = {
   kind: PickerKind;
   practice: Practice;
+  stages?:readonly import('./tournament-stages.ts').TournamentStage[];
+  tournamentName?:string;
   roundId: number;
   seriesId: number;
   onChoose: (seriesId: number) => void;
@@ -81,7 +83,7 @@ function stageEntries(kind: PickerKind, practice: Practice, roundId: number, ser
   }));
 }
 
-export function StagePicker({ kind, practice, roundId, seriesId, onChoose, onClose, onNewRound, onDelete, keepOneShot }: StagePickerProps) {
+export function StagePicker({ kind, practice, stages=[], tournamentName, roundId, seriesId, onChoose, onClose, onNewRound, onDelete, keepOneShot }: StagePickerProps) {
   const { preferences } = useTrainingPreferences();
   const titleId = useId();
   const confirmTitleId = useId();
@@ -120,13 +122,22 @@ export function StagePicker({ kind, practice, roundId, seriesId, onChoose, onClo
   }
 
   const confirmEntry = confirmation?.type === 'delete' ? confirmation.entry : null;
+  const removing=new Set(confirmEntry ? isRound
+    ? practice.rounds.find(r=>r.id===confirmEntry.id)?.series.map(s=>s.id)
+    : [confirmEntry.id] : []);
+  const affected=[...stages,...practice.sparrings??[]].flatMap((stage,i)=>{
+    const count=stage.seriesIds.filter(id=>removing.has(id)).length;
+    if(!count)return [];
+    const name=stage.title || (stage.kind==='duel'?'Дуэль':stage.kind==='qualification'?'Квалификация':'Пристрелка');
+    return [[(i+1)+'. '+name,stage.opponent,stage.result].filter(Boolean).join(' · ')];
+  });
   const confirmTitle = confirmEntry
     ? (isRound ? `Удалить раунд ${confirmEntry.number}?` : 'Удалить серию?')
     : 'Начать новый раунд?';
   const confirmDescription = confirmEntry
     ? (isRound
       ? `${stageVolume(confirmEntry.seriesCount, confirmEntry.shots.length)}. Попадания этих серий будут удалены. Тренировка останется.`
-      : `${confirmEntry.shots.length} стрел. Попадания этой серии будут удалены.`)
+      : `${count(confirmEntry.shots.length,'стрела','стрелы','стрел')}. Попадания этой серии будут удалены.`)
     : 'Внесённые попадания останутся в текущем раунде. Пропущенные стрелы и серии не добавятся. Новый раунд начнётся с первой серии.';
 
   return <>
@@ -202,6 +213,10 @@ export function StagePicker({ kind, practice, roundId, seriesId, onChoose, onClo
       <div className="stage-picker-confirm__content">
         <h2 id={confirmTitleId}>{confirmTitle}</h2>
         <p>{confirmDescription}</p>
+        {confirmEntry && (affected.length>0 || tournamentName && !stages.length) && <div role="alert">
+          <strong>{tournamentName || 'Спарринг'} · изменится расчёт по стрелам</strong>
+          {affected.map(label=><p key={label}>{label}</p>)}
+        </div>}
         <div className="stage-picker-confirm__actions">
           <button type="button" autoFocus onClick={() => setConfirmation(null)}>Отмена</button>
           <button type="button" data-testid={confirmEntry ? `confirm-remove-${kind}` : 'confirm-new-round'}

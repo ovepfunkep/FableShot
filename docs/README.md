@@ -10,7 +10,7 @@
 |---|---|---|
 | Vision | `vision/useVisionScan.ts`, `vision/review.ts` | [Сверка Score06](../vision-lab/ports/score06/PARITY.md), C++ в `web/native/android/cam05/` |
 | Галерея и архив | `gallery.ts`, `web-archive.ts`, `native-archive.ts` | [Формат архива](architecture/archive-format.md) |
-| Arena | `arena-club.ts`, `arena-room.ts`, `ArenaScreen.tsx` | [Локальная комната](local-room.md) |
+| Турниры, дуэли и Arena | `tournaments.ts`, `TournamentsScreen.tsx`, `arena-club.ts`, `arena-room.ts`, `ArenaScreen.tsx` | [Итоговый план](design/competition-duels-2026-12-27.md), [локальная комната](local-room.md) |
 | Техника | `technique.ts`, `TechniqueWindow.tsx` | [Памятки](technique.md) |
 
 ## Смена чата

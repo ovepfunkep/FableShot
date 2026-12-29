@@ -1,11 +1,18 @@
+import { validChange, type ProtocolChange } from './protocol.ts';
 import { BOW_CATEGORIES } from './equipment.ts';
 import { isLocalDate } from './import-source.ts';
 import type { Diary } from './persistence.ts';
+import { validStages, withSessions, type TournamentStage } from './tournament-stages.ts';
 
 export const tournamentStatuses = { participated: 'Участвовал', planned: 'Планирую', absent: 'Не стартовал' } as const;
 export type TournamentStatus = keyof typeof tournamentStatuses;
 type BowCategory = typeof BOW_CATEGORIES[number]['value'];
+import {validEditions,type Edition} from './competition-document.ts';
 export type TournamentStart = {
+  editions?:Edition[];
+  stages?: TournamentStage[];
+  imported?: ProtocolChange;
+  medal?: 'gold'|'silver'|'bronze';
   id: string; category: string; bow: BowCategory | null; status: TournamentStatus;
   result: string; place: number | null; participants: number | null; sessionIds: string[];
 };
@@ -101,12 +108,13 @@ export function isTournament(value: unknown): value is Tournament {
       !Array.isArray(item.starts) || item.starts.length < 1 || item.starts.length > 40) return false;
   const startIds = new Set<string>();
   for (const start of item.starts) {
-    if (!start || !id(start.id) || startIds.has(start.id) || !text(start.category, 120) ||
+    if (!start || start.editions!==undefined && !validEditions(start.editions) || start.imported!==undefined && !validChange(start.imported) ||
+        start.medal!==undefined && !['gold','silver','bronze'].includes(start.medal) || !id(start.id) || startIds.has(start.id) || !text(start.category, 120) ||
         start.bow !== null && !bows.has(start.bow) || typeof start.status !== 'string' || !Object.hasOwn(tournamentStatuses, start.status) ||
         !text(start.result, 240) || !place(start.place) || !place(start.participants) ||
         start.place !== null && start.participants !== null && start.place > start.participants ||
         start.status !== 'participated' && (start.place !== null || start.result.length > 0) ||
-        !Array.isArray(start.sessionIds) || !Array.from(start.sessionIds).every(id)) return false;
+        !Array.isArray(start.sessionIds) || !Array.from(start.sessionIds).every(id) || !validStages(start)) return false;
     startIds.add(start.id);
   }
   return true;
@@ -132,6 +140,10 @@ export function isTournamentList(value: unknown, sessions: ReadonlySet<string>):
 export const tournamentTitle = (item: Tournament) => item.title || `Турнир · ${item.from.split('-').reverse().join('.')}`;
 
 export function upcomingTournament(tournaments: readonly Tournament[], today: string, activeId?: string) {
+  return upcomingEvents(tournaments,today,activeId)[0];
+}
+
+export function upcomingEvents(tournaments: readonly Tournament[], today: string, activeId?: string) {
   const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
   return tournaments.flatMap(item => {
     if (item.completed || (item.to ?? item.from) < today) return [];
@@ -139,7 +151,7 @@ export function upcomingTournament(tournaments: readonly Tournament[], today: st
     if (!starts.length) return [];
     return [{ item, starts, days: Math.max(0, day(item.from) - day(today)),
       canContinue: !!activeId && starts.some(start => start.sessionIds.includes(activeId)) }];
-  }).sort((a, b) => a.days - b.days || a.item.from.localeCompare(b.item.from) || a.item.id.localeCompare(b.item.id))[0];
+  }).sort((a, b) => a.days - b.days || a.item.from.localeCompare(b.item.from) || a.item.id.localeCompare(b.item.id));
 }
 
 export function tournamentLinks(tournaments: readonly Tournament[]) {
@@ -158,6 +170,19 @@ export function saveTournament(diary: Diary, item: Tournament): Diary {
   return { ...diary, tournaments };
 }
 
+// Once promoted, a duel belongs to its passport. A late shoot-off must update
+// that same stage without replaying the practice or replacing other changes.
+export function reviseTournamentDuel(diary:Diary, entryId:string, original:TournamentStage, edited:TournamentStage) {
+  const link=tournamentLinks(diary.tournaments??[]).get(entryId);
+  const match=link?.start.stages?.find(s=>s.id===original.id && s.entryId===entryId && s.kind==='duel');
+  if(!link || !match || JSON.stringify(match)!==JSON.stringify(original))
+    throw new Error('Дуэль изменилась. Открой её заново из паспорта.');
+  const {opponent,opponentId,duel,result,decision}=edited;
+  const {tournament,start}=link;
+  return saveTournament(diary,{...tournament,starts:tournament.starts.map(s=>s===start
+    ? {...s,stages:s.stages?.map(m=>m===match?{...m,opponent,opponentId,duel,result,decision}:m)} : s)});
+}
+
 export function linkTournamentSession(diary: Diary, choice: TournamentChoice, id: string): Diary {
   const item = diary.tournaments?.find(tournament => tournament.id === choice.tournamentId && !tournament.completed);
   const start = item?.starts.find(candidate => candidate.id === choice.startId && candidate.status !== 'absent');
@@ -173,7 +198,6 @@ export function finishTournament(diary: Diary, id: string): Diary {
 }
 
 export function unlinkTournamentSession(tournaments: readonly Tournament[], id: string) {
-  return tournaments.map(item => ({ ...item, starts: item.starts.map(start => ({
-    ...start, sessionIds: start.sessionIds.filter(session => session !== id),
-  })) }));
+  return tournaments.map(item => ({ ...item, starts: item.starts.map(start =>
+    withSessions(start, start.sessionIds.filter(session => session !== id))) }));
 }

@@ -77,6 +77,35 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE room_finalizations (room TEXT PRIMARY KEY NOT NULL, time INTEGER NOT NULL)");
     }
 
+    @Override public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        if (!db.isReadOnly()) db.execSQL("CREATE TABLE IF NOT EXISTS contest_messages (" +
+            "room TEXT NOT NULL, entry TEXT NOT NULL, token TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(room,entry,token))");
+    }
+
+    // Only the authenticated device identity is authoritative. Tournament privileges
+    // are checked against the current lineup by the organizer's command reducer.
+    private byte[] contestMessage(String entry, JSONObject end) throws IOException, JSONException {
+        SQLiteDatabase db = getWritableDatabase();
+        String token = end.getString("token");
+        String body = end.getString("body");
+        if (end.length() != 5 || !token.matches("[a-z0-9-]{36}") || body.length() > 900 ||
+                count(db,"SELECT COUNT(*) FROM participants WHERE room=? AND entry=?",roomId,entry) != 1)
+            throw new IOException("Invalid contest message");
+        String[] key = {roomId,entry,token};
+        try (Cursor rows = db.rawQuery("SELECT body FROM contest_messages WHERE room=? AND entry=? AND token=?",key)) {
+            if (rows.moveToFirst()) {
+                if (!body.equals(rows.getString(0))) throw new IOException("Conflicting command");
+            } else {
+                if (finalizedAt > 0 || count(db,"SELECT COUNT(*) FROM contest_messages WHERE room=?",roomId) >= 500 ||
+                        count(db,"SELECT COUNT(*) FROM contest_messages WHERE room=? AND entry=?",roomId,entry) >= 120)
+                    throw new IOException("Contest closed or full");
+                db.execSQL("INSERT INTO contest_messages(room,entry,token,body) VALUES(?,?,?,?)",new Object[]{roomId,entry,token,body});
+            }
+        }
+        return new JSONObject().put("accepted",token).toString().getBytes(StandardCharsets.UTF_8);
+    }
+
     synchronized byte[] receive(byte[] frame) throws IOException {
         if (closed) throw new IOException("Room is closed");
         try {
@@ -103,6 +132,7 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
             if (!roomId.equals(end.getString("roomId")) || !entryId.equals(end.getString("entryId"))) {
                 throw new IOException("Invalid room or entry");
             }
+            if ("contest".equals(end.optString("action"))) return contestMessage(entryId,end);
             if ("finish".equals(end.optString("action"))) {
                 if (end.length() != 4) throw new IOException("Invalid completion fields");
                 Object value = end.get("revisionTotal");
@@ -143,6 +173,15 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
         } catch (JSONException | GeneralSecurityException | IllegalArgumentException | SQLiteException error) {
             throw new IOException("Invalid series operation", error);
         }
+    }
+
+    private String contest;
+    synchronized void setContest(String value) { contest = value; }
+    private String clubBoard;
+    private long boardExpiresAt;
+    synchronized void setClubBoard(String text) {
+        clubBoard = text;
+        boardExpiresAt = android.os.SystemClock.elapsedRealtime() + 20000L;
     }
 
     synchronized JSONObject snapshot() throws JSONException, IOException {
@@ -186,6 +225,15 @@ final class LocalRoomSeriesStore extends SQLiteOpenHelper {
         JSONObject result = new JSONObject().put("roomName", roomName).put("cg3", true).put("pg1", true).put("shotPositions", true).put("tableV2", true)
             .put("trainingCompletion", true)
             .put("series", series).put("participants", participants);
+        if (clubBoard != null && android.os.SystemClock.elapsedRealtime() < boardExpiresAt) result.put("clubBoardV1", clubBoard);
+        JSONArray commands = new JSONArray();
+        try (Cursor rows = getReadableDatabase().rawQuery(
+                "SELECT entry,token,body FROM contest_messages WHERE room=? ORDER BY rowid",new String[]{roomId})) {
+            while (rows.moveToNext()) commands.put(new JSONObject().put("device",rows.getString(0))
+                .put("token",rows.getString(1)).put("body",rows.getString(2)));
+        }
+        result.put("contestV1",commands);
+        if (contest != null && android.os.SystemClock.elapsedRealtime() < boardExpiresAt) result.put("contestDesk",contest);
         if (finalizedAt > 0) result.put("finalizedAt", finalizedAt);
         return result;
     }

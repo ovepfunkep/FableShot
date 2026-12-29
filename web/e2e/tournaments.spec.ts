@@ -68,8 +68,7 @@ test('one tournament holds several starts, links history, and can be removed wit
   await page.getByTestId('nav-history').click();
   const history = page.getByTestId('history-screen');
   const filters = page.getByTestId('history-filter-sheet');
-  await history.getByTestId('history-filters').click();
-  await filters.getByRole('button', { name: 'Турниры', exact: true }).click();
+  await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
   await page.getByRole('button', { name: 'Добавить турнир' }).click();
   const editor = page.getByTestId('tournament-editor');
   await editor.getByLabel('Название', { exact: true }).fill('Кубок клуба');
@@ -123,8 +122,7 @@ test('one tournament holds several starts, links history, and can be removed wit
   await page.reload();
   await page.getByTestId('nav-history').click();
   await expect(training).toHaveClass(/is-tournament/);
-  await history.getByTestId('history-filters').click();
-  await filters.getByRole('button', { name: 'Турниры', exact: true }).click();
+  await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
   await card.getByRole('button', { name: 'Редактировать Кубок клуба' }).click();
   await page.getByTestId('tournament-editor').getByRole('button', { name: 'Удалить турнир', exact: true }).click();
   await page.getByRole('dialog', { name: 'Удалить турнир?' }).getByRole('button', { name: 'Удалить турнир' }).click();
@@ -163,8 +161,7 @@ test('training setup links a start and a completed tournament keeps its protocol
   await page.getByTestId('nav-history').click();
   const history = page.getByTestId('history-screen');
   await expect(history.getByLabel('Турнир · Зимний кубок · 3 место')).toBeVisible();
-  await history.getByTestId('history-filters').click();
-  await page.getByTestId('history-filter-sheet').getByRole('button', { name: 'Турниры', exact: true }).click();
+  await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
   const card = page.getByTestId('tournament-card').filter({ hasText: 'Зимний кубок' });
   await card.getByRole('button', { name: 'Редактировать Зимний кубок' }).click();
   const editor = page.getByTestId('tournament-editor');
@@ -207,8 +204,7 @@ test('training setup links a start and a completed tournament keeps its protocol
   await expect(club).not.toHaveAttribute('data-finish-effect', /./);
   await page.reload();
   await page.getByTestId('nav-history').click();
-  await history.getByTestId('history-filters').click();
-  await page.getByTestId('history-filter-sheet').getByRole('button', { name: 'Турниры', exact: true }).click();
+  await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
   await expect(card).toContainText('Завершён');
   await card.getByText('Вложения · 2', { exact: true }).click();
   await expect(card.getByRole('img', { name: 'protocol.png' })).toBeVisible();

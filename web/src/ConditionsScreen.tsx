@@ -109,14 +109,15 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
   const [trainingTitle, setTrainingTitle] = useState('');
   const tournamentOptions = (tournaments ?? []).filter(item => !item.completed && (!tournamentSetup || item.id === tournamentSetup.tournamentId)).flatMap(item =>
     item.starts.flatMap((start, index) => {
-      if (start.status === 'absent' || (tournamentSetup && start.status !== 'planned')) return [];
+      if (start.status === 'absent' || (tournamentSetup && start.status !== 'planned' && start.id !== tournamentSetup.startId)) return [];
       const choice = { tournamentId: item.id, startId: start.id };
       return [{ key: JSON.stringify(choice), choice, label: `${tournamentTitle(item)} · ${start.category || `Старт ${index + 1}`}` }];
     }));
   const tournamentChoice = tournamentOptions.find(option => option.key === tournamentKey)?.choice;
   const hasNumberedSet = equipment?.arrows.numberedCount !== undefined;
-  const [roundUnit, setRoundUnit] = useState(rule.unit);
-  const [roundLimit, setRoundLimit] = useState(String(rule.limit ?? 30));
+  const regularRound=useRef({unit:rule.unit,limit:String(rule.limit??30)});
+  const [roundUnit, setRoundUnit] = useState(tournamentSetup ? 'arrows' as const : rule.unit);
+  const [roundLimit, setRoundLimit] = useState(String(tournamentSetup ? 30 : rule.limit ?? 30));
   const [sheet, setSheet] = useState<'target' | 'equipment' | 'round' | 'presets' | 'preset' | 'guide' | null>(null);
   const [editEquipment, setEditEquipment] = useState(false);
   const [presetState, setPresetState] = useState(readPresets);
@@ -293,7 +294,16 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
           </section>}
           {tournamentOptions.length > 0 && <section className="conditions-advanced-group" aria-labelledby="conditions-tournament-title">
             <h2 id="conditions-tournament-title">Турнир</h2>
-            <ChoicePicker label="Турнирный старт" value={tournamentKey} onChange={setTournamentKey} placeholder="Выбрать старт"
+            <ChoicePicker label="Турнирный старт" value={tournamentKey} onChange={key => {
+              setTournamentKey(key);
+              if (!editableRule) return;
+              if (key && !tournamentKey) {
+                regularRound.current={unit:roundUnit,limit:roundLimit};
+                setRoundUnit('arrows'); setRoundLimit('30');
+              } else if (!key && tournamentKey) {
+                setRoundUnit(regularRound.current.unit); setRoundLimit(regularRound.current.limit);
+              }
+            }} placeholder="Выбрать старт"
               options={[...(!tournamentSetup ? [{ value: '', label: 'Обычная тренировка' }] : []),
                 ...tournamentOptions.map(option => ({ value: option.key, label: option.label }))]} />
           </section>}

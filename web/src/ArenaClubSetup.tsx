@@ -19,13 +19,15 @@ function MapEditor({value,change}:{value:Mapping;change:(m:Mapping)=>void}) {
   })}</div>;
 }
 
-export function ClubSetup({create,current}:{create:(name:string,rules:Rules)=>void;current?:Club}) {
-  const [name,setName] = useState(current?.name ?? '');
+export function ClubSetup({create,current,draft}:{create:(name:string,rules:Rules)=>void;current?:Club;
+  draft?:{name:string;setName:(s:string)=>void;visible:boolean}}) {
   const [rules,setRules] = useState(current?.rules ?? defaultRules);
+  if(draft && !draft.visible) return null;
+  const name=current?.name??draft?.name??'';
   function patch(change:Partial<Rules>) { setRules({...rules,...change}); }
   return <form className="tournament-form arena-setup" onSubmit={e => { e.preventDefault(); create(name.trim(),rules); }}>
     <section className="arena-form-section">
-      <label>Название турнира<input required readOnly={!!current} placeholder="Например, Кубок клуба" maxLength={80} value={name} onChange={e => setName(e.target.value)}/></label>
+      <label>Название турнира<input required readOnly={!!current} placeholder="Например, Кубок клуба" maxLength={80} value={name} onChange={e => draft?.setName(e.target.value)}/></label>
       <div className="arena-form-fields">
         <label>Участники<select disabled={!!current?.people.length} value={rules.size} onChange={e => patch({size:Number(e.target.value)})}>
           <option value="1">Личный зачёт</option><option value="2">Команды · 2</option><option value="3">Команды · 3</option></select></label>
@@ -61,6 +63,8 @@ export function ClubSetup({create,current}:{create:(name:string,rules:Rules)=>vo
       {bows.map(bow => <details className="arena-score-map" key={bow}><summary data-testid={'arena-score-map-'+bow}>Турнирные очки · {bowCategoryName(bow)}</summary>
         {bow === 'compound' && <button className="arena-action" type="button" onClick={() => patch({maps:{...rules.maps,compound:compoundExample}})}>
           Клубный пример · вне жёлтого 0, 9 → 9, 10 → 9, X → 10</button>}
+        <Quantity label={'Коэффициент, % · '+bowCategoryName(bow)} max={1000} value={rules.coefficients?.[bow]??100}
+          change={value=>patch({coefficients:{...rules.coefficients,[bow]:value}})}/>
         <MapEditor value={rules.maps[bow]} change={m => patch({maps:{...rules.maps,[bow]:m}})}/>
         <button className="arena-add" type="button" onClick={() => patch({maps:{...rules.maps,[bow]:identity}})}>Вернуть обычные очки</button>
       </details>)}
@@ -115,6 +119,8 @@ export function ClubRoster({club,send}:{club:Club;send:Dispatch}) {
       if (await send({type:'athlete',...(pendingTeam && {pendingTeam:true as const}),person:{...p,name:p.name.trim(),team:pendingTeam ? '' : p.team.trim(),shield:autoShield ? '' : p.shield.trim(),face:autoShield ? '' : p.face.trim()}}))
         set({...blank(),team:p.team,shield:p.shield,bow:p.bow});
     }}>
+      <label>Личный коэффициент, %<input type="number" min={1} max={1000} placeholder={String(club.rules.coefficients?.[p.bow]??100)} value={p.coefficient ?? ''}
+        onChange={e=>patch({coefficient:e.target.value?Number(e.target.value):undefined})}/></label>
       <label>Имя участника<input required maxLength={80} value={p.name} onChange={e => patch({name:e.target.value})}/></label>
       <div className="arena-form-fields"><label>Тип лука<select value={p.bow} onChange={e => patch({bow:e.target.value as Athlete['bow']})}>
         {bows.map(b => <option key={b} value={b}>{bowCategoryName(b)}</option>)}</select></label>
