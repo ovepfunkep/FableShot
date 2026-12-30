@@ -52,11 +52,69 @@ def _dark_rim(light, along, across):
     return None
 
 
+def _partial_cap(light, across):
+    """Distinguish a shadow beyond a rim from paper covering one side."""
+    if np.min(light[88:113, [0, 6]]) < 125:
+        return None
+    tip = light[:, 1:6].astype(float)
+    # A paper flap can hide the middle while one flank still continues.
+    # Use only the first 2.5 radii, allowing a full radius for the end.
+    if np.max(tip[88:105]) < 55:
+        for side in (tip, tip[:, ::-1]):
+            if (np.max(side[104:117, 0]) < 32 and np.min(side[108:117, 2:]) > 120 and
+                    np.median(side[108:117, 1]) < 40):
+                return 1.5
+    # An axial shadow fades slowly behind a lit shaft. Locate the dark
+    # rim across the shaft instead of following that shadow down the paper.
+    if (np.min(np.median(tip[80:87], axis=0)) < 50 or np.min(tip[112:]) < 130 or
+            np.median(tip[102:106, 2]) > 110 or
+            np.max(tip[102:106, [0, 4]].mean(axis=0)) < 150):
+        return None
+    rim = tip[91:101]
+    if np.max(rim.min(axis=0)) > 40:
+        return None
+    shifts = (rim.argmin(axis=0)-5)/8 - np.sqrt(1-across[1:-1]**2)
+    if np.ptp(shifts) < .6 and -1.25 < np.median(shifts) < -.5:
+        return np.median(shifts)
+    return None
+
+
+def _exposed_backing(image, trace, unit):
+    """A weak fit can continue across a large tear to a distant scrap of paper."""
+    length = min(90, int(math.dist(trace.origin, trace.tip)/unit))
+    if length < 44:
+        return None
+    axis = trace.axis
+    line = trace.tip - np.arange(length+1)[:, None]*unit*axis
+    grid = line[:, None] + np.array([-.27, 0, .27])[:, None]*trace.width*(axis[::-1]*[1, -1])
+    if np.any(grid < 0) or np.any(grid >= image.shape[1::-1]):
+        return None
+    light = cv.remap(image, grid.astype('f'), None, cv.INTER_LINEAR).max(axis=2).astype(float)
+    # Follow 24 mm of uninterrupted material up to a dark rim. Require
+    # ragged texture *inside* the core, not a smooth change of ink.
+    peak = light.max(axis=1)
+    spread = np.ptp(light, axis=1)
+    for k in range(length-25, 10, -1):
+        if peak[k-2:k].max() < 80 and spread[k-2:k].max() < 35:
+            continue
+        if (light[k:k+6].mean() <= 18 and peak[k:k+24].max() <= 72 and
+                np.sum(abs(np.diff(light[k:k+24, 1])) > 20) <= 1 and
+                np.sum(spread[k-10:k] > 30) >= 4 and np.sum(peak[k-10:k] > 50) >= 5 and
+                np.median(abs(np.diff(light[k-11:k], axis=0)).sum(axis=0)) > 160):
+            # Centre the transition between the last smooth sample and
+            # the first textured one, whichever of the two fired.
+            step = .5 if peak[k-1] >= 80 or spread[k-1] >= 35 else 1.5
+            return line[k]+(step*unit-trace.width)*axis
+    return None
+
+
 def refined_contact(image, trace, unit):
     """Return a corrected centre only when a second endpoint is visible."""
-    if (trace.uncertain or not trace.support or not 2 <= trace.width/unit <= 5 or
+    if (not trace.support or not 2 <= trace.width/unit <= 5 or
             math.dist(trace.origin, trace.tip) < 12*trace.width):
         return None
+    if trace.uncertain:
+        return _exposed_backing(image, trace, unit)
     along = np.arange(-96, 25)/8
     across = np.array([-1.9, -.6, -.3, 0, .3, .6, 1.9])
     normal = trace.axis[::-1]*[1, -1]
@@ -80,6 +138,8 @@ def refined_contact(image, trace, unit):
         if k >= 72 and np.median(light[k:k+8, [0, 6]].min(axis=1)) < 60:
             return trace.tip + along[k]*trace.width*trace.axis
     shift = _torn_end(light, along)
+    if shift is None:
+        shift = _partial_cap(light, across)
     if shift is None:
         shift = _dark_rim(light, along, across)
     if shift is not None:

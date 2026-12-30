@@ -115,6 +115,33 @@ console.log(JSON.stringify(checks));
             self.assertIsNone(register_reduced(photo, 220-outer))
             self.assertIsNone(register_reduced(sheet(200), outer))
 
+    def test_nearest_full_face_does_not_depend_on_which_one_has_arrows(self):
+        blank, occupied = sheet(200, arrows=False), sheet(200)
+        padding = np.full_like(blank[:, :240], 240)
+        for left, right, count in [(blank, occupied, 1), (occupied, blank, 0)]:
+            frame = np.hstack((left, right, padding))
+            found = recognize(frame, None, shafts_only=True, inspect_shafts=True,
+                              target=target('wa-indoor-full-x-v1'))
+            h = np.asarray(found['H']).reshape(3, 3)
+            self.assertLess(np.linalg.norm((h @ [1350, 450, 1])[:2]), .01)
+            self.assertEqual(len(found['proposals']), count)
+
+    def test_nearest_column_keeps_all_three_spots(self):
+        column = sheet(100, vertical=True, arrows=False)
+        frame = np.hstack((column, column, np.full_like(column[:, :240], 240)))
+        strip = register_reduced(frame, 100, True)
+        self.assertEqual(len(strip), 3)
+        for i, h in enumerate(strip):
+            self.assertLess(np.linalg.norm((h @ [720, 240+480*i, 1])[:2]), .01)
+        self.assertIsNone(register_reduced(np.hstack((column, column)), 100, True))
+
+    def test_nearest_single_reduced_face(self):
+        for rim in (100, 120):
+            image = sheet(rim, arrows=False)
+            frame = np.hstack((image, image[:, :700]))
+            h, = register_reduced(frame, rim)
+            self.assertLess(np.linalg.norm((h @ [450, 450, 1])[:2]), .01)
+
     def test_real_mm_and_spot_identity_even_in_cached_results(self):
         spec = target('wa-indoor-triple-inner-v1', 600)
         shots = [dict(point=dict(x=.1, y=0), spot=0), dict(point=dict(x=.1, y=0))]

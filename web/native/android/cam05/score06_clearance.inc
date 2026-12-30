@@ -63,6 +63,119 @@ struct Scan {
         return std::make_pair(median(sides), int(sides.size()));
     }
 
+    std::optional<double> outerInk(double line) const {
+        int j = cvRound(line);
+        Values widths;
+        for (int i = 0; i < 40; ++i) {
+            int middle = light(i, j);
+            if (std::min(light(i, j - 5), light(i, j + 5)) - middle <= 12) continue;
+            double half = (middle + light(i, j + 5)) * .5;
+            widths.push_back(light(i, j + 1) >= half ? .125 : light(i, j + 2) >= half ? .375 : .5);
+        }
+        if (widths.size() < 12) return {};
+        return (j - 32) * .25 + median(widths);
+    }
+
+    // Measure the first intact four millimetres of the gold/red divider
+    // on each side. Distant arcs can lie on a different fold.
+    std::optional<double> goldEdge() const {
+        struct Arc {
+            Points points;
+            Values heights, outside[3];
+            bool valid() const {
+                if (heights.size() < 7 || points.front().x > 6) return false;
+                auto bounds = std::minmax_element(heights.begin(), heights.end());
+                return *bounds.second - *bounds.first <= 1;
+            }
+        } arcs[2];
+        Image hsv;
+        cv::cvtColor(pixels, hsv, cv::COLOR_BGR2HSV);
+        Values support[2];
+        for (int side : {0, 1}) {
+            auto &arc = arcs[side];
+            for (int k = 0; k < 23; ++k) {
+                int i = k < 3 ? 45 + side * 3 + k : side * 20 + k - 3;
+                int j = peak(i, 12, 52);
+                if (j < 0 || light(i, j - 5) < 100 || light(i, j + 5) < 100 ||
+                    !ink(hsv(i, j - 5), 0) || !ink(hsv(i, j + 5), 1)) continue;
+                double x = 3 + k * .5, y = (j - 32) * .25;
+                support[side].push_back(y);
+                if (!arc.points.empty() && x > arc.points.front().x + 4) continue;
+                arc.points.emplace_back(x, y);
+                arc.heights.push_back(y);
+                arc.outside[0].push_back(light(i, j + 1));
+                arc.outside[1].push_back(light(i, j + 2));
+                arc.outside[2].push_back(light(i, j + 5));
+            }
+        }
+        if (arcs[0].valid() && arcs[1].valid()) {
+            double a = median(arcs[0].heights), b = median(arcs[1].heights);
+            if (std::abs(a - b) <= 2) return (a + b) * .5;
+            return {};
+        }
+        int side = arcs[0].valid() ? 0 : 1;
+        auto &arc = arcs[side];
+        if (!arc.valid()) return {};
+        auto fitLine = fit(arc.points);
+        Values residual;
+        for (auto p : arc.points) residual.push_back(p.y - fitLine.at(p.x));
+        if (std::abs(fitLine.slope) > .15 || deviation(residual, 0, int(residual.size())) > .2) return {};
+        double level = median(arc.heights);
+        if (std::abs(level) >= 1)
+            for (double y : support[1 - side])
+                if (std::abs(y - level) <= 1) return std::clamp(fitLine.intercept, -4., 4.);
+        if (level > 0 && arc.points.size() == 9 && arc.points.front().x <= 4 &&
+            high(arc.heights, 0, 9) - low(arc.heights, 0, 9) <= .5) {
+            double paper = median(arc.outside[2]);
+            if (paper - median(arc.outside[0]) > 55 && paper - median(arc.outside[1]) >= 25)
+                return level + .5;
+        }
+        return {};
+    }
+
+    // Recheck the primary choice only. Both grades must remain available.
+    void measuredBoundary(Hit &hit, double margin, int centre, double line, int sides,
+                          Point direction) const {
+        double d = cv::norm(hit.mm), edge = d - radius - margin;
+        double delta = edge - hit.ringOffset;
+        Values core, gaps, widths;
+        int sharp = 256;
+        for (int i = 40; i < 45; ++i) {
+            for (int j = centre - 4; j <= centre + 4; ++j) core.push_back(light(i, j));
+            int j = centre;
+            while (j >= 0 && light(i, j) <= 105) --j;
+            gaps.push_back((j + .5 - line) * .25);
+            widths.push_back((centre - j - .5) * .25);
+            sharp = std::min(sharp, light(i, std::max(0, j - 3)) - light(i, j + 3));
+        }
+        if (median(core) > 75) return;
+        double lo = low(gaps, 0, 5), hi = high(gaps, 0, 5), gap = median(gaps);
+        bool fine = radius % 40 != 0;
+        if (fine && delta > 0 && sides && line >= 34 &&
+            ((sharp > 60 && hi <= .5 && hi - lo <= 1.25) || (sides == 2 && gap < -1))) {
+            auto ink = outerInk(line);
+            if (ink && edge <= *ink && *ink <= std::min(4., edge + hit.tolerance)) {
+                hit.ringOffset = *ink;
+                return;
+            }
+        }
+        if (hi - lo > 1 || sharp <= 70) return;
+        double limit = 2;
+        if (delta > 0) {
+            double cosine = direction.dot(hit.mm) / std::max(1e-8, d * cv::norm(direction));
+            // A slanted end can meet a thin line at its leading corner.
+            if (fine && sides && cosine >= -.7 && cosine <= -.25 && sharp > 85 && hi <= .25 && gap <= -.25)
+                limit = margin + .5;
+            else if (std::abs(cosine) > .5 || (!sides && (!fine || std::abs(edge) >= 1)) ||
+                     median(widths) < margin - .5 || median(widths) > margin + 2 || gap > -.375 || hi > 0)
+                return;
+        } else if (sides != 2 || lo < .375 || low(widths, 0, 5) < 1.25 || sharp <= 90) return;
+        double boundary = (line - 32) * .25, shift = gap + boundary - edge;
+        if (std::abs(shift) > limit || std::abs(boundary) > 4 || std::abs(gap) >= hit.tolerance) return;
+        hit.mm *= 1 + shift / d;
+        hit.ringOffset = boundary;
+    }
+
     bool gap(double line, double edge, int centre) const {
         Values visible, core;
         for (int i = 40; i < 45; ++i) {
@@ -138,22 +251,26 @@ struct Scan {
     }
 };
 
-void verify(const Image &im, const Matrix &inv, double unit, Face face, Hit &hit) {
+void verify(const Image &im, const Matrix &inv, const Matrix &h, double unit, Face face,
+            Hit &hit, const Trace *trace) {
     const double d = cv::norm(hit.mm), edge = d - face.margin, margin = face.margin;
     const int radius = 20 * cvRound((edge - hit.ringOffset) / 20);
     const double delta = edge - hit.ringOffset - radius;
     if (margin < 2.5 || margin > 4 || unit * margin < 3.5 || radius < 20 || radius >= face.outer ||
-        radius == 140 || std::abs(delta) > hit.tolerance || std::abs(delta) >= 5 || hit.tolerance > 5)
-        return;
-    if (delta > 0) {
-        if (radius == 120 || delta <= .25 || (hit.uncertain && unit < 3)) return;
-    } else if (hit.uncertain || radius == 160 || delta > -1) return;
+        radius == 140 || std::abs(delta) > hit.tolerance) return;
+    bool measure = face.outer == 200 && radius <= 120 && unit * margin >= 4 &&
+                   std::abs(delta) < hit.tolerance && hit.tolerance >= 2 && std::abs(edge - radius) <= 5;
+    bool certify = std::abs(delta) < 5 && hit.tolerance <= 5 &&
+                   (delta > 0 ? radius != 120 && delta > .25 && (!hit.uncertain || unit >= 3)
+                              : !hit.uncertain && radius != 160 && delta <= -1);
+    if (!certify && !measure) return;
     int centre = cvRound(32 + 4 * (d - radius));
     if (centre < 8 || centre >= 89 - cvRound(4 * margin)) return;
     double angle = std::atan2(hit.mm.y, hit.mm.x);
-    Strip grid(45, 89);
+    Strip grid(measure && radius == 40 ? 51 : 45, 89);
     for (int i = 0; i < grid.rows; ++i) {
         double arc = i < 40 ? (i < 20 ? -1 : 1) * (4.5 + .5 * (i % 20)) : .5 * (i - 42);
+        if (i >= 45) arc = (i < 48 ? -1 : 1) * (3 + .5 * (i % 3));
         double a = angle + arc / radius;
         Point ray(std::cos(a), std::sin(a));
         for (int j = 0; j < grid.cols; ++j) {
@@ -164,11 +281,23 @@ void verify(const Image &im, const Matrix &inv, double unit, Face face, Hit &hit
     }
     Scan scan{{}, radius};
     cv::remap(im, scan.pixels, grid, {}, cv::INTER_LINEAR);
-    auto evidence = scan.line();
-    if (!evidence) return;
-    auto [line, sides] = *evidence;
-    if (delta > 0) {
-        if (scan.gap(line, edge - radius, centre)) hit.tolerance = .25;
-    } else if (scan.overlap(line, sides, centre, margin)) hit.tolerance = 1;
+    auto [line, sides] = scan.line().value_or(std::make_pair(32., 0));
+    if (certify && sides && delta > 0 && scan.gap(line, edge - radius, centre))
+        hit.tolerance = .25;
+    else if (certify && sides && delta <= 0 && scan.overlap(line, sides, centre, margin))
+        hit.tolerance = 1;
+    else if (measure) {
+        if (radius == 40) {
+            auto gold = scan.goldEdge();
+            if (gold && std::abs(*gold) <= 4 && std::abs(edge - radius - *gold) < hit.tolerance &&
+                ((edge - radius <= *gold) != (delta <= 0))) {
+                hit.ringOffset = *gold;
+                return;
+            }
+        }
+        if (trace && distance(project(inv, hit.mm / 200), trace->tip) <= .5)
+            scan.measuredBoundary(hit, margin, centre, line, sides,
+                                  paper(h, trace->tip + unit * trace->axis) - hit.mm);
+    }
 }
 } // namespace clearance

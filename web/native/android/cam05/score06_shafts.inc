@@ -168,18 +168,20 @@ Line fit(const Points &samples) {
 
 // Reflection along a dark shaft can disappear into a tear before the
 // transition to lit paper. In that case stop at the fade.
-double contact(const std::vector<double> &c, int k, double r, bool &uncertain) {
-    if (c[k] < 4) {
+// Compare five-pixel sums directly. A difference of exactly 15 between
+// two averages can round across the strict fade threshold.
+double contact(const std::vector<int> &c, int k, double r, bool &uncertain) {
+    if (c[k] < 5 * 4) {
         int start = k;
-        while (start && c[start - 1] < 4) --start;
+        while (start && c[start - 1] < 5 * 4) --start;
         if (start && k - start >= r && 2 * (k - start) <= 5 * r) {
             double sum = 0;
             for (int i = std::max(0, start - 20); i < start; ++i) sum += c[i];
-            if (sum > 12 * std::min(start, 20)) { uncertain = true; return 2 * start; }
+            if (sum > 5 * 12 * std::min(start, 20)) { uncertain = true; return 2 * start; }
         }
     }
     for (int i = std::max(0, k - 19); i + 5 <= k; ++i)
-        if (c[i + 5] - c[i] < -15 && c[i + 5] < std::min(20., .5 * c[i])) return 2 * (i + 5);
+        if (c[i + 5] - c[i] < -5 * 15 && 2 * c[i + 5] < std::min(10 * 20, c[i])) return 2 * (i + 5);
     return c[k + 3] < c[k] ? 2 * k : 2 * (k + 2) - 1.15 * r;
 }
 
@@ -192,7 +194,7 @@ std::optional<Trace> darkTrace(const Mask &light, Point origin, Point axis, int 
     }
     Mask strip;
     cv::remap(light, strip, map, {}, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-    std::vector<double> centre(map.rows);
+    std::vector<int> centre(map.rows);
     for (int i = 0; i < map.rows; ++i)
         for (int j = 33; j <= 37; ++j) centre[i] += strip(i,j);
     int k = 16;
@@ -203,9 +205,8 @@ std::optional<Trace> darkTrace(const Mask &light, Point origin, Point axis, int 
     int end = k + 2;
     if (k + 3 >= map.rows || end < 60) return {};
     double sum = 0;
-    for (auto &v : centre) v /= 5;
     for (int i = 6; i < k; ++i) sum += centre[i];
-    if (sum > 70 * (k - 6)) return {};
+    if (sum > 5 * 70 * (k - 6)) return {};
     struct Edge { int radius = 0, rise = -256; };
     std::vector<std::array<Edge,2>> edges(end + 1);
     Points good, pairs;
@@ -219,7 +220,7 @@ std::optional<Trace> darkTrace(const Mask &light, Point origin, Point axis, int 
                 if (rise > e.rise) e = {r, rise};
             }
         }
-        if (i < end && std::abs(a.radius - b.radius) <= 4 && a.rise > 15 && b.rise > 15 && centre[i] < 85)
+        if (i < end && std::abs(a.radius - b.radius) <= 4 && a.rise > 15 && b.rise > 15 && centre[i] < 5 * 85)
             good.emplace_back(i, .5 * (a.radius + b.radius));
     }
     if (good.size() < 28) return {};

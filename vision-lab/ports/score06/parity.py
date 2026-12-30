@@ -166,10 +166,10 @@ def report(jni=False):
 
 def synthetic(probe):
     import runpy
-    from test_shaft_marks import MIXED, SHAFTS, inside_frame, picture
+    from test_shaft_marks import MIXED, SHAFTS as example_shafts, inside_frame, picture
     arc = None if SHAFTS else load(BIN / 'visibility.dll')
     cases = list(runpy.run_path(str(REF / 'compare-mobile.py'))['cases']())
-    cases.extend([('torn-no-shafts', picture()), ('torn-mixed', picture(SHAFTS, colours=MIXED)),
+    cases.extend([('torn-no-shafts', picture()), ('torn-mixed', picture(example_shafts, colours=MIXED)),
                   ('torn-internal', picture(inside_frame(8), colours=MIXED, dark_rim=True))])
     if SHAFTS:
         from test_shaft_guides import small_face
@@ -183,9 +183,18 @@ def synthetic(probe):
             for image in (fan, highlights):
                 cv.circle(image, start, 5, (255, 255, 255), -1)
         cases.extend([('across-black', crossing), ('nock-fan', fan), ('highlights-only', highlights)])
+        from test_target_profile import sheet as face
+        empty, occupied = face(200, arrows=False), face(200)
+        padding = np.full_like(empty[:, :240], 240)
+        cases.extend([('nearest-empty', np.hstack((occupied, empty, padding))),
+                      ('nearest-occupied', np.hstack((empty, occupied, padding))),
+                      ('equidistant', np.hstack((empty, occupied)))])
     for name, image in cases:
         expected = reference(image, arc)
-        counts = {'across-black': 1, 'nock-fan': 4, 'highlights-only': 0}
+        counts = {'across-black': 1, 'nock-fan': 4, 'highlights-only': 0,
+                  'nearest-empty': 0, 'nearest-occupied': 1, 'equidistant': 0}
+        if name == 'equidistant':
+            assert expected['status'] == 'registration_failed'
         if name in counts:
             assert len(expected['proposals']) == counts[name], name
         if name in ('torn-mixed', 'torn-internal'):

@@ -354,6 +354,11 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
     int attempts = 0;
     bool compact = true;
     std::string path = !reduced ? "rings" : face.vertical ? "triple" : face.outer == 120 ? "six" : "spot";
+    if (standalone && !reduced && h && cv::norm(project(*h, {width * .5, height * .5})) > .6) {
+        auto selected = registerRings(balanced, true, cancelled, true, 200, nullptr, false, &*h);
+        if (!selected || *selected != *h) path = "outer_rings";
+        h = selected;
+    }
     if (!reduced && !h) {
         path = "outer_rings";
         h = registerRings(balanced, true, cancelled, standalone);
@@ -369,7 +374,7 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
         h = shaftFrame;
         // Retry only the selected layout. A different sheet needs confirmation
         // in training settings, even when its rings can be fitted visually.
-        if (!h && !reduced) h = registerRings(balanced,true,cancelled,false,200,nullptr,true);
+        if (!h && !reduced) h = registerRings(balanced,true,cancelled,true,200,nullptr,true);
         if (h && !reduced) h = refineProjection(balanced, *h, cancelled);
         if (!strip.empty()) {
             for (int i = 0; i < 3; ++i) {
@@ -380,21 +385,6 @@ std::string analyze(const std::uint8_t* bgr, int width, int height, int stride,
             }
         } else if (h) {
             result.proposals = shafts::detect(balanced, *h, cancelled, true, face);
-            // A clipped, empty neighbour can have more intact yellow than
-            // the sheet under the reticle. Never replace measured contacts.
-            if (!reduced && result.proposals.empty() && !ringVisible(balanced, *h, .2) &&
-                cv::norm(project(*h, {width * .5, height * .5})) > 1) {
-                auto candidate = registerRings(balanced, true, cancelled, false, 200, nullptr, false, true);
-                if (candidate) {
-                    candidate = refineProjection(balanced, *candidate, cancelled);
-                    auto hits = shafts::detect(balanced, *candidate, cancelled, true, face);
-                    if (!hits.empty()) {
-                        h = candidate;
-                        path = "outer_rings";
-                        result.proposals = std::move(hits);
-                    }
-                }
-            }
         } else path = "classic"; // existing bridge value for no registration
     } else if (shaftFrame) {
         result.proposals = shafts::detect(balanced, *shaftFrame, cancelled, false);

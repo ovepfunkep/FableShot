@@ -4,8 +4,8 @@ import cv2 as cv
 import numpy as np
 
 from geometry import check_rings
-from ring_registration import (centred_alternative, refine_projection, register_alternate,
-                               register_outer_rings, register_rings)
+from ring_registration import (refine_projection, register_alternate, register_outer_rings,
+                               register_rings, select_full)
 from test_geometry import printed_face
 
 
@@ -35,17 +35,17 @@ class RegisterRings(unittest.TestCase):
         self.assertAlmostEqual(np.linalg.norm(matrix[:2, :2] @ [200, 0]), .5, delta=.01)
         self.assertIsNone(register_alternate(np.hstack((image, image)))[0])
 
-    def test_complete_spot_can_ignore_only_a_neighbour_with_clipped_gold(self):
+    def test_nearest_spot_with_and_without_clipped_neighbour_gold(self):
         image, _ = printed_face()
         y, x = np.ogrid[-450:450, -450:450]
         image[x*x + y*y > 200**2] = 236
         strip = image[210:690, 210:690]
         for frame, center in ((np.vstack((strip, strip[:280])), 240),
+                              (np.vstack((strip, strip[:380])), 240),
                               (np.vstack((strip[-280:], strip)), 520)):
             matrix, spot = register_alternate(frame)
             self.assertTrue(spot)
             self.assertLess(np.linalg.norm((matrix @ [240, center, 1])[:2]), .01)
-        self.assertIsNone(register_alternate(np.vstack((strip, strip[:380])))[0])
 
     def assert_radial_accuracy(self, image, truth):
         fitted = register_rings(image)
@@ -99,22 +99,30 @@ class RegisterRings(unittest.TestCase):
         self.assertIsNone(register_outer_rings(np.hstack((image, image))))
         self.assertIsNone(register_outer_rings(np.hstack((image, image)), prefer_complete=True))
 
-    def test_empty_neighbour_recovery_requires_a_unique_centred_face(self):
+    def test_nearest_face_beats_a_clipped_neighbour_before_shaft_detection(self):
         image, truth = printed_face()
         # A clipped neighbour at the bottom still has its whole ten ring.
         frame = np.vstack((np.full_like(image[:500], 230), image, image[:510]))
         clipped = truth @ np.array([[1., 0, 0], [0, 1., -1400], [0, 0, 1.]])
-        self.assertIsNone(register_outer_rings(frame, prefer_complete=True))
-        recovered = centred_alternative(frame, clipped)
+        recovered = select_full(frame, clipped)
         self.assertIsNotNone(recovered)
         centre = cv.perspectiveTransform(np.array([[[450., 950.]]]), recovered)
         self.assertLess(np.linalg.norm(centre)*200, 2)
-        self.assertIsNone(centred_alternative(frame, recovered))
-        self.assertIsNone(centred_alternative(np.vstack((image, image, image)), clipped))
-        self.assertIsNone(centred_alternative(frame[500:], truth @ np.array(
-            [[1., 0, 0], [0, 1., -900], [0, 0, 1.]])))
+        self.assertIs(select_full(frame, recovered), recovered)
+        middle = select_full(np.vstack((image, image, image)), truth)
+        self.assertLess(np.linalg.norm((middle @ [450, 1350, 1])[:2]), .01)
 
-    def test_only_ignore_a_neighbour_cropped_through_its_innermost_ring(self):
+    def test_larger_yellow_region_does_not_override_pixel_distance(self):
+        image, _ = printed_face()
+        frame = np.full((900, 2000, 3), 240, np.uint8)
+        frame[:, :900] = image
+        frame[150:750, 900:1500] = cv.resize(image, (600, 600))
+        first = register_rings(frame)
+        self.assertIsNotNone(first)
+        selected = select_full(frame, first)
+        self.assertLess(np.linalg.norm((selected @ [1200, 450, 1])[:2]), .01)
+
+    def test_off_centre_crop_with_two_visible_yellow_disks(self):
         image, _ = printed_face()
         frame = np.vstack((image[-460:], image))
         self.assertIsNone(register_outer_rings(frame))
@@ -122,8 +130,9 @@ class RegisterRings(unittest.TestCase):
         self.assertIsNotNone(matrix)
         centre = cv.perspectiveTransform(np.array([[[450., 910.]]]), matrix)
         self.assertLess(np.linalg.norm(centre) * 200, 2)
-        still_competing = np.vstack((image[-530:], image))
-        self.assertIsNone(register_outer_rings(still_competing, prefer_complete=True))
+        competing = np.vstack((image[-530:], image))
+        selected = register_outer_rings(competing, prefer_complete=True)
+        self.assertLess(np.linalg.norm((selected @ [450, 980, 1])[:2]), .01)
 
     def test_invalid_images(self):
         for image in (np.zeros((20, 20), np.uint8), np.zeros((0, 0, 3), np.uint8),

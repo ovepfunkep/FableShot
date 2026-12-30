@@ -7,6 +7,7 @@ import numpy as np
 from print_divider import shaft_divider, sloping_divider
 from shaft_contact import refined_contact
 from shaft_edges import Trace
+from shaft_marks import _contact
 from test_geometry import printed_face
 
 
@@ -15,6 +16,41 @@ class ContactTest(unittest.TestCase):
         self.image = np.full((180, 400, 3), 205, np.uint8)
         self.trace = Trace(np.array([0., 90.]), np.array([1., 0.]),
                            np.array([300., 90.]), 8, 14, 110, False)
+
+    def test_strict_fade_uses_whole_five_pixel_sums(self):
+        samples = np.arange(0, 100, 2)
+        for level in (118, 121):
+            sums = np.full(len(samples), level)
+            sums[29:31] -= 75
+            self.assertAlmostEqual(_contact(sums, samples, 30, 8)[0], 64-1.15*8)
+            sums[29] -= 1
+            self.assertEqual(_contact(sums, samples, 30, 8)[0], 58)
+
+    def test_uncertain_axis_needs_texture_across_its_core_to_stop_early(self):
+        self.trace.uncertain = True
+        self.image[82:99, :250] = 12
+        self.image[82:99, 250:320] = 70
+        self.assertIsNone(refined_contact(self.image, self.trace, 2))
+        y, x = np.indices((17, 70))
+        self.image[82:99, 250:320] = (5+100*((x//2+y//2) % 2))[:, :, None]
+        self.assertLess(math.dist(refined_contact(self.image, self.trace, 2), (242, 90)), 3)
+        self.image[82:99, :245] = 85
+        self.assertIsNone(refined_contact(self.image, self.trace, 2))
+
+    def test_one_side_under_torn_paper_requires_a_continuous_flank(self):
+        self.image[82:99, :310] = 20
+        self.image[92:98, 310:324] = 18
+        self.assertLess(math.dist(refined_contact(self.image, self.trace, 2), (312, 90)), 1)
+        self.image[92:98, 314:316] = 210
+        self.assertIsNone(refined_contact(self.image, self.trace, 2))
+
+    def test_lit_shaft_with_axial_shadow_requires_a_coherent_dark_rim(self):
+        self.image[82:99, :300] = 72
+        self.image[82:99, 300:303] = 15
+        self.image[88:93, 303:316] = 85
+        self.assertLess(math.dist(refined_contact(self.image, self.trace, 2), (292, 90)), 2)
+        self.image[94:99, 300:303] = 72
+        self.assertIsNone(refined_contact(self.image, self.trace, 2))
 
     def test_dark_rim_requires_a_clean_transition_across_the_core(self):
         cv.line(self.image, (0, 90), (300, 90), (16, 16, 16), 15)

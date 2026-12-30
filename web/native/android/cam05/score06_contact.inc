@@ -90,10 +90,75 @@ bool visibleMiss(const Image &im, const Trace &t, double unit) {
     return ahead >= .85 * 27 && std::min(left, right) >= .75 * 15 && dark >= .85 * 15;
 }
 
+// Check for a sustained change from a smooth cylinder to textured backing
+// across three parallel samples inside the core. A crossing alone won't do.
+std::optional<Point> exposedBacking(const Image &im, const Trace &t, double unit) {
+    int length = std::min(90, int(distance(t.origin, t.tip) / unit));
+    if (length < 44) return {};
+    auto light = scan(im, length + 1, 3, [&](int i, int j) {
+        return t.tip - i * unit * t.axis + (j - 1) * .27 * t.width * across(t.axis);
+    }, length + 1);
+    if (light.empty()) return {};
+    Values peak, spread;
+    for (int i = 0; i <= length; ++i) {
+        auto bounds = std::minmax_element(light[i], light[i] + 3);
+        peak.push_back(*bounds.second);
+        spread.push_back(*bounds.second - *bounds.first);
+    }
+    for (int k = length - 25; k > 10; --k) {
+        if ((high(peak, k - 2, k) < 80 && high(spread, k - 2, k) < 35) ||
+            high(peak, k, k + 24) > 72 || cv::mean(light.rowRange(k, k + 6))[0] > 18) continue;
+        int jumps = 0, uneven = 0, bright = 0;
+        for (int i = k + 1; i < k + 24; ++i) jumps += std::abs(light(i, 1) - light(i - 1, 1)) > 20;
+        Values variation(3);
+        for (int i = k - 10; i < k; ++i) {
+            uneven += spread[i] > 30;
+            bright += peak[i] > 50;
+            for (int j = 0; j < 3; ++j) variation[j] += std::abs(light(i, j) - light(i - 1, j));
+        }
+        if (jumps <= 1 && uneven >= 4 && bright >= 5 && median(variation) > 160) {
+            double step = peak[k - 1] >= 80 || spread[k - 1] >= 35 ? .5 : 1.5;
+            return t.tip - ((k - step) * unit + t.width) * t.axis;
+        }
+    }
+    return {};
+}
+
+// A paper flap can hide the middle while one flank still continues.
+// An axial shadow instead fades gradually past a complete dark rim.
+double partialCap(const Mask &light, const double *offsets) {
+    for (int j : {0, 6})
+        if (low(column(light, j), 88, 113) < 125) return 0;
+    if (cv::norm(light.rowRange(88, 105).colRange(1, 6), cv::NORM_INF) < 55) {
+        for (int sign : {-1, 1}) {
+            if (high(column(light, 3 - 2 * sign), 104, 117) >= 32 ||
+                mid(column(light, 3 - sign), 108, 117) >= 40) continue;
+            bool paper = true;
+            for (int c = 0; c <= 2; ++c)
+                paper &= low(column(light, 3 + c * sign), 108, 117) > 120;
+            if (paper) return 1.5; // Allow a full radius behind the visible edge.
+        }
+    }
+    if (mid(column(light, 3), 102, 106) > 110 ||
+        std::max(mean(column(light, 1), 102, 106), mean(column(light, 5), 102, 106)) < 150)
+        return 0;
+    Values shifts;
+    for (int j = 1; j <= 5; ++j) {
+        auto v = column(light, j);
+        if (mid(v, 80, 87) < 50 || low(v, 112, 121) < 130) return 0;
+        auto rim = std::min_element(v.begin() + 91, v.begin() + 101);
+        if (*rim > 40) return 0;
+        shifts.push_back((rim - v.begin() - 96) / 8. - std::sqrt(1 - offsets[j] * offsets[j]));
+    }
+    double shift = median(shifts);
+    return high(shifts, 0, 5) - low(shifts, 0, 5) < .6 && shift > -1.25 && shift < -.5 ? shift : 0;
+}
+
 std::optional<Point> refinedContact(const Image &im, const Trace &t, double unit) {
-    if (t.uncertain || !t.support || t.width < 2 * unit || t.width > 5 * unit ||
+    if (!t.support || t.width < 2 * unit || t.width > 5 * unit ||
         distance(t.origin, t.tip) < 12 * t.width)
         return {};
+    if (t.uncertain) return exposedBacking(im, t, unit);
     constexpr double offsets[] = {-1.9, -.6, -.3, 0, .3, .6, 1.9};
     auto light = scan(
         im, 121, 7,
@@ -129,6 +194,9 @@ std::optional<Point> refinedContact(const Image &im, const Trace &t, double unit
             high(core, a, b) - low(core, a, b) > 45 && high(core, a, b) < 140 && mid(core, k + 1, k + 5) > 18)
             return t.tip + ((k - 96) / 8. - 1) * t.width * t.axis;
     }
+    // Neither partial cap pattern can have a bright, abrupt transition
+    // across all five scans.
+    if (double shift = partialCap(light, offsets)) return t.tip + shift * t.width * t.axis;
     // A reflection can stop early. Fit the circular cap on five parallel scans.
     Values shifts;
     int first = 25, last = 0;

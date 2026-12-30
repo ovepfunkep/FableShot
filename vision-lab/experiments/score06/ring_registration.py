@@ -1,5 +1,7 @@
 """Fit the four colour transitions of a five-colour printed face in one photo."""
 
+from itertools import combinations
+
 import cv2 as cv
 import numpy as np
 
@@ -150,7 +152,7 @@ def _outer_frames(image, *, rescue=False):
     for band, radius in (((h <= 13) | (h >= 164), 0.4), ((h >= 74) & (h <= 138), 0.6)):
         mask = cv.morphologyEx((vivid & band).astype(np.uint8), cv.MORPH_CLOSE, kernel)
         regions, _ = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
-        for region in sorted(regions, key=cv.contourArea, reverse=True)[:4 if rescue else 2]:
+        for region in sorted(regions, key=cv.contourArea, reverse=True)[:12 if rescue else 8]:
             hull = cv.convexHull(region)
             if len(hull) < 5 or cv.contourArea(hull) < (.002 if rescue else .01) * h.size:
                 continue
@@ -170,36 +172,36 @@ def _outer_frames(image, *, rescue=False):
             yield initial
 
 
-def _visible(image, matrix, radius):
-    directions = np.arange(32) * np.pi / 16
-    circle = np.stack((np.cos(directions), np.sin(directions)), axis=1)
-    pts = cv.perspectiveTransform((circle * radius)[None], np.linalg.inv(matrix))[0]
-    return (pts >= 0).all() and (pts < image.shape[1::-1]).all()
+def _centre(h):
+    p = np.linalg.inv(h)[:, 2]
+    return p[:2]/p[2]
 
 
-def register_outer_rings(image, *, prefer_complete=False, recover_centre=False):
-    """Last resort when both conventional fits fail. Reject competing centres."""
-    fits = []
+def _nearest(image, fits):
+    """Compare distinct printed centres in camera pixels, before looking for arrows."""
+    middle = np.array(image.shape[1::-1]) * .5
+    unique = []
+    for h, kind in fits:
+        if all(_separation(u, h) > .05 for _, u, _ in unique):
+            unique.append((np.linalg.norm(_centre(h)-middle), h, kind))
+    unique.sort(key=lambda item: item[0])
+    # Subpixel ties cannot identify the intended face.
+    if not unique or (len(unique) > 1 and unique[1][0]-unique[0][0] <= .5):
+        return None, False
+    return unique[0][1:]
+
+
+def register_outer_rings(image, *, prefer_complete=False, primary=None):
+    """Keep the original fit of a face even when another ink finds it again."""
+    fits = [] if primary is None else [primary]
     for initial in _outer_frames(image):
         matrix = _validated_fit(image, initial)
         if matrix is not None:
             fits.append(matrix)
     if not fits:
         return None
-    if recover_centre:
-        # A clipped neighbour may have the largest unbroken yellow patch.
-        # Keep competing intact centres in the ambiguity check below.
-        fits = [h for h in fits if _visible(image, h, .2)]
-        if not fits or not _visible(image, fits[0], .6):
-            return None
-        centre = fits[0] @ [image.shape[1]/2, image.shape[0]/2, 1.]
-        if np.linalg.norm(centre[:2]) > .2*abs(centre[2]):
-            return None
-    if prefer_complete and len(fits) > 1:
-        # A neighbouring sheet can be clipped through its very centre. Only
-        # disregard it if another face has its entire blue disk in view.
-        if any(_visible(image, h, .6) for h in fits):
-            fits = [h for h in fits if _visible(image, h, .1)]
+    if prefer_complete:
+        return _nearest(image, ((h, False) for h in fits))[0]
     best = fits[0]
     for matrix in fits[1:]:
         # Two different faces can appear in the same photograph.
@@ -209,12 +211,12 @@ def register_outer_rings(image, *, prefer_complete=False, recover_centre=False):
     return best
 
 
-def centred_alternative(image, matrix):
-    """Only revisit an empty, clipped face well away from the viewfinder centre."""
+def select_full(image, matrix):
+    """Check other faces when the reticle lies beyond the current blue disk."""
     centre = matrix @ [image.shape[1]/2, image.shape[0]/2, 1.]
-    if _visible(image, matrix, .2) or np.linalg.norm(centre[:2]) <= abs(centre[2]):
-        return None
-    return register_outer_rings(image, recover_centre=True)
+    if np.linalg.norm(centre[:2]) <= .6*abs(centre[2]):
+        return matrix
+    return register_outer_rings(image, prefer_complete=True, primary=matrix)
 
 
 def _alternate_fit(image, matrix, compact):
@@ -270,36 +272,34 @@ def _separation(a, b):
     return np.inf if abs(origin[2]) < 1e-8 else np.linalg.norm(origin[:2] / origin[2])
 
 
-def vertical_strip(fits):
-    # Reject competing centres and incomplete strips. Calibrate each print
-    # independently: real sheet spacing need not match the app's drawing.
+def _vertical_strips(fits):
+    # Treat a complete strip as one target, centred on its middle spot.
     unique = []
     for h, kind in fits:
-        if kind != 100:
-            return None
-        if all(_separation(u, h) > .05 for u in unique):
+        if kind == 100 and all(_separation(u, h) > .05 for u in unique):
             unique.append(h)
-    if len(unique) != 3:
-        return None
-    centres = [np.linalg.inv(h)[:, 2] for h in unique]
-    centres = np.array([p[:2] / p[2] for p in centres])
-    order = np.argsort(centres[:, 1])
-    top, mid, bottom = (unique[i] for i in order)
-    a, b = np.diff(centres[order], axis=0)
-    if (min(a[1], b[1]) <= max(abs(a[0]), abs(b[0])) or
-            a @ b < .97 * np.linalg.norm(a) * np.linalg.norm(b)):
-        return None
-    for u, v in ((top, mid), (mid, bottom)):
-        if not all(.85 <= d <= 1.65 for d in (_separation(u, v), _separation(v, u))):
-            return None
-    return [top, mid, bottom]
+    unique.sort(key=lambda h: _centre(h)[1])
+    strips = []
+    for top, mid, bottom in combinations(unique, 3):
+        a = _centre(mid)-_centre(top)
+        b = _centre(bottom)-_centre(mid)
+        if (min(a[1], b[1]) <= max(abs(a[0]), abs(b[0])) or
+                a @ b < .97 * np.linalg.norm(a) * np.linalg.norm(b)):
+            continue
+        if all(.85 <= _separation(u, v) <= 1.65
+               for u, v in ((top, mid), (mid, top), (mid, bottom), (bottom, mid))):
+            strips.append((mid, [top, mid, bottom]))
+    return strips
 
 
 def register_reduced(image, outer, vertical=False):
     fits = _alternate_fits(image, (outer,))
+    strips = _vertical_strips(fits) if outer == 100 else []
     if vertical:
-        return vertical_strip(fits)
-    h, _ = _single_fit(image, fits)
+        return _nearest(image, strips)[1] or None
+    if strips:
+        return None
+    h, _ = _nearest(image, fits)
     return [h] if h is not None else None
 
 
@@ -307,29 +307,12 @@ def register_layout(image):
     # Unlabelled photos have no training settings. Identify print geometry
     # only. Do not guess X, the physical diameter or an inner-ten rule.
     fits = _alternate_fits(image, (False, 100, 120))
-    strip = vertical_strip(fits)
-    if strip:
-        return strip, 100
-    h, outer = _single_fit(image, fits)
+    strips = _vertical_strips(fits)
+    if strips:
+        return _nearest(image, strips)[1] or None, 100
+    h, outer = _nearest(image, fits)
     return ([h] if h is not None else None), outer
 
 
 def register_alternate(image):
-    return _single_fit(image, _alternate_fits(image, (False, True)))
-
-
-def _single_fit(image, fits):
-    if not fits:
-        return None, False
-    # Vertical strips can show the edge of a neighbouring spot. Ignore it
-    # only if its gold is clipped and another entire spot is visible.
-    if (len(fits) > 1 and all(spot for _, spot in fits)
-            and any(_visible(image, h, print_radii(spot)[-1]/200) for h, spot in fits)):
-        fits = [(h, spot) for h, spot in fits if _visible(image, h, .2)]
-    previous, spot = fits[0]
-    for matrix, compact in fits[1:]:
-        origin = previous @ np.linalg.inv(matrix)[:, 2]
-        if (spot != compact or abs(origin[2]) < 1e-8 or
-                np.linalg.norm(origin[:2] / origin[2]) > .05):
-            return None, False
-    return previous, spot
+    return _nearest(image, _alternate_fits(image, (False, True)))

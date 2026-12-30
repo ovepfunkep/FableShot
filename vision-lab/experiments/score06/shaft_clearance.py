@@ -5,6 +5,7 @@ import numpy as np
 
 from geometry import matches_ink
 from print_divider import _radial_samples
+from score import paper_mm, project
 
 
 # In polar coordinates each row runs radially outwards, one column per
@@ -12,6 +13,8 @@ from print_divider import _radial_samples
 # Five rays through the core and twenty on either side outside the shaft.
 _SIDE = np.arange(4.5, 14.01, .5)
 _ARCS = np.r_[-_SIDE, _SIDE, -1:1.01:.5]
+_NEAR = np.arange(3., 4.5, .5)
+_GOLD_ARCS = np.r_[_ARCS, -_NEAR, _NEAR]
 _OFFSETS = np.arange(-8, 14.01, .25)
 
 
@@ -114,6 +117,135 @@ def _overlap(samples, light, line, sides, radius, centre, margin, paper_level):
         return False
     far = np.argmax(light[:, centre:] >= 115, axis=1)
     return far.min() >= 4*margin and far.max() <= 4*(margin+2) and np.ptp(far) <= 3
+
+
+def _outer_ink(light, line):
+    """Measure the outside half of a thin printed line, up to 0.5 mm."""
+    j = round(line)
+    rows = light[:40]
+    middle = rows[:, j]
+    good = np.minimum(rows[:, j-5], rows[:, j+5])-middle > 12
+    if good.sum() < 12:
+        return None
+    # A full threshold step brackets the half-depth crossing.
+    half = (middle+rows[:, j+5])/2
+    width = np.where(rows[:, j+1] >= half, .125,
+                     np.where(rows[:, j+2] >= half, .375, .5))
+    return (j-32)*.25 + float(np.median(width[good]))
+
+
+def _gold_edge(samples, light, peaks):
+    """Follow a bent gold/red divider up to the nearest intact print."""
+    # Add the three rays just outside the nominal core to each side.
+    order = np.r_[45:48, 0:20, 48:51, 20:40]
+    best, strength = _peaks(peaks)
+    col = best + 12
+    valid = ((strength >= 65) & (light[np.arange(len(col)), col-5] >= 100) &
+             (light[np.arange(len(col)), col+5] >= 100))
+    for band, step in enumerate((-5, 5)):
+        valid &= matches_ink(samples[np.arange(len(col)), col+step], np.full(len(col), band))
+    halves = np.split(order, 2)
+    sides = [idx[valid[idx]] for idx in halves]
+    arcs = []
+    for side, idx in enumerate(sides):
+        x = np.flatnonzero(valid[halves[side]])*.5+3
+        if len(x) < 7 or x[0] > 6:
+            continue
+        # Use the first 4 mm of clean ink. More distant arcs can lie
+        # on a different fold, even when the global projection fits.
+        close = idx[x <= x[0]+4]
+        y = (col[close]-32)*.25
+        if len(y) >= 7 and np.ptp(y) <= 1:
+            arcs.append((side, np.median(y), x[:len(y)], y, close))
+    if len(arcs) == 2:
+        a, b = arcs[0][1], arcs[1][1]
+        return (a+b)/2 if abs(a-b) <= 2 else None
+    if not arcs:
+        return None
+    side, level, x, y, idx = arcs[0]
+    slope = ((x-x.mean()) @ (y-y.mean())) / np.sum((x-x.mean())**2)
+    if abs(slope) > .15 or np.std(y-slope*x) > .2:
+        return None
+    # Extrapolate a single arc only with corroborating ink on the other side.
+    if abs(level) >= 1 and np.any(abs((col[sides[1-side]]-32)*.25-level) <= 1):
+        return float(np.clip(y.mean()-slope*x.mean(), -4, 4))
+    if level > 0 and len(idx) == 9 and np.ptp(y) <= .5 and x[0] <= 4:
+        profile = np.median(light[idx[:, None], col[idx, None]+[1, 2, 5]], axis=0)
+        if profile[2]-profile[0] > 55 and profile[2]-profile[1] >= 25:
+            return level+.5
+    return None
+
+
+def measured_boundary(image, matrix, unit, mark, trace, margin):
+    """Recheck a disputed primary grade, keeping both choices available."""
+    xy = np.asarray(mark['xy'])
+    d = math.hypot(*xy)
+    offset = mark.get('ringOffsetMm', 0)
+    tolerance = mark.get('uncertaintyMm', 5)
+    radius = 20*round((d-margin-offset)/20)
+    edge = d-radius-margin
+    delta = edge-offset
+    if (not 2.5 <= margin <= 4 or unit*margin < 4 or not 20 <= radius <= 120 or
+            abs(delta) >= tolerance or tolerance < 2 or abs(edge) > 5):
+        return None
+    arcs = _GOLD_ARCS if radius == 40 else _ARCS
+    samples = _radial_samples(image, matrix, xy, radius, arcs, _OFFSETS, require_inside=True)
+    if samples is None:
+        return None
+    light = samples.max(axis=2).astype(int)
+    centre = round(32+4*(d-radius))
+    core = light[40:45]
+    contrast, minimum = _contrast(samples, light, radius)
+    if radius == 40:
+        gold = _gold_edge(samples, light, contrast)
+        if (gold is not None and abs(gold) <= 4 and abs(edge-gold) < tolerance and
+                (edge <= gold) != (delta <= 0)):
+            return mark['pt'], gold
+    if trace is None or math.dist(mark['pt'], trace.tip) > .5:
+        return None
+    if np.median(core[:, centre-4:centre+5]) > 75:
+        return None
+    line, sides = _line(contrast, minimum, light, radius) or (32, 0)
+    lip = np.where(core[:, :centre+1] > 105, np.arange(centre+1), -1).max(axis=1)
+    gap = (lip+.5-line)/4
+    rows = np.arange(5)
+    sharp = (core[rows, np.maximum(0, lip-3)]-core[rows, lip+3]).min()
+    fine = radius % 40 != 0
+    # The outer edge belongs to the higher grade. A shaft covering the
+    # inside lip needs the same line on both sides to use this estimate.
+    if (fine and delta > 0 and sides and line >= 34 and
+            ((sharp > 60 and gap.max() <= .5 and np.ptp(gap) <= 1.25)
+             or (sides == 2 and np.median(gap) < -1))):
+        ink = _outer_ink(light, line)
+        if ink is not None and edge <= ink <= min(4, edge+tolerance):
+            return mark['pt'], ink
+    if np.ptp(gap) > 1 or sharp <= 70:
+        return None
+    # When the shaft crosses the radius almost at right angles, its edge
+    # is visible in the radial scan. An axial silhouette can hide the lip.
+    direction = paper_mm(matrix, trace.tip+unit*trace.axis)-xy
+    cosine = direction @ xy / max(1e-8, d*np.linalg.norm(direction))
+    width = (centre-lip-.5)/4
+    limit = 2.
+    if delta > 0:
+        # A slanted end can cover the line at its leading corner while
+        # the initial centre falls a radius behind. Require a sharp,
+        # continuous edge reaching the printed line to within one sample.
+        if (fine and sides and -.7 <= cosine <= -.25 and sharp > 85 and
+                gap.max() <= .25 and np.median(gap) <= -.25):
+            limit = margin+.5
+        elif (abs(cosine) > .5 or not (sides or (fine and abs(edge) < 1)) or
+                not margin-.5 <= np.median(width) <= margin+2 or
+                np.median(gap) > -.375 or gap.max() > 0):
+            return None
+    elif sides != 2 or gap.min() < .375 or width.min() < 1.25 or sharp <= 90:
+        return None
+    # Locate the centre one physical radius beyond the observed edge.
+    boundary = (line-32)/4
+    shift = float(np.median(gap))+boundary-edge
+    if abs(shift) > limit or abs(boundary) > 4 or abs(np.median(gap)) >= tolerance:
+        return None
+    return project(np.linalg.inv(matrix), xy*(1+shift/d)/200), boundary
 
 
 def verified_tolerance(image, matrix, unit, xy, margin, offset, tolerance, uncertain, outer):

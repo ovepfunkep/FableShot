@@ -70,7 +70,7 @@ def is_vane(image, unit, short, long):
             np.median(light[70:, [0, 4]], axis=0).min() > 130)
 
 
-def _same_path(points, traces, radius):
+def same_path(points, traces, radius):
     # A shorter section of another known shaft can produce a very convincing
     # edge and end. Compare the body as well as the tip, in camera pixels.
     for t in traces:
@@ -228,6 +228,89 @@ def _overlaid_neighbour(image, unit, trace, normal, radius):
             continue
         return grid[k+round(radius), width-4], grid[k+60, width-4]
     return None
+
+
+def reversed_group(image, unit, trace, traces):
+    """A pair can narrow towards the camera where the silhouettes merge."""
+    t = trace
+    length = int(math.dist(t.origin, t.tip)/unit)
+    if not t.uncertain or not t.support or length < 65 or t.width < 2.5*unit:
+        return []
+    normal = t.axis[::-1]*[1, -1]
+    wide = t.base >= 6*unit
+    # Require an independent direction cue from a nearby parallel arrow.
+    if not any(t.axis @ q.axis < -.97 and
+               5*unit < abs((q.tip-t.origin) @ normal) < (18 if wide else 12)*unit and
+               abs((q.tip-t.origin) @ t.axis) < 50*unit for q in traces):
+        return []
+    line = t.origin + np.arange(-8, length+21)[:, None]*unit*t.axis
+    grid = line[:, None] + np.arange(-5, 6)[:, None]*unit*normal
+    if np.any(grid < 0) or np.any(grid >= image.shape[1::-1]):
+        return []
+    light = _light(image, grid).astype(float)
+    # Paper before the cap, then uninterrupted material through and at
+    # least 20 mm beyond the alleged tip. Never flip on taper alone.
+    ends = []
+    for col in ([1, 9] if wide else [5]):
+        core = light[:, col-1:col+2]
+        if np.max(core[-31:, 1]) > 70:
+            return []
+        bright = np.flatnonzero(core[:, 1] > 80)
+        if not len(bright):
+            return []
+        k = bright[-1]+1
+        if (k < 8 or k > 56 or np.median(core[k-8:k]) < 145 or
+                np.max(core[k+2:k+32]) > 70 or np.std(core[k+2:, 1]) > 16 or
+                np.min(core[k:k+3, 1]) > 22):
+            return []
+        ends.append(k)
+    if wide:
+        # Two distinct cores must be separated by a visible seam.
+        k = max(ends)
+        seam = light[k:k+16, 5]-light[k:k+16, [1, 9]].max(axis=1)
+        if abs(ends[0]-ends[1]) > 12 or np.sum(seam > 20) < 4:
+            return []
+        return [grid[i+3, j] for i, j in zip(ends, [1, 9])]
+    return [line[ends[0]+3]]
+
+
+def _short_neighbour(image, unit, trace, normal):
+    """A short exposed end beside a shaft before the two silhouettes merge."""
+    r = trace.width
+    if not 2.5*unit <= r <= 4.5*unit or math.dist(trace.origin, trace.tip) < 45*unit:
+        return None
+    line = trace.tip - np.arange(76)[:, None]*unit*trace.axis
+    grid = line[:, None] + np.arange(31)[:, None]*(r/8)*normal
+    light = _light(image, grid).astype(float)
+    if np.median(light[:10, 0]) > 70:
+        return None
+    best = None
+    for col in range(13, 21):
+        core = light[:, col-1:col+2]
+        # A separate rim must be visible across the entire sampled core.
+        steps = (core[7:46].min(axis=1) > 100) & (core[10:49].max(axis=1) < 65)
+        for k in np.flatnonzero(steps)+9:
+            rim = np.median(core[k:k+5])
+            if rim > 40 or np.median(core[k-8:k-1]) < 140:
+                continue
+            body = slice(k+3, k+28)
+            # Demand a bright seam between dark cores and visible paper
+            # beyond the second one. A reflection by itself is insufficient.
+            if (np.max(light[body, 0]) > 85 or np.sum(core[body] > 70) > 3 or
+                    np.std(core[body, 1]) > 14):
+                continue
+            region = grid[k-8:k+28, [0, col+10]]
+            if np.any(region < 0) or np.any(region >= image.shape[1::-1]):
+                continue
+            seam = light[body, 5:col-2].max(axis=1)-np.maximum(light[body, 0], core[body, 1])
+            ridge = np.count_nonzero(seam >= 12)
+            exposed = np.count_nonzero(light[body, col+10] > 115)
+            if min(ridge, exposed) < 16:
+                continue
+            quality = ridge+exposed
+            if best is None or quality > best[0]:
+                best = quality, (grid[k+round(r/unit), col], grid[k+24, col])
+    return best[1] if best else None
 
 
 def _clipped_neighbour(image, unit, trace, normal, radius):
@@ -403,7 +486,7 @@ def neighbours(image, matrix, unit, traces):
         ends = np.array([tip+axis*(10+radius)*unit, body])
         if np.any(ends < 0) or np.any(ends >= image.shape[1::-1]):
             return False
-        return not _same_path(np.linspace(tip, body, 5), traces, radius*unit)
+        return not same_path(np.linspace(tip, body, 5), traces, radius*unit)
 
     for i, t in enumerate(long):
         pair = _crossed_neighbour(image, unit, t)
@@ -429,3 +512,9 @@ def neighbours(image, matrix, unit, traces):
             pair = _alongside(image, matrix, unit, t, normal, radius, slope)
             if measured(pair):
                 yield pair[0]
+    if len(long) >= 2:
+        for t in traces:
+            for sign in (-1, 1):
+                pair = _short_neighbour(image, unit, t, t.axis[::-1]*[sign, -sign])
+                if measured(pair):
+                    yield pair[0]

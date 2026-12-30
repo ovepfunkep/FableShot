@@ -120,6 +120,8 @@ struct Inspection {
             Point delta = (q.tip - t.tip) / unit;
             double ahead = delta.dot(t.axis);
             bool shared = cv::norm(delta) <= 8 && t.axis.dot(q.axis) < .8;
+            if (unit < 2 && q.support > t.support && std::abs(t.axis.dot(q.axis)) < .8 &&
+                distance(t.origin, q.tip) <= 6 * unit) shared = true;
             if (shared || (r >= 112 && r <= 168 && ahead >= -6 &&
                            std::abs(delta.dot(normal)) <= 6 + .02 * std::max(0., ahead)))
                 anchors.emplace_back(&q, shared);
@@ -162,6 +164,11 @@ struct Inspection {
             if (d > lastWhite && d <= lastWhite + 24 && hi < 125 && lo - light >= 18 && light < 65)
                 ++black;
         }
+        // Silver shafts can be brighter than their shadow. Look for long
+        // stretches of both inks and a stronger contact at one end.
+        if (unit < 2 && std::min(red, blue) >= 12)
+            for (auto [q, shared] : anchors)
+                if (shared && q->support > t.support) return true;
         bool crossing = white >= 10 && black >= 4;
         if (!crossing && (blue < 8 || red < 8)) return false;
         double limit = std::min(90., median(body) - 12);
@@ -279,9 +286,19 @@ struct Inspection {
                 continue;
             }
             if (unit >= 2) {
+                auto tips = reversedGroup(im, unit, t, traces);
+                if (!tips.empty() && std::all_of(tips.begin(), tips.end(), [&](Point p) {
+                        return radialDistance(h, p) <= 200 && clearOf(p, 6 * unit + 1e-8, i);
+                    })) {
+                    Point origin = hits[i].mm;
+                    put(i, tips.front(), origin);
+                    if (tips.size() == 2) put(-1, tips.back(), origin);
+                    continue;
+                }
                 auto p = refinedContact(im, t, unit);
                 if (p && radialDistance(h, *p) <= 200 && clearOf(*p, 2 * t.width + 1e-8, i)) {
-                    t.tip = *p;
+                    // Keep the entire weak trace occupied during the neighbour search.
+                    if (!t.uncertain) t.tip = *p;
                     t.uncertain = true;
                     hits[i] = propose(*p);
                 } else if (!hits[i].ringOffset && hits[i].tolerance == 3.5) {
@@ -375,8 +392,24 @@ struct Inspection {
         return true;
     }
 
+    bool rearPiece(const Trace &t, const Guides &guides) const {
+        if (t.base < 2 * t.width) return false;
+        for (const auto &other : traces) {
+            Point delta = (other.tip - t.tip) / unit;
+            if (t.axis.dot(other.axis) < .995 || delta.dot(t.axis) < 45 ||
+                std::abs(delta.dot(across(t.axis))) > 10) continue;
+            for (const auto &g : guides) {
+                if (distance(g.tip, other.tip) > 6 * unit || g.axis.dot(t.axis) < .99 ||
+                    (g.origin - t.tip).dot(t.axis) > 18 * unit) continue;
+                if (std::min(std::abs((t.tip - g.tip).dot(across(g.axis))),
+                             std::abs((t.tip - other.tip).dot(across(other.axis)))) < 4 * unit)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     void mergeGuide(const Guide &g) {
-        if (paperGap(g)) return;
         Points starts;
         for (auto p : origins) starts.push_back(sensor(p));
         if (fragmentPair(g, starts)) return;
@@ -395,6 +428,18 @@ struct Inspection {
                 continue;
             if (cosine < 0 || along < 16 || replace >= 0 || (cv::norm(hits[i].mm) < 145 && along < 45))
                 return;
+            if (along >= 45) {
+                auto extension = sample(im, int(std::ceil(along)) - 11, 1, [&](int k, int) {
+                    return g.tip - (6 + k) * unit * g.axis;
+                }, cv::BORDER_CONSTANT);
+                int clear = 0;
+                for (int k = 0; k < extension.rows; ++k) {
+                    Colour c = extension(k, 0);
+                    double peak = maxChannel(c);
+                    clear = peak > 180 && peak + maxChannel(-c) > 80 ? clear + 1 : 0;
+                    if (clear >= 12) return;
+                }
+            }
             replace = i;
         }
         put(replace, g.tip, paper(h, g.origin));
@@ -437,6 +482,10 @@ struct Inspection {
                 auto rank = [](auto &a, auto &b) { return a.quality > b.quality; };
                 std::stable_sort(guides.begin(), guides.end(), rank);
                 std::stable_sort(fragments.begin(), fragments.end(), rank);
+                guides.erase(std::remove_if(guides.begin(), guides.end(),
+                                            [&](const Guide &g) { return paperGap(g); }), guides.end());
+                for (int i = int(traces.size()) - 1; i >= 0; --i)
+                    if (cv::norm(hits[i].mm) > 160 && rearPiece(traces[i], guides)) drop(i);
                 occluded(fragments);
                 for (auto &g : guides)
                     if (g.dark) mergeGuide(g);
@@ -459,9 +508,10 @@ struct Inspection {
                 if (cv::norm(xy) <= 200 + face.margin && separate(xy, 4.5)) hits.push_back(propose(p));
             }
         }
-        for (auto &hit : hits) {
+        for (size_t i = 0; i < hits.size(); ++i) {
             check(cancelled);
-            clearance::verify(im, inv, unit, face, hit);
+            clearance::verify(im, inv, h, unit, face, hits[i],
+                              full && i < traces.size() ? &traces[i] : nullptr);
         }
         if (!full) {
             hits.erase(std::remove_if(hits.begin(), hits.end(),

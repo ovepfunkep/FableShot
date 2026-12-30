@@ -431,6 +431,89 @@ Segments touchingPair(const Image &im, double unit, const Trace &t, Point normal
     return pair;
 }
 
+// Overlapping arrows can narrow towards the camera. Require a second
+// direction cue and a core continuing 20 mm beyond the alleged tip.
+Points reversedGroup(const Image &im, double unit, const Trace &t, const Traces &traces) {
+    int length = int(distance(t.origin, t.tip) / unit);
+    if (!t.uncertain || !t.support || length < 65 || t.width < 2.5 * unit) return {};
+    Point n = across(t.axis);
+    bool wide = t.base >= 6 * unit;
+    if (std::none_of(traces.begin(), traces.end(), [&](const Trace &q) {
+            double gap = std::abs((q.tip - t.origin).dot(n));
+            return t.axis.dot(q.axis) < -.97 && gap > 5 * unit && gap < (wide ? 18 : 12) * unit &&
+                   std::abs((q.tip - t.origin).dot(t.axis)) < 50 * unit;
+        })) return {};
+    auto at = [&](int i, int j) { return t.origin + unit * ((i - 8) * t.axis + (j - 5) * n); };
+    int rows = length + 29;
+    auto light = scan(im, rows, 11, at, rows, 255);
+    if (light.empty()) return {};
+    auto end = [&](int j) {
+        auto core = column(light, j);
+        if (high(core, rows - 31, rows) > 70) return 0;
+        int k = rows;
+        while (k && core[k - 1] <= 80) --k;
+        if (k < 8 || k > 56 || deviation(core, k + 2, rows) > 16 || low(core, k, k + 3) > 22)
+            return 0;
+        Values before;
+        for (int c = j - 1; c <= j + 1; ++c) {
+            for (int i = k - 8; i < k; ++i) before.push_back(light(i, c));
+            for (int i = k + 2; i < k + 32; ++i)
+                if (light(i, c) > 70) return 0;
+        }
+        return median(before) < 145 ? 0 : k;
+    };
+    if (!wide) {
+        int k = end(5);
+        return k ? Points{at(k + 3, 5)} : Points{};
+    }
+    int left = end(1), right = end(9);
+    if (!left || !right || std::abs(left - right) > 12) return {};
+    int k = std::max(left, right), seam = 0;
+    for (int i = k; i < k + 16; ++i)
+        seam += light(i, 5) - std::max(light(i, 1), light(i, 9)) > 20;
+    if (seam < 4) return {};
+    return {at(left + 3, 1), at(right + 3, 9)};
+}
+
+// A shorter parallel impact needs its own rim, a seam separating
+// two stable cores, and an exposed outer flank before the shafts merge.
+std::optional<Segment> shortNeighbour(const Image &im, double unit, const Trace &t, Point n) {
+    if (t.width < 2.5 * unit || t.width > 4.5 * unit || distance(t.tip, t.origin) < 45 * unit) return {};
+    auto at = [&](int i, int j) { return t.tip - i * unit * t.axis + j * (t.width / 8) * n; };
+    auto light = scan(im, 76, 31, at, 0, 255);
+    auto centre = column(light, 0);
+    if (mid(centre, 0, 10) > 70) return {};
+    std::optional<Segment> best;
+    int quality = 0;
+    for (int j = 13; j <= 20; ++j) {
+        for (int k = 9; k <= 47; ++k) {
+            if (*std::min_element(light[k - 2] + j - 1, light[k - 2] + j + 2) <= 100 ||
+                *std::max_element(light[k + 1] + j - 1, light[k + 1] + j + 2) >= 65) continue;
+            if (!inside(im, at(k - 8, 0)) || !inside(im, at(k - 8, j + 10)) ||
+                !inside(im, at(k + 27, 0)) || !inside(im, at(k + 27, j + 10))) continue;
+            Values before, rim, core;
+            for (int i = k - 8; i < k - 1; ++i)
+                for (int c = j - 1; c <= j + 1; ++c) before.push_back(light(i, c));
+            for (int i = k; i < k + 5; ++i)
+                for (int c = j - 1; c <= j + 1; ++c) rim.push_back(light(i, c));
+            if (median(rim) > 40 || median(before) < 140 || high(centre, k + 3, k + 28) > 85) continue;
+            int bright = 0, ridge = 0, exposed = 0;
+            for (int i = k + 3; i < k + 28; ++i) {
+                for (int c = j - 1; c <= j + 1; ++c) bright += light(i, c) > 70;
+                core.push_back(light(i, j));
+                int peak = *std::max_element(light[i] + 5, light[i] + j - 2);
+                ridge += peak - std::max(light(i, 0), light(i, j)) >= 12;
+                exposed += light(i, j + 10) > 115;
+            }
+            if (bright > 3 || deviation(core, 0, 25) > 14 || std::min(ridge, exposed) < 16 ||
+                ridge + exposed <= quality) continue;
+            quality = ridge + exposed;
+            best = Segment{at(k + cvRound(t.width / unit), j), at(k + 24, j)};
+        }
+    }
+    return best;
+}
+
 Points neighbours(const Image &im, const Matrix &h, double unit, const Traces &traces, Cancel cancelled) {
     if (unit < 1.5) return {};
     Traces shafts;
@@ -449,15 +532,7 @@ Points neighbours(const Image &im, const Matrix &h, double unit, const Traces &t
         if (!pair) return;
         auto [tip, body] = *pair;
         if (!inside(im, tip + direction(tip - body) * (10 + radius) * unit) || !inside(im, body)) return;
-        for (const auto &t : traces) {
-            Values gaps;
-            for (int i = 0; i <= 4; ++i) {
-                Point d = tip + (body - tip) * (.25 * i) - t.origin;
-                gaps.push_back(
-                    cv::norm(d - std::clamp(d.dot(t.axis), 0., distance(t.tip, t.origin)) * t.axis));
-            }
-            if (median(gaps) < radius * unit) return;
-        }
+        if (samePath(tip, body, traces, radius * unit)) return;
         result.push_back(tip);
     };
     for (size_t i = 0; i < shafts.size(); ++i) {
@@ -474,5 +549,10 @@ Points neighbours(const Image &im, const Matrix &h, double unit, const Traces &t
             measured(alongside(im, h, unit, t, n, radius, slope));
         }
     }
+    if (shafts.size() >= 2)
+        for (const auto &t : traces) {
+            check(cancelled);
+            for (int sign : {-1, 1}) measured(shortNeighbour(im, unit, t, sign * across(t.axis)));
+        }
     return result;
 }

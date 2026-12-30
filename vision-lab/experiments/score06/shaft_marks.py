@@ -263,24 +263,24 @@ def _edge(samples):
     return index + 3, rise[np.arange(len(index)), index]
 
 
-def _contact(centre, t, k, radius):
+def _contact(sums, t, k, radius):
     # A long clipped region can join an old hole. Use the loss of the
     # reflection on the shaft if it was clearly visible before the gap.
-    if centre[k] < 4:
-        bright = np.flatnonzero(centre[:k] >= 4)
+    if sums[k] < 5*4:
+        bright = np.flatnonzero(sums[:k] >= 5*4)
         if len(bright):
             start = bright[-1] + 1
             if (2 * radius <= t[k] - t[start] <= 5 * radius and
-                    centre[max(0, start-20):start].mean() > 12):
+                    sums[max(0, start-20):start].mean() > 5*12):
                 return t[start], True
     # A shorter fade into the dark rim may precede the transition back to
     # paper. Following the bright edge alone would then overshoot the mark.
-    drop = centre[5:] - centre[:-5]
-    fades = np.flatnonzero((drop < -15) & (t[:-5] > t[k]-40) & (t[:-5] < t[k]) &
-                           (centre[5:] < np.minimum(20, .5 * centre[:-5])))
+    drop = sums[5:] - sums[:-5]
+    fades = np.flatnonzero((drop < -5*15) & (t[:-5] > t[k]-40) & (t[:-5] < t[k]) &
+                           (2*sums[5:] < np.minimum(10*20, sums[:-5])))
     if len(fades) and fades[0] + 5 <= k:
         return t[fades[0]+5], False
-    if centre[k+3] < centre[k]:
+    if sums[k+3] < sums[k]:
         return t[k], False
     return t[k+2] - 1.15 * radius, False
 
@@ -292,20 +292,22 @@ def _trace(light, origin, axis, length):
     grid = path[:, None] + np.arange(-35, 36)[None, :, None] * normal
     strip = cv.remap(light, grid.astype(np.float32), None, cv.INTER_LINEAR,
                      borderMode=cv.BORDER_REPLICATE).astype(np.float32)
-    centre = strip[:, 33:38].mean(axis=1)
+    # Keep sums over five pixels: subtracting two rounded averages can
+    # turn a drop of exactly 15 into a false fade in float32 or double.
+    sums = strip[:, 33:38].sum(axis=1, dtype=np.int32)
     # A straight dark axis must remain smooth until its first abrupt change.
-    change = np.abs(centre[3:] - centre[:-3])
-    jumps = np.flatnonzero(((change > 25) | ((centre[:-3] < 5) & (change > 20))) & (t[:-3] > 30))
+    change = np.abs(sums[3:] - sums[:-3])
+    jumps = np.flatnonzero(((change > 5*25) | ((sums[:-3] < 5*5) & (change > 5*20))) & (t[:-3] > 30))
     if not len(jumps):
         return None
     k = jumps[0]
     end = k + 2
-    if t[end] < 120 or centre[6:k].mean() > 70:
+    if t[end] < 120 or sums[6:k].mean() > 5*70:
         return None
     left, a = _edge(strip[:, 35:])
     right, b = _edge(strip[:, 35::-1])
     good = ((np.abs(left-right) <= 4) & (a > 15) & (b > 15) &
-            (t < t[end]) & (centre < 85))
+            (t < t[end]) & (sums < 5*85))
     if good.sum() < 28:
         return None
     # The two sides of a cylinder project to lines. Refit on cross sections
@@ -326,7 +328,7 @@ def _trace(light, origin, axis, length):
     near = np.convolve(sides[:end+1], np.ones(7), 'same')
     if not np.any(near[-49:] >= 6):
         return None
-    distance, uncertain = _contact(centre, t, k, fit[end])
+    distance, uncertain = _contact(sums, t, k, fit[end])
     return _Trace(origin, axis, origin + distance * axis, fit[end], fit[0], support, uncertain)
 
 

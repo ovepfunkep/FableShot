@@ -5,13 +5,14 @@ from unittest.mock import patch
 import cv2 as cv
 import numpy as np
 
-from shaft_edges import Trace, _backstop_miss, _faint_contacts, _from_black
+from shaft_edges import Trace, _backstop_miss, _faint_contacts, _from_black, _rim_contacts
 from shaft_groups import (_clipped_neighbour, _crossed_neighbour, _exposed_core, _overlaid_neighbour,
-                          _touching_pair, duplicate_fit, is_vane, joined_tips, neighbours)
+                          _short_neighbour, _touching_pair, duplicate_fit, is_vane, joined_tips,
+                          neighbours, reversed_group)
 from shaft_guides import Guide, _ends
 from shaft_marks import _visible_miss
-from shaft_print import (_cast_shadow, _fragment_pair, _ink_chord, _paper_gap, _printed_shadow,
-                         _reverse_contact)
+from shaft_print import (_cast_shadow, _fragment_pair, _ink_chord, _merge_guide, _paper_gap,
+                         _printed_shadow, _rear_piece, _reverse_contact)
 from test_geometry import printed_face
 
 
@@ -29,9 +30,116 @@ def draw(image, t):
 
 
 class ShaftGroupsTest(unittest.TestCase):
+    def test_clipped_side_on_black_needs_a_cap_and_two_exposed_flanks(self):
+        image = np.full_like(self.image, 70)
+        h = self.matrix.copy()
+        h[0, 2] = -1
+        edge = np.array([[[0., 233.], [120., 233.]]])
+        image[233:248, :180] = 18
+        chosen = []
+        _rim_contacts(image, h, 2, edge, chosen)
+        self.assertFalse(chosen)
+        image[233:248, 128:] = 70
+        image[248:, :128] = 18
+        _rim_contacts(image, h, 2, edge, chosen)
+        self.assertFalse(chosen)
+        image[248:, :128] = 70
+        _rim_contacts(image, h, 2, edge, chosen)
+        _rim_contacts(image, h, 2, edge, chosen)
+        self.assertEqual(len(chosen), 1)
+        self.assertLess(math.dist(chosen[0].tip, (120, 240)), 2)
+        self.assertTrue(chosen[0].uncertain)
+
+    def test_side_cannot_truncate_an_unbroken_centre_line(self):
+        image = np.full_like(self.image, 70)
+        image[233:248, :128] = 18
+        h = self.matrix.copy()
+        h[0, 2] = -1
+        edge = np.array([[[0., 233.], [120., 233.]]])
+        known = shaft((0, 235), (160, 235), width=7)
+        image[234:237, :160] = 18
+        _rim_contacts(image, h, 2, edge, [known])
+        self.assertEqual(known.tip[0], 160)
+        image[234:237, 128:] = 70
+        _rim_contacts(image, h, 2, edge, [known])
+        self.assertAlmostEqual(known.tip[0], 120)
+
+    def test_short_neighbour_requires_separation_before_overlap(self):
+        known = shaft((500, 240), (80, 240))
+        normal = np.array([0., 1.])
+        self.image[235:246, 80:] = 20
+        self.image[247:258, 116:] = 18
+        tip, _ = _short_neighbour(self.image, 2, known, normal)
+        self.assertLess(math.dist(tip, (122, 252)), 4)
+        self.image[246, 116:] = 18
+        self.assertIsNone(_short_neighbour(self.image, 2, known, normal))
+
+    def test_reversed_group_needs_an_independent_direction_and_continuation(self):
+        weak = shaft((80, 240), (300, 240))
+        other = shaft((500, 225), (100, 225))
+        self.image[234:247, 126:] = 15
+        self.assertFalse(reversed_group(self.image, 2, weak, [weak]))
+        tips = reversed_group(self.image, 2, weak, [weak, other])
+        self.assertEqual(len(tips), 1)
+        self.assertLess(math.dist(tips[0], (132, 240)), 1)
+        self.image[:, 308:] = 200
+        self.assertFalse(reversed_group(self.image, 2, weak, [weak, other]))
+
+    def test_two_reversed_ends_need_a_visible_seam(self):
+        weak = shaft((80, 240), (300, 240), width=10, base=16)
+        tracks = [weak, shaft((500, 210), (100, 210))]
+        self.image[226:239, 100:] = 15
+        self.image[242:255, 110:] = 15
+        tips = reversed_group(self.image, 2, weak, tracks)
+        self.assertEqual(len(tips), 2)
+        self.assertGreater(math.dist(*tips), 16)
+        self.image[239:242, 110:] = 15
+        self.assertFalse(reversed_group(self.image, 2, weak, tracks))
+
     def setUp(self):
         self.image = np.full((480, 560, 3), 218, np.uint8)
         self.matrix = np.array([[1/400, 0, -.7], [0, 1/400, -.6], [0, 0, 1]])
+
+    def test_distant_shadow_can_run_away_from_a_stronger_contact(self):
+        strong = shaft((0, 200), (280, 200))
+        stripe = shaft((280, 200), (280, 420), support=58)
+        self.image[:305] = (65, 92, 228)
+        self.image[305:] = (230, 160, 30)
+        self.image[:, 275:286] //= 3
+        draw(self.image, strong)
+
+        def suppressed():
+            return _printed_shadow(self.image, self.matrix, 1.5, stripe, [stripe, strong])
+
+        self.assertTrue(suppressed())
+        stripe.support = strong.support
+        self.assertFalse(suppressed())
+        stripe.support = 58
+        draw(self.image, stripe)
+        self.assertFalse(suppressed())
+
+    def test_wide_rear_fragment_needs_a_guide_to_the_same_tip(self):
+        rear = shaft((15, 110), (140, 110), base=16)
+        front = shaft((144, 110), (330, 110))
+        guide = Guide(rear.origin, front.tip, front.axis, 2)
+        self.assertTrue(_rear_piece(rear, [rear, front], [guide], 1))
+        self.assertFalse(_rear_piece(rear, [rear, front], [], 1))
+        neighbour = shaft((144, 119), (330, 119))
+        self.assertFalse(_rear_piece(rear, [rear, neighbour], [guide], 1))
+        self.assertFalse(_rear_piece(rear, [rear, neighbour],
+                                     [Guide(neighbour.origin, neighbour.tip, front.axis, 2)], 1))
+
+    def test_guide_cannot_extend_a_tip_across_exposed_ink(self):
+        guide = Guide(np.array([20., 240.]), np.array([400., 240.]), np.array([1., 0.]), 2)
+        marks = [dict(pt=[280., 240.], xy=[0., 0.])]
+        origins = [np.array([-130., 0.])]
+        self.image[:] = 22
+        self.image[:, 306:340] = (30, 75, 234)
+        _merge_guide(marks, origins, guide, self.image, self.matrix, 2, np.linalg.inv(self.matrix))
+        self.assertEqual([q['pt'] for q in marks], [[280., 240.]])
+        self.image[:] = 22
+        _merge_guide(marks, origins, guide, self.image, self.matrix, 2, np.linalg.inv(self.matrix))
+        self.assertEqual([q['pt'] for q in marks], [[400., 240.]])
 
     def test_crossed_neighbour_requires_opposite_edges_and_an_unbroken_core(self):
         front = shaft((0, 240), (430, 240), 7, 15)

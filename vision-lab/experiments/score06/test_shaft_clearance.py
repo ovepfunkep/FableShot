@@ -1,8 +1,10 @@
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
-from shaft_clearance import verified_tolerance
+from score import project, proposal
+from shaft_clearance import measured_boundary, verified_tolerance
 
 
 def contact(x, *, radius=60, shift=0, angle=0, unit=4, tip=3, ink=True):
@@ -16,6 +18,9 @@ def contact(x, *, radius=60, shift=0, angle=0, unit=4, tip=3, ink=True):
     colour = (30, 45, 205) if radius < 100 else (215, 136, 32)
     image = np.full((241, 241, 3), colour, np.uint8)
     if ink:
+        if radius == 40:
+            image[:] = (48, 34, 205)
+            image[r < radius+shift] = (20, 203, 234)
         if radius == 80:
             image[r > radius+shift] = (215, 136, 32)
         image[abs(r-radius-shift) <= .3] = 62
@@ -33,6 +38,40 @@ def tolerance(scene, x, *, margin=3, offset=0, unit=4, uncertain=False, outer=20
 
 
 class ShaftClearanceTests(unittest.TestCase):
+    def measure(self, scene, x, angle=0, margin=3):
+        image, matrix = scene
+        pt = project(np.linalg.inv(matrix), [x/200, 0])
+        trace = SimpleNamespace(tip=np.array(pt), axis=-np.array([np.sin(angle), np.cos(angle)]))
+        mark = proposal(matrix, pt, '', uncertainty=3.5)
+        mark['uncertaintyMm'] = 3.5
+        result = measured_boundary(image, matrix, 4, mark, trace, margin)
+        if result is None:
+            return None
+        point, offset = result
+        updated = proposal(matrix, point, '', uncertainty=3.5, ring_offset=offset)
+        self.assertEqual(updated['range'], mark['range'])
+        return updated
+
+    def test_primary_uses_sharp_lip_but_keeps_both_grades(self):
+        scene = contact(62.25)
+        self.assertEqual(self.measure(scene, 64)['score'], 8)
+        self.assertIsNone(self.measure(scene, 64, angle=np.pi/2))
+        self.assertIsNone(self.measure(scene, 64, margin=1))
+        self.assertIsNone(self.measure(contact(66), 64))
+
+    def test_oblique_corner_needs_a_printed_line_and_a_supported_edge(self):
+        scene = contact(62.5, angle=.52)
+        self.assertEqual(self.measure(scene, 65, angle=.52)['score'], 8)
+        self.assertIsNone(self.measure(contact(62.5, angle=.52, ink=False), 65, angle=.52))
+        self.assertIsNone(self.measure(contact(65, angle=.52), 65, angle=.52))
+
+    def test_bent_gold_edge_changes_the_grade_without_moving_the_tip(self):
+        scene = contact(43.6, radius=40, shift=1.5)
+        corrected = self.measure(scene, 43.6)
+        self.assertEqual(corrected['score'], 9)
+        self.assertAlmostEqual(corrected['xy'][0], 43.6)
+        self.assertIsNone(self.measure(contact(43.6, radius=40, ink=False), 43.6))
+
     def test_both_a_line_and_a_colour_transition_can_confirm_either_grade(self):
         for r in (60, 80, 100):
             with self.subTest(radius=r):

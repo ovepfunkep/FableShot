@@ -449,10 +449,9 @@ bool backstopMiss(const Image &im, double unit, const Trace &t) {
     return white >= 6;
 }
 
-Traces faintContacts(const Image &im, const Matrix &h, double unit, Cancel cancelled, bool full) {
-    Image boosted;
-    cv::convertScaleAbs(im, boosted, 3);
-    auto pairs = tapers(sides(boosted, unit, true, cancelled), unit, true, cancelled);
+Traces faintContacts(const Image &im, const Matrix &h, double unit, const Segments &lines,
+                     Cancel cancelled, bool full) {
+    auto pairs = tapers(lines, unit, true, cancelled);
     Traces out;
     if (full) {
         int tested = 0;
@@ -742,6 +741,101 @@ bool sharedTip(const Trace &t, const Trace &q) {
                3 * (q.base - q.width) * distance(t.origin, t.tip);
 }
 
+bool samePath(Point tip, Point body, const Traces &traces, double radius) {
+    for (const auto &t : traces) {
+        Values gaps;
+        for (int i = 0; i <= 4; ++i) {
+            Point d = tip + (body - tip) * (.25 * i) - t.origin;
+            gaps.push_back(cv::norm(d - std::clamp(d.dot(t.axis), 0., distance(t.tip, t.origin)) * t.axis));
+        }
+        if (median(gaps) < radius) return true;
+    }
+    return false;
+}
+
+// A short shaft on black can have only one continuous gradient. Confirm
+// the second side and the end on the original, unboosted image.
+void rimContacts(const Image &im, const Matrix &h, double unit, const Segments &lines,
+                 Traces &chosen, Cancel cancelled) {
+    auto radius = [&](Point p) { return 200 * cv::norm(project(h, p)); };
+    for (const auto &line : lines) {
+        check(cancelled);
+        double length = distance(line[0], line[1]) / unit;
+        if (length < 30) continue;
+        for (int j : {0, 1}) {
+            Point start = line[j], end = line[1 - j];
+            if (std::min({start.x, start.y, im.cols - start.x, im.rows - start.y}) > 4 * unit) continue;
+            double r = radius(end);
+            if (r < 105 || r > 168 || radius(start) < r + 12) continue;
+            Point axis = (end - start) / (length * unit);
+            for (int sign : {-1, 1}) {
+                Point side = -sign * normal(axis);
+                auto point = [&](int i, int col) {
+                    constexpr double offsets[] = {-2, 2.5, 3.5, 4.5, 10};
+                    return end + unit * ((i - 32) * axis + offsets[col] * side);
+                };
+                auto light = brightness(sample(im, 56, 5, point));
+                Values core(56);
+                for (int i = 0; i < 56; ++i) {
+                    double a = light(i, 1), b = light(i, 2), c = light(i, 3);
+                    core[i] = a + b + c - std::min({a, b, c}) - std::max({a, b, c});
+                }
+                for (int k = 30; k < 45; ++k) {
+                    if (core[k] - core[k - 2] < 20) continue;
+                    if (!inside(im, point(k - 5, 1)) || !inside(im, point(k - 5, 3)) ||
+                        !inside(im, point(k + 9, 1)) || !inside(im, point(k + 9, 3))) continue;
+                    double rim = mid(core, k - 5, k - 1);
+                    if (rim > 32 || low(core, k + 1, k + 7) < rim + 14 || mid(core, k + 1, k + 7) < rim + 22)
+                        continue;
+                    int lost = 0, left = 0, right = 0, jumps = 0;
+                    for (int i = k + 1; i < k + 10; ++i)
+                        lost += std::min(light(i, 0), light(i, 4)) - core[i] < 14;
+                    if (lost < 6) continue;
+                    bool dark = true;
+                    for (int i = k - 30; i < k - 6; ++i) {
+                        dark &= core[i] <= 60 && std::max({light(i, 1), light(i, 2), light(i, 3)}) <= 95;
+                        left += light(i, 0) - core[i] > 14;
+                        right += light(i, 4) - core[i] > 14;
+                        jumps += i > k - 30 && std::abs(core[i] - core[i - 1]) > 10;
+                    }
+                    if (!dark || jumps > 2 || std::min(left, right) < 14) continue;
+                    Point tip = end + unit * (3.5 * side + (k - 32 - 4) * axis);
+                    if (radius(tip) < 110 || radius(tip) > 162 ||
+                        std::any_of(chosen.begin(), chosen.end(), [&](const Trace &q) {
+                            return distance(q.tip, tip) < 10 * unit;
+                        })) break;
+                    Trace t{start + 3.5 * unit * side, axis, tip, 3.5 * unit, 3.5 * unit, 0, true};
+                    int matches = 0;
+                    Trace *hit = nullptr;
+                    for (auto &q : chosen)
+                        if (sameLine(t, q)) {
+                            ++matches;
+                            hit = &q;
+                        }
+                    if (!matches && !samePath(tip, t.origin, chosen, 2 * t.width))
+                        chosen.push_back(t);
+                    else if (matches == 1 && (hit->tip - tip).dot(hit->axis) > 14 * unit &&
+                             hit->axis.dot(axis) > .99 && std::abs((hit->tip - tip).dot(normal(hit->axis))) < hit->width &&
+                             radius(hit->tip) >= 110 && radius(hit->tip) <= 162) {
+                        // Check the original axis too: a drifting side can
+                        // leave an intact shaft before its actual end.
+                        Point centre = hit->tip - (hit->tip - tip).dot(hit->axis) * hit->axis;
+                        auto profile = scan(im, 13, 1, [&](int i, int) {
+                            return centre + i * unit * hit->axis;
+                        });
+                        auto value = column(profile, 0);
+                        if (mid(value, 6, 13) >= mid(value, 0, 3) + 20) {
+                            hit->tip = tip;
+                            hit->uncertain = true;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
 Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, size_t darkCount,
               Cancel cancelled, bool full) {
     auto lines = sides(im, unit, false, cancelled);
@@ -790,7 +884,10 @@ Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, si
             chosen.push_back(*rear);
         }
     }
-    for (const auto &t : faintContacts(im, h, unit, cancelled, full)) {
+    Image boosted;
+    cv::convertScaleAbs(im, boosted, 3);
+    auto faint = sides(boosted, unit, true, cancelled);
+    for (const auto &t : faintContacts(im, h, unit, faint, cancelled, full)) {
         int count = 0;
         size_t idx = 0;
         for (size_t j = 0; j < chosen.size(); ++j)
@@ -813,6 +910,7 @@ Traces refine(const Image &im, const Matrix &h, double unit, Traces &initial, si
                 return sameLine(t,q) || distance(t.tip,q.tip)<10*unit;
             })) chosen.push_back(t);
     }
+    if (full && unit >= 1.5) rimContacts(im, h, unit, faint, chosen, cancelled);
     return chosen;
 }
 

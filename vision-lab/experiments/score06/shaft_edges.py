@@ -6,6 +6,7 @@ import cv2 as cv
 import numpy as np
 
 from score import paper_mm
+from shaft_groups import same_path
 
 
 @dataclass
@@ -166,13 +167,80 @@ def _backstop_miss(image, unit, trace):
                             .min(axis=(1, 2)) > 130) >= 6
 
 
-def _faint_contacts(image, matrix, unit, *, inspect=False):
+def _rim_contacts(image, matrix, unit, segments, chosen):
+    """A clipped shaft can lose one side on the black band. Test the original pixels."""
+    # Distances in nominal mm. Test both sides of a measured edge for a
+    # dark core about one projected radius away, with paper on both flanks.
+    along = np.arange(-32, 24)[:, None, None]
+    offsets = np.array([-2, 2.5, 3.5, 4.5, 10])[:, None]
+    for segment in segments:
+        length = math.dist(*segment)/unit
+        if length < 30:
+            continue
+        for start, end in (segment, segment[::-1]):
+            if min(*start, *(image.shape[1::-1]-start)) > 4*unit:
+                continue
+            r = math.hypot(*paper_mm(matrix, end))
+            if not 105 <= r <= 168 or math.hypot(*paper_mm(matrix, start)) < r+12:
+                continue
+            axis = (end-start)/(length*unit)
+            for sign in (-1, 1):
+                normal = axis[::-1]*[sign, -sign]
+                grid = end + unit*(along*axis + offsets*normal)
+                light = cv.remap(image, grid.astype('f'), None, cv.INTER_LINEAR,
+                                 borderMode=cv.BORDER_REPLICATE).max(axis=2).astype(float)
+                core = np.median(light[:, 1:4], axis=1)
+                contrast = light[:, ::4]-core[:, None]
+                for k in np.flatnonzero(core[30:45]-core[28:43] >= 20)+30:
+                    if np.any(grid[k-5:k+10, 1:4] < 0) or np.any(grid[k-5:k+10, 1:4] >= image.shape[1::-1]):
+                        continue
+                    rim = np.median(core[k-5:k-1])
+                    after = core[k+1:k+7]
+                    if (rim > 32 or after.min() < rim+14 or np.median(after) < rim+22 or
+                            np.sum(contrast[k+1:k+10].min(axis=1) < 14) < 6):
+                        continue
+                    body = slice(k-30, k-6)
+                    if (np.max(core[body]) > 60 or np.max(light[body, 1:4]) > 95 or
+                            np.sum(abs(np.diff(core[body])) > 10) > 2 or
+                            np.sum(contrast[body] > 14, axis=0).min() < 14):
+                        continue
+                    # The step is half a sample past the rim, one radius beyond the centre.
+                    tip = end + unit*(3.5*normal+(k-32-4)*axis)
+                    if (not 110 <= math.hypot(*paper_mm(matrix, tip)) <= 162 or
+                            any(math.dist(q.tip, tip) < 10*unit for q in chosen)):
+                        break
+                    t = Trace(start+3.5*unit*normal, axis, tip, 3.5*unit, 3.5*unit, 0, True)
+                    matches = [q for q in chosen if _same_line(t, q)]
+                    # A single side cannot separate two overlapping cylinders.
+                    if not matches and not same_path(np.linspace(tip, t.origin, 5), chosen, 2*t.width):
+                        chosen.append(t)
+                    elif len(matches) == 1:
+                        # The original fit may have continued through exposed
+                        # ink to an older hole. Keep its axis and measured width.
+                        q = matches[0]
+                        if ((q.tip-tip) @ q.axis > 14*unit and q.axis @ axis > .99 and
+                                abs((q.tip-tip) @ (q.axis[::-1]*[1, -1])) < q.width and
+                                110 <= math.hypot(*paper_mm(matrix, q.tip)) <= 162):
+                            # A drifting side can leave an intact shaft. Confirm
+                            # the transition on the independently fitted axis.
+                            centre = q.tip - ((q.tip-tip) @ q.axis)*q.axis
+                            path = centre + np.arange(13)[:, None]*unit*q.axis
+                            value = cv.remap(image, path[None].astype('f'), None,
+                                             cv.INTER_LINEAR)[0].max(axis=1)
+                            if np.median(value[6:]) >= np.median(value[:3])+20:
+                                q.tip = tip
+                                q.uncertain = True
+                    break
+
+
+def _faint_contacts(image, matrix, unit, *, inspect=False, segments=None):
     """Check short clipped and strongly tapered shafts with weak edges.
 
     Boost contrast for the Hough votes only. Validate on the original BGR
     samples in one batch, including the loss of both sides at the paper.
     """
-    segments = _sides(cv.convertScaleAbs(image, alpha=3), unit, faint=True)
+    if segments is None:
+        segments = _sides(cv.convertScaleAbs(image, alpha=3), unit, faint=True)
     start, tips, base, width, support = _tapers(segments, unit, faint=True)
     if not len(start):
         return
@@ -826,7 +894,8 @@ def refine_traces(image, matrix, unit, traces, dark_count, *, inspect=False):
                    for q in chosen):
             trace.uncertain = True
             chosen.append(rear)
-    for trace in _faint_contacts(image, matrix, unit, inspect=inspect):
+    faint = _sides(cv.convertScaleAbs(image, alpha=3), unit, faint=True)
+    for trace in _faint_contacts(image, matrix, unit, inspect=inspect, segments=faint):
         # A feather can imitate a bright contact at the other end. Resolve
         # direction by measured taper only if the opposing fit had one side.
         conflicts = [q for q in chosen if _same_line(trace, q) or _shared_tip(trace, q)]
@@ -843,4 +912,6 @@ def refine_traces(image, matrix, unit, traces, dark_count, *, inspect=False):
         if (_from_black(image, matrix, unit, trace) and
                 not any(_same_line(trace, q) or math.dist(trace.tip, q.tip) < 10*unit for q in chosen)):
             chosen.append(trace)
+    if inspect and unit >= 1.5:
+        _rim_contacts(image, matrix, unit, faint, chosen)
     return chosen

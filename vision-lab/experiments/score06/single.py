@@ -58,6 +58,11 @@ def recognize(image, arc, *, tone=True, rings=False, shafts_only=False, inspect_
         matrix = None if reduced else register_rings(balanced)
         registration = 'rings' if matrix is not None else 'outer_rings'
         outer = None
+        if shafts_only and matrix is not None:
+            from ring_registration import select_full
+            selected = select_full(balanced, matrix)
+            if selected is not matrix:
+                matrix, registration = selected, 'outer_rings'
         if not reduced and matrix is None:
             outer = matrix = register_outer_rings(balanced, prefer_complete=shafts_only)
             # A torn sheet may lose an outer contour with a small exposure
@@ -99,14 +104,6 @@ def recognize(image, arc, *, tone=True, rings=False, shafts_only=False, inspect_
                     if registration == 'triple':
                         contacts = [dict(p, spot=i) for p in contacts]
                     marks.extend(contacts)
-                if inspect_shafts and not spot and not marks:
-                    from ring_registration import centred_alternative
-                    candidate = centred_alternative(balanced, matrix)
-                    if candidate is not None:
-                        candidate = refine_projection(balanced, candidate)
-                        contacts = shaft_marks(balanced, candidate, **options)
-                        if contacts:
-                            matrix, registration, marks = candidate, 'outer_rings', contacts
             elif target:
                 marks = shaft_marks(balanced, matrix, patterned=True, margin=margin)
             else:

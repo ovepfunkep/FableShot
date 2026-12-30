@@ -247,19 +247,9 @@ std::optional<Matrix> validatedFit(const cv::Mat &src, const Matrix &initial, Ca
     return {};
 }
 
-bool ringVisible(const cv::Mat &image, const Matrix &h, double radius) {
-    const auto inv = h.inv();
-    for (int i = 0; i < 32; ++i) {
-        double theta = i * CV_PI / 16;
-        auto p = project(inv, Point(std::cos(theta), std::sin(theta)) * radius);
-        if (p.x < 0 || p.y < 0 || p.x >= image.cols || p.y >= image.rows) return false;
-    }
-    return true;
-}
-
-std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel cancelled, bool preferComplete = false,
+std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel cancelled, bool nearest = false,
                                     int rim = 200, std::vector<Matrix>* strip = nullptr, bool retry = false,
-                                    bool recoverCentre = false) {
+                                    const Matrix *primary = nullptr) {
     const bool reduced = rim < 200, rescue = reduced || retry;
     const double ratio = rescue ? std::min(1.,900./std::max(original.rows,original.cols)) : 1.;
     const double shift = (ratio-1)*.5;
@@ -270,8 +260,8 @@ std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel 
     cv::cvtColor(src, hsv, cv::COLOR_BGR2HSV);
     int size = std::max(3, cvRound(std::min(src.rows, src.cols) / (rescue ? 100. : outer ? 35. : 45.)) | 1);
     auto kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, {size, size});
-    std::optional<Matrix> best;
     std::vector<Matrix> fits;
+    if (primary) fits.push_back(*primary);
     for (int band = outer ? 1 : 0; band <= (outer ? 2 : 0); band++) {
         cv::Mat1b mask(src.size());
         if (!outer)
@@ -287,7 +277,8 @@ std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel 
                          outer ? cv::CHAIN_APPROX_SIMPLE : cv::CHAIN_APPROX_NONE);
         std::stable_sort(contours.begin(), contours.end(),
                          [](auto &a, auto &b) { return cv::contourArea(a) > cv::contourArea(b); });
-        for (int i = 0; i < std::min(int(contours.size()), rescue ? 4 : outer ? 2 : 1); i++) {
+        for (int i = 0; i < std::min(int(contours.size()), rescue ? 12 : outer ? 8 : 1); i++) {
+            check(cancelled);
             std::vector<cv::Point> hull;
             cv::convexHull(contours[i], hull);
             if (hull.size() < 5 || cv::contourArea(hull) < src.total() * (rescue ? .002 : outer ? .01 : .0025)) continue;
@@ -312,40 +303,64 @@ std::optional<Matrix> registerRings(const cv::Mat &original, bool outer, Cancel 
             if (found) fits.push_back(*found);
         }
     }
-    if (strip) {
-        auto center = [](const Matrix &h) { return project(h.inv(), {0, 0}); };
-        auto separation = [&](const Matrix &a, const Matrix &b) { return cv::norm(project(a, center(b))); };
-        std::vector<Matrix> unique;
-        for (const auto &h : fits) {
-            if (std::none_of(unique.begin(), unique.end(), [&](const auto &u) { return separation(u,h) <= .05; }))
-                unique.push_back(h);
+    auto center = [](const Matrix &h) { return project(h.inv(), {0, 0}); };
+    auto separation = [&](const Matrix &a, const Matrix &b) { return cv::norm(project(a, center(b))); };
+    std::vector<Matrix> unique;
+    for (const auto &h : fits)
+        if (std::none_of(unique.begin(), unique.end(), [&](const auto &u) { return separation(u,h) <= .05; }))
+            unique.push_back(h);
+    if (unique.empty() || (!nearest && unique.size() > 1)) return {};
+
+    // Compare printed centres in source pixels before considering contacts.
+    Point middle(original.cols * .5, original.rows * .5);
+    double best = 1e30, second = 1e30;
+    std::optional<Matrix> chosen;
+    auto consider = [&](const Matrix &h) {
+        double d = cv::norm(center(h) - middle);
+        if (d >= best) {
+            second = std::min(second, d);
+            return false;
         }
-        // Never guess a spot number from a cropped pair or a second column.
-        if (unique.size() != 3) return {};
-        std::sort(unique.begin(), unique.end(), [&](const auto &a, const auto &b) { return center(a).y < center(b).y; });
-        Point a = center(unique[1]) - center(unique[0]), b = center(unique[2]) - center(unique[1]);
-        if (std::min(a.y,b.y) <= std::max(std::abs(a.x),std::abs(b.x)) ||
-            a.dot(b) < .97 * cv::norm(a) * cv::norm(b)) return {};
-        for (int i = 0; i < 2; ++i)
-            for (double d : {separation(unique[i],unique[i+1]), separation(unique[i+1],unique[i])})
-                if (!(d >= .85 && d <= 1.65)) return {};
-        *strip = unique;
-        return unique[1];
-    }
-    auto visible = [&](const Matrix &h, double radius) { return ringVisible(original, h, radius); };
-    bool complete = preferComplete && !retry && fits.size() > 1 &&
-        std::any_of(fits.begin(), fits.end(), [&](const auto &h) { return visible(h, reduced ? rim / 200. : .6); });
-    for (const auto &found : fits) {
-        if (recoverCentre && !visible(found, .2)) continue;
-        if (complete && !visible(found, reduced ? .2 : .1)) continue;
-        if (!best)
-            best = found;
-        else {
-            auto p = (*best * found.inv()) * cv::Vec3d(0, 0, 1);
-            if (std::abs(p[2]) < 1e-8 || std::hypot(p[0], p[1]) > .05 * std::abs(p[2])) return {};
+        second = best;
+        best = d;
+        chosen = h;
+        return true;
+    };
+    if (rim == 100) {
+        // A complete vertical strip is one target. Cropped pairs cannot
+        // establish spot numbers. A single-spot profile cannot use a strip.
+        auto ordered = unique;
+        std::stable_sort(ordered.begin(), ordered.end(), [&](const auto &a, const auto &b) {
+            return center(a).y < center(b).y;
+        });
+        auto spaced = [&](const Matrix &u, const Matrix &v) {
+            for (double d : {separation(u,v), separation(v,u)})
+                if (!(d >= .85 && d <= 1.65)) return false;
+            return true;
+        };
+        for (size_t j = 1; j + 1 < ordered.size(); ++j) {
+            check(cancelled);
+            const auto &mid = ordered[j];
+            bool found = false;
+            for (size_t i = 0; i < j && !found; ++i) {
+                if (!spaced(ordered[i], mid)) continue;
+                for (size_t k = j + 1; k < ordered.size(); ++k) {
+                    Point a = center(mid) - center(ordered[i]), b = center(ordered[k]) - center(mid);
+                    if (std::min(a.y,b.y) <= std::max(std::abs(a.x),std::abs(b.x)) ||
+                        a.dot(b) < .97 * cv::norm(a) * cv::norm(b) || !spaced(mid, ordered[k])) continue;
+                    if (!strip) return {};
+                    if (consider(mid)) *strip = {ordered[i], mid, ordered[k]};
+                    found = true;
+                    break;
+                }
+            }
         }
     }
-    if (recoverCentre && best && (!visible(*best, .6) ||
-        cv::norm(project(*best, {original.cols * .5, original.rows * .5})) > .2)) return {};
-    return best;
+    if (!strip)
+        for (const auto &h : unique) consider(h);
+    if (second - best <= .5) {
+        if (strip) strip->clear();
+        return {};
+    }
+    return chosen;
 }
