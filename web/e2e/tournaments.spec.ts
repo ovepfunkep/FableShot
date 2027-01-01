@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { readDiary } from './stored-journal.ts';
 import { expect, test } from '@playwright/test';
 import { appendShot, completePractice, emptyPractice } from '../src/practice.ts';
@@ -136,17 +137,17 @@ test('one tournament holds several starts, links history, and can be removed wit
 });
 
 test('training setup links a start and a completed tournament keeps its protocol and prize effect', async ({ page }) => {
-  await page.addInitScript(() => {
+  await page.addInitScript((data) => {
     const key = 'app.fableshot.practice-diary.v1';
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ version: 1, entries: [], tournaments: [
-      { id: 'cup', title: 'Зимний кубок', from: '2026-11-11', to: null, venue: '', protocol: '', note: '', starts: [
+      { id: 'cup', attachments: [{id:'old', name:'old.png', type:'image/png', data}], title: 'Зимний кубок', from: '2026-11-11', to: null, venue: '', protocol: '', note: '', starts: [
         { id: 'start', category: 'Баребоу', bow: 'barebow', status: 'participated', result: '200', place: 3, participants: 8, sessionIds: [] },
       ] },
       { id: 'club', title: 'Клубный старт', from: '2026-11-10', to: null, venue: '', protocol: '', note: '', starts: [
         { id: 'start', category: '', bow: null, status: 'participated', result: '', place: null, participants: null, sessionIds: [] },
       ] },
     ] }));
-  });
+  }, protocolPng.toString('base64'));
   await page.goto('./');
   await page.getByTestId('home-change-conditions').click();
   await expect(page.getByLabel('Турнирный старт')).toBeHidden();
@@ -187,15 +188,25 @@ test('training setup links a start and a completed tournament keeps its protocol
     return canvas.toDataURL('image/png').split(',')[1];
   });
   await file.setInputFiles({ name: 'large.png', mimeType: 'image/png', buffer: Buffer.from(largePng, 'base64') });
-  await expect(editor.getByText('large.jpg', { exact: true })).toBeVisible();
+  await expect(editor.getByText('large.png', { exact: true })).toBeVisible();
+  const pdf = Buffer.alloc(13 * 1024 * 1024);
+  pdf.write('%PDF-1.7');
+  await file.setInputFiles({name:'large.pdf',mimeType:'application/pdf',buffer:pdf});
+  await expect(editor.getByText('large.pdf', {exact:true})).toBeVisible();
   await editor.getByRole('button', { name: 'Сохранить турнир' }).click();
+  await expect(editor).toHaveCount(0);
+  const attachments = (await readDiary(page)).tournaments!.find(t => t.id === 'cup')!.attachments!;
+  expect(attachments).toHaveLength(4);
+  expect(attachments.every(a => !!a.original && !a.data)).toBe(true);
+  expect(attachments[0].original).toEqual(attachments[1].original);
   await card.getByRole('button', { name: 'Завершить турнир' }).click();
   await page.getByRole('dialog', { name: 'Завершить турнир?' }).getByRole('button', { name: 'Завершить', exact: true }).click();
   await expect(card).toHaveAttribute('data-finish-effect', 'prize');
   await expect(card).toContainText('Завершён');
-  await card.getByText('Вложения · 2', { exact: true }).click();
+  await card.getByText('Вложения · 4', { exact: true }).click();
+  await expect(card.getByRole('img', {name:'old.png'})).toHaveJSProperty('naturalWidth', 1);
   await expect(card.getByRole('img', { name: 'protocol.png' })).toBeVisible();
-  await expect(card.getByRole('img', { name: 'large.jpg' })).toHaveJSProperty('naturalWidth', 512);
+  await expect(card.getByRole('img', { name: 'large.png' })).toHaveJSProperty('naturalWidth', 512);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const club = page.getByTestId('tournament-card').filter({ hasText: 'Клубный старт' });
   await club.getByRole('button', { name: 'Завершить турнир' }).click();
@@ -206,6 +217,10 @@ test('training setup links a start and a completed tournament keeps its protocol
   await page.getByTestId('nav-history').click();
   await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
   await expect(card).toContainText('Завершён');
-  await card.getByText('Вложения · 2', { exact: true }).click();
+  await card.getByText('Вложения · 4', { exact: true }).click();
+  await expect(card.getByRole('img', {name:'old.png'})).toHaveJSProperty('naturalWidth', 1);
+  const download = page.waitForEvent('download');
+  await card.getByRole('button', {name:'large.pdf'}).click();
+  expect((await readFile(await (await download).path())).equals(pdf)).toBe(true);
   await expect(card.getByRole('img', { name: 'protocol.png' })).toBeVisible();
 });

@@ -1,4 +1,5 @@
-import { duelFormats, endSide, type DuelFormat, type Outcome, type TieAttempt } from './duel.ts';
+import { duelFormats, earlyFinish, endSide, keepDuelRevision, type DiaryDuel, type DuelFormat, type Outcome, type TieAttempt } from './duel.ts';
+import { DuelTrend } from './DuelTrend.tsx';
 import { decisions, linkedScores, stageOutcome, type TournamentStage } from './tournament-stages.ts';
 import type { Series } from './practice.ts';
 import { useConfirmation } from './BottomSheet.tsx';
@@ -21,21 +22,38 @@ export function DuelScoreLine({ stage, series }: { stage: TournamentStage; serie
 const outcomes = { win: 'Победа', draw: 'Ничья', loss: 'Поражение' };
 const formats = Object.keys(duelFormats) as DuelFormat[];
 
+function DuelVersions({duel}:{duel:DiaryDuel}){
+  if(!duel.revisions?.length)return null;
+  return <details className="duel-revisions"><summary>Прежние версии · {duel.revisions.length}</summary>
+    {duel.revisions.map((v,i)=><section key={i}>
+      <strong>Версия {i+1} · {duelFormats[v.format].label}</strong>
+      {v.reported && <p>Протокол · {v.reported}</p>}
+      {v.confirmed && <p>{outcomes[v.confirmed]}</p>}
+      {v.ends.map((r,j)=><div key={j}>{j+1} · {r.us || r.members?.join(' / ') || (duelFormats[v.format].tieArrows===1?v.own[j]:null) || (v.own[j]===0?'0':'—')}
+        {' : '}{r.them || r.rivals?.join(' / ') || '—'}{r.outcome && ' · '+outcomes[r.outcome]}
+        {!!(r.penalty||r.theirPenalty) && ' · штрафы '+(r.penalty??0)+' / '+(r.theirPenalty??0)}</div>)}
+      {v.attempts.map((a,j)=><div key={j}>Перестрелка {j+1} · {a.us || '—'} : {a.them || '—'} {a.decision && outcomes[a.decision]} {a.reason}</div>)}
+    </section>)}
+  </details>;
+}
+
 export function DuelHistory({ stage, series }: { stage: TournamentStage; series: Series[] }) {
   const duel = stage.duel;
   if (!duel) return null;
   const rules = duelFormats[duel.format];
   const own = linkedScores(stage, series);
+  const stop = earlyFinish(duel,own,stage.result)?.revised.stopAfter;
   const last = Math.max(own.map(n=>n!=null).lastIndexOf(true),duel.ends.map(row=>
     !!(row.us || row.them || row.outcome || row.members?.some(Boolean) || row.rivals?.some(Boolean))).lastIndexOf(true));
   return <div className="ts-history">
+    <DuelTrend stage={stage} series={series} />
     {Array.from({length:last+1},(_,i) => {
       const row = duel.ends[i] ?? {};
       const a = endSide(row,"us",rules.arrows,rules.tieArrows === 1 ? own[i] : null);
       const b = endSide(row,"them",rules.arrows);
       return <div key={i} className="ts-line"><span>{rules.target ? 'Сет' : 'Серия'} {i+1}</span>
         <b>{Number.isFinite(a) ? a : '—'} : {Number.isFinite(b) ? b : '—'}</b>
-        {row.outcome ? <span>{outcomes[row.outcome]}</span> :
+        {stop && i>=stop ? <span>Вне зачёта</span> : row.outcome ? <span>{outcomes[row.outcome]}</span> :
           i<last && (a==null || b==null) && <span>Пропуск</span>}
       </div>;
     })}
@@ -44,24 +62,26 @@ export function DuelHistory({ stage, series }: { stage: TournamentStage; series:
       {(a.ourMm != null || a.theirMm != null) && <small>{a.ourMm ?? '—'} / {a.theirMm ?? '—'} мм</small>}
       {a.decision && <p>{a.decision === 'draw' ? 'Повтор' : outcomes[a.decision]} · {a.reason}</p>}
     </div>)}
+    <DuelVersions duel={duel}/>
   </div>;
 }
 
-export function DuelSheet({ stage, series, update }: {
-  stage: TournamentStage; series: Series[]; update: (patch: Partial<TournamentStage>) => void;
+export function DuelSheet({ stage, series, update, live=false }: {
+  stage: TournamentStage; series: Series[]; update: (patch: Partial<TournamentStage>) => void; live?:boolean;
 }) {
   const duel = stage.duel;
   const {ask,confirmation}=useConfirmation();
   const rules = duel && duelFormats[duel.format];
   const own = linkedScores(stage, series);
   const result = stageScore(stage, series);
+  const early=duel && !stage.decision && earlyFinish(duel,own,stage.result);
   const hasData = duel && (duel.ends.some(e => e.us || e.them || e.outcome || e.members?.some(Boolean) || e.rivals?.some(Boolean) || e.penalty || e.theirPenalty) || duel.attempts.length > 0);
   function attempt(index: number, patch: Partial<TieAttempt>) {
     if (duel) update({ duel: { ...duel, attempts: duel.attempts.map((a,i) => i === index ? { ...a, ...patch } : a) } });
   }
   return <>{confirmation}<details className="ts-duel">
     <summary>Расчёт матча{result && result.state !== 'empty' && result.state !== 'conflict' && result.score.some(Boolean)
-      ? ' · ' + result.score.join(':') : ''}</summary>
+    ? ' · ' + result.score.join(':') : ''}</summary>
     <label>Формат матча<select value={duel?.format ?? ''} disabled={!!hasData} onChange={event => {
       const format = event.target.value as DuelFormat;
       const outcome=duel?.confirmed ?? (stage.decision==='win'||stage.decision==='loss'?stage.decision:undefined);
@@ -80,6 +100,13 @@ export function DuelSheet({ stage, series, update }: {
       {Object.entries(decisions).map(([id,label])=><option key={id} value={id}>{label}</option>)}
     </select></label>
     <DuelScoreLine stage={stage} series={series} />
+    {early && duel && (duel.stopAfter===early.revised.stopAfter
+      ? <small>Зачёт до сета {duel.stopAfter} включительно. Остальные серии сохранены.</small>
+      : !live && <button type="button" onClick={()=>ask({title:'Пересчитать результат?',
+        detail:'Зачесть первые '+early.revised.stopAfter+' сета. Остальные серии останутся в дневнике.',
+        action:'Пересчитать',accept:()=>update({duel:keepDuelRevision(early.revised,duel,own,stage.result)})})}>
+        До досрочной победы · {early.result.score.join(' : ')}</button>)}
+    {duel && <DuelVersions duel={duel}/>}
     {duel && rules && <>
       <small>Сумма или стрелы через пробел. X — 10, M — промах.</small>
       {Array.from({ length: rules.ends }, (_, i) => {

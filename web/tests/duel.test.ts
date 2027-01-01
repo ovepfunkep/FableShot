@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateDuel, endValue, validDuel, type DiaryDuel, type Outcome } from '../src/duel.ts';
+import { calculateDuel, duelTimeline, earlyFinish, endValue, keepDuelRevision, validDuel, type DiaryDuel, type Outcome } from '../src/duel.ts';
 import { scoreDuel, type DuelCard } from '../src/arena-scoring.ts';
 
 const sets = (...values: Outcome[]): DiaryDuel => ({
@@ -97,4 +97,41 @@ test('reject unsupported snapshots without rejecting incomplete input', () => {
   assert.equal(validDuel(d), true);
   for (const patch of [{version:2}, {format:'toString'}, {ends:[null]}, {attempts:[{ourMm:-1}]}, {ends:[{them:12}]}])
     assert.equal(validDuel({...d,...patch}), false);
+});
+
+test('editing the deciding set requires acknowledgement, preserves the old match and all five ends',()=>{
+  const before=sets('loss','win','loss','win','win');
+  const corrected=sets('win','win','loss','win','win');
+  const own=[26,27,25,26,27];
+  assert.equal(calculateDuel(corrected,own).state,'conflict');
+  const proposal=earlyFinish(corrected,own)!;
+  assert.equal(proposal.revised.stopAfter,4);
+  const saved=keepDuelRevision(proposal.revised,before,own,'');
+  assert.equal(validDuel(JSON.parse(JSON.stringify(saved))),true);
+  assert.deepEqual(calculateDuel(saved,own).score,[6,2]);
+  assert.equal(calculateDuel(saved,own).winner,'win');
+  assert.equal(saved.ends.length,5);
+  assert.equal(saved.revisions![0].own[4],27);
+  assert.equal(saved.revisions![0].ends[0].outcome,'loss');
+  assert.equal(duelTimeline(saved,own).length,4);
+  // A later correction can reopen an excluded set without copying an arrow.
+  saved.ends[0]={outcome:'loss'};
+  assert.deepEqual(calculateDuel(saved,own).score,[6,4]);
+  saved.ends[0]={outcome:'win'};saved.ends[2]={outcome:'win'};
+  assert.equal(calculateDuel(saved,own).state,'conflict');
+  assert.deepEqual(earlyFinish(saved,own)!.result.score,[6,0]);
+  assert.equal(earlyFinish(saved,own,'6:4'),null);
+  assert.equal(validDuel({...saved,revisions:[{...saved.revisions![0],own:['bad']}]}),false);
+  assert.equal(validDuel({...saved,stopAfter:5}),false);
+});
+
+test('set and aggregate timelines distinguish missing values from zero and keep later known results',()=>{
+  const d=sets();
+  d.ends=[{them:'0'},{},{them:'24'},{},{}];
+  assert.deepEqual(duelTimeline(d,[21,24,24,null]).map(r=>[r.score,r.gap]),[[[2,0],false],[[2,0],true],[[3,1],true]]);
+  assert.equal(earlyFinish(d,[21,24,24,null]),null);
+  d.format='total';
+  assert.deepEqual(duelTimeline(d,[21,24,24]).map(r=>[r.score,r.gap]),[[[21,0],false],[[45,0],true],[[69,24],true]]);
+  assert.equal(earlyFinish(d,[]),null);
+  assert.deepEqual(duelTimeline({...sets('win','win','draw','loss'),format:'pairSets'},[]).at(-1)?.score,[5,1]);
 });

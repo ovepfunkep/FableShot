@@ -1,0 +1,65 @@
+.practice > .competition-bar { margin-inline:16px; }
+.practice .competition-bar .live-goal {
+  display:grid; grid-template-columns:1fr auto; flex:1; text-align:left; align-items:center;
+  gap:2px 6px; padding:2px 0; font-size:clamp(12px,3.55vw,14px); line-height:1.3;
+}
+.live-goal strong { font-size:clamp(17px,5.25vw,23px); letter-spacing:-.03em; }
+.live-goal :is(b,span:last-child) { text-align:right; }
+.live-goal progress { grid-column:1/-1; display:block; appearance:none; width:100%; height:4px; background:var(--edge); border:0; border-radius:4px; overflow:hidden; }
+.live-goal progress::-webkit-progress-bar { background:var(--edge); }
+.live-goal progress::-webkit-progress-value { background:var(--accent); }
+.live-goal progress::-moz-progress-bar { background:var(--accent); }
+.live-board { margin:0 16px; font-variant-numeric:tabular-nums; container-type:inline-size; }
+.live-board button { color:var(--ink); background:none; border:none; font:inherit; border-radius:14px; padding:0; }
+.live-board button:active { background:var(--raised); }
+.live-halves { position:relative; display:grid; grid-template-columns:1fr 1fr; min-height:clamp(67px,20cqw,82px); }
+.live-halves:after { content:':'; font-size:24px; font-weight:750; position:absolute; left:50%; top:calc(50% + 6px); transform:translate(-50%,-50%); pointer-events:none; }
+.live-halves > button { display:grid; min-width:0; grid-template-columns:1fr auto; gap:5px; align-items:center; padding-right:10px; }
+.live-halves > button:last-child { padding:0 0 0 10px; grid-template-columns:auto 1fr; }
+.live-halves > button strong { line-height:1; margin-top:17px; font-size:clamp(39px,12.4cqw,54px); }
+.live-board[data-total] .live-halves strong { font-size:clamp(24px,8cqw,39px); }
+.live-halves > button:first-child strong { color:var(--accent); }
+.live-who { min-width:0; display:grid; gap:3px; justify-items:center; }
+.live-who b { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; line-height:1.15; font-size:clamp(14px,4cqw,17px); overflow-wrap:anywhere; }
+.live-who small { font-size:clamp(12px,3.8cqw,14px); line-height:1.1; font-weight:700; display:flex; align-items:center; white-space:nowrap; }
+.live-halves button:last-child small { color:var(--accent); border-radius:16px; background:color-mix(in srgb,var(--accent) 12%,transparent); padding:4px 2px 4px 7px; }
+.live-who svg { height:14px; width:14px; }
+.live-caption { pointer-events:none; position:absolute; inset:0 0 auto; text-align:center; font-size:13px; font-weight:750; }
+.live-caption[data-deciding] { color:var(--tournament-gold); }
+.live-reader { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.live-ends { display:flex; gap:4px; }
+.live-ends button { flex:1; min-height:44px; min-width:0; font-size:clamp(12px,4.1cqw,16px); line-height:1.15; font-weight:650; display:grid; place-content:center; background:var(--surface); border-radius:12px; }
+.live-ends button span { font-size:12px; }
+.live-ends button[data-value=win] { background:color-mix(in srgb,var(--accent) 16%,transparent); color:var(--accent); }
+.live-ends button[data-value=loss] { background:color-mix(in srgb,var(--tournament-gold) 12%,transparent); color:var(--tournament-gold); }
+.live-ends button[aria-current] { box-shadow:inset 0 0 0 2px var(--accent); }
+.live-ends button:disabled { opacity:.58; }
+.practice:has(> .live-board) .stage-summary { padding:4px 16px; }
+#root .practice:has(> .live-board) .stage-summary .stage-tile { padding:0 9px; min-height:44px; grid-template-rows:1fr; grid-template-columns:1fr auto; align-items:center; }
+.practice:has(> .live-board) .stage-tile .tile-heading { grid-column:1; }
+.practice:has(> .live-board) .stage-tile .tile-score { grid-column:2; grid-row:1; font-size:16px!important; }
+.practice:has(> .live-board) .stage-tile .tile-average,.practice:has(> .live-board) .stage-tile-container:has(.stage-rank-slot) .tile-score { display:none; }
+.competition-options .live-keys,.live-modes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+.live-modes { display:flex; gap:1px; border:1px solid var(--edge); padding:3px; border-radius:30px; }
+#root .live-modes button { flex:1; border:none; border-radius:24px; background:none; font-size:13px; padding:3px; font-weight:700; }
+#root .live-modes button[aria-pressed=true] { background:var(--accent); color:var(--on-accent); }
+#root .live-keys button { font-size:20px; font-weight:750; min-height:48px; display:grid; place-items:center; }
+.live-entry-total { display:flex; align-items:center; justify-content:space-between; min-height:40px; }
+.live-entry-total strong { font-size:clamp(20px,7vw,28px); letter-spacing:.03em; }
+.live-entry-total span { color:var(--muted); font-weight:700; }
+.live-entry .sheet-title,.live-entry h2 { overflow-wrap:anywhere; }
+.live-finish { width:100%; position:relative; isolation:isolate; display:grid; gap:2px; padding:6px!important; justify-items:center; border-radius:20px; overflow:hidden; }
+.live-finish strong { font-size:clamp(18px,5.5vw,25px); }
+.live-finish small { font-size:14px; overflow:hidden; max-width:100%; white-space:nowrap; text-overflow:ellipsis; }
+.live-finish[data-winner=win] { background:color-mix(in srgb,var(--accent) 9%,transparent); }
+.live-finish[data-winner=win] strong { color:var(--accent); }
+.live-recap { display:grid; gap:6px; text-align:center; }
+.live-recap > strong { font-size:clamp(24px,7.5vw,36px); letter-spacing:-.04em; }
+.duel-revisions section { padding:8px; background:var(--surface); margin-block:6px; border-radius:12px; }
+.duel-revisions summary { min-height:44px; align-content:center; }
+@media(prefers-reduced-motion:no-preference) {
+  html[data-motion=on] .live-finish[data-premiere] strong { animation:live-arrival .45s ease-out both; }
+  html[data-motion=on] .live-finish[data-premiere][data-winner=win]::before { content:''; position:absolute; width:145px; height:145px; align-self:center; border-radius:50%; border:solid 3px var(--accent); box-shadow:0 0 0 15px var(--surface),0 0 0 17px var(--accent),0 0 0 36px var(--surface),0 0 0 37px var(--accent); z-index:-1; animation:live-rings 1.05s both; }
+}
+@keyframes live-arrival { from { transform:translateY(7px); opacity:.5 } to { opacity:1 } }
+@keyframes live-rings { from { transform:scale(.3);opacity:.45 } to { transform:scale(1.7);opacity:0 } }

@@ -1,3 +1,4 @@
+import { maxBytes } from './native-source-store.ts';
 import { checkedUnzip } from './checked-zip.ts';
 import type { TournamentStart } from './tournaments.ts';
 import type { TournamentStage } from './tournament-stages.ts';
@@ -24,7 +25,7 @@ export function validRow(r:ProtocolRow) {
 }
 export function validChange(change:ProtocolChange,depth=0):boolean {
   const o=change?.original;
-  if(o!==undefined && (!o || !Number.isSafeInteger(o.bytes) || o.bytes<1 || o.bytes>5*1024*1024 ||
+  if(o!==undefined && (!o || !Number.isSafeInteger(o.bytes) || o.bytes<1 || o.bytes>maxBytes ||
     typeof o.sha256!=='string' || !/^[0-9a-f]{64}$/.test(o.sha256) || !['pdf','xlsx','csv','json'].includes(o.extension))) return false;
   return depth<100 && !!change && (change.stageId===undefined || typeof change.stageId==='string' && change.stageId.length<=512) &&
     (change.created===undefined || change.created===true) && (change.previous===undefined || validChange(change.previous,depth+1)) && validRow(change.row) && typeof change.source==='string' && change.source.length<=160 &&
@@ -126,9 +127,9 @@ export function protocolPage(items:PdfCell[]) {
   }
   return lines;
 }
-const limit = 5*1024*1024;
+const limit = maxBytes;
 export async function readGrid(file:File,pageNumber:number) {
-  if(file.size>limit || !Number.isSafeInteger(pageNumber) || pageNumber<1)throw Error('Проверь страницу и размер файла до 5 МБ.');
+  if(file.size>limit || !Number.isSafeInteger(pageNumber) || pageNumber<1)throw Error('Проверь страницу и размер файла до 64 МБ.');
   const pdf=await import('pdfjs-dist');
   pdf.GlobalWorkerOptions.workerSrc=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
   const task=pdf.getDocument({data:await file.arrayBuffer(),isEvalSupported:false});
@@ -143,7 +144,7 @@ export async function readGrid(file:File,pageNumber:number) {
   } finally {await task.destroy();}
 }
 export async function protocolText(file:File) {
-  if(file.size>limit) throw Error('Файл больше 5 МБ');
+  if(file.size>limit) throw Error('Файл больше 64 МБ');
   if(/\.xlsx$/i.test(file.name)) {
     const files=checkedUnzip(new Uint8Array(await file.arrayBuffer()),{
       maxInputBytes:limit,maxExpandedBytes:20*1024*1024,maxEntries:500,allowedName:()=>true

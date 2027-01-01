@@ -24,6 +24,6 @@ export function trends(rows:ReturnType<typeof comparisons>) {
     const group=groups.get(key)??[];
     group.push(row);groups.set(key,group);
   }
-  return [...groups.values()].map(group=>({first:group[0],n:group.length,
+  return [...groups.values()].map(group=>({first:group[0],rows:group,n:group.length,
     delta:group.length>1 && group.at(-1)!.date!==group[0].date ? group.at(-1)!.gap!-group[0].gap!:null}));
 }

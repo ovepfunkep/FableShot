@@ -83,7 +83,7 @@ export function ProtocolImport({start,onChange}:{start:TournamentStart;onChange:
         setFile(file);setShowPages(!value.trim());setKeep(false);setText(value);setSource(file.name.slice(0,160));
         if(!value.trim() && /\.pdf$/i.test(file.name))setError('Нет строк для автоматического разбора. Перенеси нужную строку со страницы.');
         else preview(value);
-      } catch {setError('Не удалось прочитать таблицу. Проверь формат и размер до 5 МБ.');}
+      } catch {setError('Не удалось прочитать таблицу. Проверь формат и размер до 64 МБ.');}
       finally { setBusy(false); }
     }}/>
     <button type="button" className="text-action" onClick={async()=>{

@@ -1,0 +1,120 @@
+.cup-page .tournament-list, .cup-data, .cup-upcoming { grid-template-columns:minmax(0,1fr); }
+.cup-page .tournament-list {gap:16px}
+.cup-page .topbar .text-action {margin-left:auto;white-space:nowrap}
+.cup-upcoming {display:grid;gap:14px; padding-top:6px}
+.cup-upcoming h2,.cup-past,.cup-data h2,.cup-data h3,.cup-upcoming p {margin:0;line-height:1.13;overflow-wrap:anywhere}
+.cup-upcoming h2 {font-size:clamp(29px,9vw,40px);font-weight:850;letter-spacing:-.043em}
+.cup-upcoming p {font-size:14px;line-height:1.35;font-weight:600;color:var(--muted)}
+.cup-kicker {display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-weight:800;letter-spacing:.055em;text-transform:uppercase}
+.cup-kicker b {color:var(--accent)}
+.cup-live {display:flex;gap:10px;align-items:center;justify-content:space-between}
+.cup-live p {margin-top:7px}
+.cup-dial {width:clamp(86px,26vw,112px);aspect-ratio:1;display:grid;align-content:center;justify-items:center;position:relative;flex:none}
+.cup-dial svg {position:absolute;width:100%;height:100%;transform:rotate(-90deg);fill:none;stroke:var(--edge);stroke-width:6px}
+.cup-dial circle+circle {stroke:var(--accent);stroke-linecap:round}
+.cup-dial b {font-weight:850;font-size:26px;line-height:1.1}
+.cup-dial small {font-size:11px}
+.cup-tools,.cup-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cup-tools button,.cup-import,.cup-actions>button,.cup-results,.cup-award-link,.cup-data button.cup-row,.cup-tabs button,.cup-rounds button {
+  display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;min-width:0;padding:8px 12px;
+  font:inherit;font-weight:750;font-size:14px;line-height:1.2;color:var(--ink);border:1px solid var(--edge);
+  background:color-mix(in srgb,var(--ink) 6%,transparent);border-radius:22px;cursor:pointer;overflow-wrap:anywhere;
+}
+.cup-actions>button {justify-content:flex-start;text-align:left;min-height:56px;border-radius:20px}
+.cup-tools button{font-size:13px;border-color:color-mix(in srgb,var(--ink) 44%,transparent)}
+.cup-actions svg,.cup-import svg,.cup-results svg,.cup-award-link>svg:last-child {width:21px;height:21px;flex:none;color:var(--accent)}
+.cup-actions>button.cup-join {grid-column:1/-1;background:none;border:none;padding-inline:0;min-height:44px}
+.cup-actions .cup-join:after {content:'›';font-size:22px;margin-left:auto}
+.cup-actions .cup-join svg {border-radius:100%;background:var(--edge);width:36px;height:36px;padding:8px}
+.cup-past {font-size:20px;letter-spacing:-.035em;margin-top:8px}
+.cup-legacy {order:10;margin:0;font-size:13px;color:var(--muted)}
+.cup-legacy summary {cursor:pointer;padding:12px 0}
+#root .cup-page .tournament-card {padding:0;border:none;background:none;min-width:0}
+#root .cup-page .tournament-card:is(.rival-book,.rival-cups) {padding:12px 14px}
+.cup-page .tournament-card>.tournament-note {padding:4px 8px}
+.cup-page .tournament-card>footer .text-action {min-height:44px;padding-inline:12px}
+.cup-page .tournament-card>.tournament-attachments {padding-inline:12px}
+.cup-page .tournament-attachments summary {min-height:44px;align-content:center}
+.cup-page .tournament-result-header span {max-width:42%}
+.cup-page .cup-live h2 {text-wrap:balance}
+.cup-page .cup-live>div:first-child {min-width:0}
+.cup-page .cup-dial b {max-width:100%;font-size:clamp(22px,6.6vw,32px)}
+.cup-page .tournament-card>.cup-cover {
+  background:#073843 url('./cup-range.svg') center 43%/cover;color:#fff;isolation:isolate;
+  position:relative;overflow:hidden;border-radius:24px;padding:18px;align-items:flex-end;min-height:clamp(148px,45vw,230px);
+}
+.cup-cover>img,.cup-cover:before {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.cup-cover:before {content:'';background:linear-gradient(90deg,rgba(0,22,29,.92),rgba(0,28,30,.07) 95%),linear-gradient(0deg,#032432aa,transparent 65%);z-index:-1}
+.cup-page .cup-cover h2 {font-size:clamp(24px,6.8vw,32px);line-height:1.1;margin:4px 0;letter-spacing:-.032em;color:#fff}
+.cup-cover small {font-size:12px;font-weight:700;overflow-wrap:anywhere}
+.cup-cover>div{max-width:90%;text-shadow:0 1px 5px #002631}
+#root .cup-cover .icon-button {position:absolute;right:6px;top:6px;color:white;background:#001b279c;border-radius:50%;width:44px;height:44px}
+.cup-page .tournament-result {border:none;border-left:1px solid var(--edge);margin:14px 0 14px 6px;padding:4px 0 0 16px;border-radius:0}
+.cup-page .tournament-result-header {position:relative}
+.cup-page .tournament-result-header:before {content:'';position:absolute;left:-22px;width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.cup-page .tournament-result-header h3 {color:var(--accent);font-size:15px}
+.cup-page .tournament-result-header span {text-align:right}
+.cup-page .tournament-score-row strong {font-size:18px}
+.cup-page .tournament-score-row {margin:12px 0}
+.cup-page .tournament-result summary {min-height:44px}
+.cup-complete {display:block;margin-top:8px;color:var(--muted)}
+.cup-results,.cup-award-link {width:100%;justify-content:flex-start;border:0;border-radius:0;background:none;padding:6px 0;border-bottom:1px solid var(--edge)}
+.cup-results svg:last-child,.cup-award-link>svg:last-child {margin-left:auto}
+.cup-data {display:grid;gap:12px;font-size:14px;overflow-wrap:anywhere;line-height:1.35;font-variant-numeric:tabular-nums;padding-bottom:8px}
+.cup-data progress {width:100%;accent-color:var(--accent)}
+.cup-data small {display:block;color:var(--muted);font-size:12px;font-weight:550;line-height:1.4}
+.cup-data h2 {font-size:23px;letter-spacing:-.025em}
+.cup-data h3 {margin-top:10px}
+.cup-data p {margin:0;font-size:14px}
+.cup-data input:not([type=checkbox]),.cup-data select,.cup-upcoming select {
+  display:block;width:100%;max-width:100%;min-width:0;min-height:46px;padding:8px 10px;
+  border-radius:14px;background:var(--raised);border:1px solid var(--edge);color:var(--ink);font:inherit;font-size:15px;
+}
+.cup-data label:not(.cup-check) {display:grid;gap:6px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.cup-check {display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px}
+.cup-check input {width:20px;height:20px;flex:none;accent-color:var(--accent)}
+.cup-data summary {font-weight:700;cursor:pointer;min-height:44px;align-content:center}
+.cup-source {display:grid;gap:5px;border-top:1px solid var(--edge);padding-block:10px;grid-template-columns:minmax(0,1fr)}
+.cup-row,.cup-data button.cup-row,.cup-bout summary {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border:none;background:none;border-radius:0;border-bottom:1px solid var(--edge);width:100%;text-align:left;min-height:46px}
+.cup-data button.cup-row span,.cup-bout summary span {flex:1}
+.cup-data button.cup-row b,.cup-bout summary b {flex:none}
+.cup-picks {max-height:34dvh;overflow:auto;overscroll-behavior:contain}
+.cup-row.cup-runner b {width:22px;text-align:center;color:var(--muted)}
+.cup-row.cup-runner strong {color:var(--accent);font-size:17px}
+.cup-tabs,.cup-rounds {display:flex;gap:2px;align-items:center;flex-wrap:wrap}
+.cup-tabs {border:1px solid var(--edge);border-radius:28px;padding:3px}
+.cup-tabs button,.cup-rounds button {flex:1 1 auto;min-height:44px;font-size:13px;padding:5px 7px;background:none;border:none}
+.cup-rounds button {flex:0 1 auto;border:1px solid var(--edge);padding-inline:13px}
+.cup-data button[aria-pressed=true],.cup-tabs button[aria-pressed=true] {color:var(--surface);background:var(--ink)}
+.cup-import + input[type=file][hidden] {display:none!important}
+.cup-bout {min-width:0}
+.cup-bout summary {list-style:none}
+.cup-bout summary:after {content:'›';font-size:18px;color:var(--muted)}
+.cup-bout[open]>summary:after {transform:rotate(90deg)}
+.cup-bout .text-action {display:block;max-width:100%;overflow-wrap:anywhere;white-space:normal;min-height:44px;text-align:left}
+.cup-numbers,.cup-ends {display:flex;gap:6px;margin-block:6px}
+.cup-numbers>span,.cup-ends>div {flex:1;display:grid;gap:3px;align-content:start;text-align:center;font-size:12px;color:var(--muted);min-width:0}
+.cup-numbers b {font-size:24px;line-height:1.16;color:var(--ink);letter-spacing:-.03em}
+.cup-ends strong {font-size:20px;color:var(--ink)}
+.cup-ends .won strong {color:var(--accent)}
+.cup-ends .lost strong {color:light-dark(#984508,#ffcb81)}
+.cup-range>div {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;margin-top:8px}
+.tournament-link-picker .cup-range>div button {padding:3px 1px;margin:0;border-radius:8px;min-height:50px;font-size:12px}
+.cup-range button b {display:block;font-size:14px}
+.tournament-link-picker .cup-range button[aria-pressed=true] {color:var(--surface);background:var(--ink)}
+.cup-range [data-first] {outline:3px solid var(--accent)}
+.cup-page .ts-reports .cup-stage-row {display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;padding-block:12px;font-size:14px}
+.cup-stage-row>span {flex:1}
+.cup-stage-row>b {text-align:right;font-size:18px;max-width:50%}
+.cup-stage-row:after {content:'›';font-size:18px;color:var(--muted)}
+.cup-preview small {display:block;color:var(--muted)}
+.cup-page .cup-preview summary {min-height:44px}
+.cup-dots {display:flex;gap:4px;justify-content:flex-end;margin-top:4px}
+.cup-dots i {width:8px;height:8px;border-radius:50%;border:1px solid currentColor}
+.cup-dots [data-outcome=win] {background:var(--accent);border-color:var(--accent)}
+.cup-dots [data-outcome=draw] {border-radius:1px;transform:rotate(45deg)}
+@media(max-width:350px) {
+  .cup-actions>button,.cup-tools button {padding:8px;gap:5px;font-size:13px}
+  .cup-tabs button {font-size:12px;padding-inline:4px}
+  .cup-row,.cup-data button.cup-row {gap:5px}
+}

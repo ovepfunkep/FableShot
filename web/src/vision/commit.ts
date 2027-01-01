@@ -64,6 +64,10 @@ export function visionSnapshot(diary: Diary, entry: DiaryEntry): VisionSnapshot 
 
 export type VisionCommit = 'saved' | 'conflict' | 'invalid' | 'failed';
 
+// A scanned batch has no observed release order. Sort its complete shot records
+// by score; equal scores keep their relative order and all metadata stays attached.
+export function compareScanScore(a: Shot, b: Shot): number { return b.points - a.points; }
+
 export async function commitVisionReview(snapshot: VisionSnapshot, marks: readonly DraftMark[],
   write: (change: (diary: Diary) => Diary, entryId: string) => Promise<boolean>,
   read: () => Diary | null, active: () => boolean, photo?: SeriesPhoto,
@@ -90,6 +94,8 @@ export async function commitVisionReview(snapshot: VisionSnapshot, marks: readon
     (following ? followingShots : shots).push(shot);
   }
   if (currentRoundMarks && shots.length !== currentRoundMarks.size) return 'invalid';
+  shots.sort(compareScanScore);
+  followingShots.sort(compareScanScore);
   if (photo && !validSeriesPhotos([photo], new Set([snapshot.seriesId]))) return 'invalid';
   let applied = false;
   let followingSeriesId: number | undefined;

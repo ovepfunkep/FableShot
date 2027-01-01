@@ -100,7 +100,13 @@ export function ClubRoster({club,send}:{club:Club;send:Dispatch}) {
       <option value="manual">Вручную</option><option value="auto">Авто</option></select></label>;
   }
   const patch = (change:Partial<Athlete>) => set({...p,...change});
-  return <><div className="arena-section-heading"><h2>Состав</h2><small>{club.people.length} уч.</small></div>
+  const assigned=club.people.filter(person=>person.shield);
+  const teamsReady=club.people.filter(person=>person.team);
+  return <><div className="arena-team-meter">
+    <span><small>Участники</small><b>{club.people.length}</b></span>
+    {club.rules.size>1 && <span><small>В командах</small><b>{teamsReady.length}</b></span>}
+    <span><small>Со щитом</small><b>{assigned.length}</b></span>
+  </div>
     {!editing && <div className="arena-form-fields arena-form-section">
       {club.rules.size > 1 && assignment('Составы команд',teams,setTeams)}
       {assignment('Расстановка по щитам',shields,setShields)}
@@ -119,8 +125,6 @@ export function ClubRoster({club,send}:{club:Club;send:Dispatch}) {
       if (await send({type:'athlete',...(pendingTeam && {pendingTeam:true as const}),person:{...p,name:p.name.trim(),team:pendingTeam ? '' : p.team.trim(),shield:autoShield ? '' : p.shield.trim(),face:autoShield ? '' : p.face.trim()}}))
         set({...blank(),team:p.team,shield:p.shield,bow:p.bow});
     }}>
-      <label>Личный коэффициент, %<input type="number" min={1} max={1000} placeholder={String(club.rules.coefficients?.[p.bow]??100)} value={p.coefficient ?? ''}
-        onChange={e=>patch({coefficient:e.target.value?Number(e.target.value):undefined})}/></label>
       <label>Имя участника<input required maxLength={80} value={p.name} onChange={e => patch({name:e.target.value})}/></label>
       <div className="arena-form-fields"><label>Тип лука<select value={p.bow} onChange={e => patch({bow:e.target.value as Athlete['bow']})}>
         {bows.map(b => <option key={b} value={b}>{bowCategoryName(b)}</option>)}</select></label>
@@ -130,6 +134,8 @@ export function ClubRoster({club,send}:{club:Club;send:Dispatch}) {
       {!autoShield && <><label>Щит<input maxLength={80} value={p.shield} onChange={e => patch({shield:e.target.value})}/></label>
       <label>Мишень на щите<input maxLength={80} value={p.face} onChange={e => patch({face:e.target.value})}/></label></>}</div>
       <details className="arena-advanced"><summary>Личная таблица очков</summary>
+        <label>Личный коэффициент, %<input type="number" min={1} max={1000} placeholder={String(club.rules.coefficients?.[p.bow]??100)} value={p.coefficient ?? ''}
+          onChange={e=>patch({coefficient:e.target.value?Number(e.target.value):undefined})}/></label>
         <label className="arena-check"><input type="checkbox" checked={!!p.override}
           onChange={e => patch({override:e.target.checked ? club.rules.maps[p.bow] : undefined})}/>Задать для участника</label>
         {p.override && <MapEditor value={p.override} change={override => patch({override})}/>}</details>

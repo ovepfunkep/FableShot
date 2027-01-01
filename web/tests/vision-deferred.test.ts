@@ -49,6 +49,24 @@ test('resuming a persisted draft does not overwrite the next series and is idemp
   assert.deepEqual(stored.entries[0].visionDrafts, []);
 });
 
+test('deferred scanned scores are saved descending; ties keep their original points and later manual shots stay intact', async () => {
+  const { diary, draft } = setup();
+  const marks: DraftMark[] = [
+    { ...mark, id: 'low', point: { x: .25, y: 0 } },
+    { ...mark, id: 'high', point: { x: 0, y: 0 } },
+    { ...mark, id: 'equal', point: { x: 0, y: .25 } },
+  ];
+  const capture = { ...draft, marks };
+  let stored = storeVisionDraft(diary, capture);
+  stored = { ...stored, entries: [{ ...stored.entries[0], practice: appendShot(stored.entries[0].practice, miss) }] };
+  const write: Parameters<typeof commitDeferredVisionDraft>[2] = async edit => { stored = edit(stored); return true; };
+  assert.equal(await commitDeferredVisionDraft(capture, marks, write, () => stored, () => true), 'saved');
+  const shots = findSeries(stored.entries[0].practice, draft.snapshot.seriesId)!.series.shots;
+  assert.deepEqual(shots.map(s => s.points), [10, 8, 8]);
+  assert.deepEqual(shots.map(s => s.point), [marks[1].point, marks[0].point, marks[2].point]);
+  assert.deepEqual(currentSeries(stored.entries[0].practice)?.series.shots, [miss]);
+});
+
 test('failed save preserves the draft; deleting it leaves all saved scores alone', async () => {
   const { diary, draft } = setup();
   const stored = storeVisionDraft(diary, draft);

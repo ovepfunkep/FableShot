@@ -34,7 +34,7 @@ test('round split explicitly assigns impacts, shares one image and writes both r
     stored = next;
     return true;
   };
-  const commit = () => commitVisionReview(snapshot, marks, write, () => stored, () => true, photo, new Set(['1', '2']));
+  const commit = () => commitVisionReview(snapshot, [...marks].reverse(), write, () => stored, () => true, photo, new Set(['1', '2']));
   assert.equal(await commit(), 'saved');
   assert.equal(await commit(), 'conflict');
   assert.equal(writes, 1);

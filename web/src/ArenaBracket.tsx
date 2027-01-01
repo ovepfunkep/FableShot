@@ -7,6 +7,7 @@ import { duelInput, pairing, roster, undoArrow } from './arena-organizer.ts';
 import { ExitForm, ScorePad, exits } from './ArenaInput.tsx';
 import type { Controls } from './ArenaInput.tsx';
 import { conditionsLabel } from './ArenaSetup.tsx';
+import { ArenaDraw } from './ArenaDraw.tsx';
 
 const statusText = { bye: 'BYE · Проход без боя', pending: 'Ждём результаты', ready: 'Ввести счёт',
   'in-progress': 'Продолжить', complete: 'Завершён', walkover: 'Техническая победа' };
@@ -21,43 +22,31 @@ export function ArenaBracket(controls: Controls) {
   const [selected, setSelected] = useState('');
   const { matches } = bracket(state);
   const name = roster(state);
-  const rounds = new Map<string, Match[]>();
-  for (const match of matches) {
-    const stage = stageName(match);
-    if (!rounds.has(stage)) rounds.set(stage, []);
-    rounds.get(stage)!.push(match);
-  }
   const current = matches.find(m => m.id === selected);
   const seeded = state.phase === 'seeded';
   const decision = [...state.audit].reverse().find(entry => entry.event.type === 'seed')?.event;
   return <section className="arena-stack">
-    <h2>Сетка · {state.seeds.length} участников</h2>
+    <ArenaDraw games={matches} renderMatch={match => {
+      const score = match.record?.score;
+      const card = match.record?.card;
+      const playable = !seeded && match.players.every(Boolean);
+      return <button type="button" className="arena-match" data-testid={'arena-' + match.id}
+        disabled={!playable} onClick={() => setSelected(match.id)}>
+        <small>{match.field === 2 ? stageName(match) : match.id} · {seeded && match.status === 'ready' ? 'Пара готова' : statusText[match.status]}</small>
+        {match.players.map((id, i) => <span className="arena-line" key={i} data-winner={!!id && id === match.winner}>
+          <strong>{id ? name(id) : match.sources ? (match.stage === 'bronze' ? 'Проигравший ' : 'Победитель ') + match.sources[i] : 'BYE'}</strong>
+          {score && <span>{score.setPoints && <b>{score.setPoints[i]} · </b>}{score.totals[i]}</span>}
+          {id && id === match.winner && <b aria-label="Победитель">✓</b>}
+        </span>)}
+        {score && <small>{score.setPoints ? 'Сеты · Очки' : 'Сумма очков'}</small>}
+        {card?.shootOff && <small>Перестрелка · {card.shootOff.join(' / ')}{card.closest && ' · Ближе к центру'}</small>}
+      </button>;
+    }}/>
     <details>
       <summary>Порядок посева</summary>
       {decision?.type === 'seed' && decision.decision.method !== 'qualification' && <p>{decision.decision.reason}</p>}
       <ol>{state.seeds.map(id => <li key={id}>{name(id)}</li>)}</ol>
     </details>
-    <div className="arena-bracket">
-      {Array.from(rounds, ([stage, group]) => <section key={stage} className="arena-stage">
-        <h3>{stage}</h3>
-        {group.map(match => {
-          const score = match.record?.score;
-          const card = match.record?.card;
-          const playable = !seeded && match.players.every(Boolean);
-          return <button key={match.id} type="button" className="arena-match" data-testid={'arena-' + match.id}
-            disabled={!playable} onClick={() => setSelected(match.id)}>
-            <small>{match.id} · {seeded && match.status === 'ready' ? 'Пара готова' : statusText[match.status]}</small>
-            {match.players.map((id, i) => <span className="arena-line" key={i} data-winner={!!id && id === match.winner}>
-              <strong>{id ? name(id) : match.sources ? (match.stage === 'bronze' ? 'Проигравший ' : 'Победитель ') + match.sources[i] : 'BYE'}</strong>
-              {score && <span>{score.setPoints && <b>{score.setPoints[i]} · </b>}{score.totals[i]}</span>}
-              {id && id === match.winner && <b aria-label="Победитель">✓</b>}
-            </span>)}
-            {score && <small>{score.setPoints ? 'Сеты · Очки' : 'Сумма очков'}</small>}
-            {card?.shootOff && <small>Перестрелка · {card.shootOff.join(' / ')}{card.closest && ' · Ближе к центру'}</small>}
-          </button>;
-        })}
-      </section>)}
-    </div>
     {current && <MatchEditor {...controls} match={current} matches={matches} close={() => setSelected('')} />}
   </section>;
 }

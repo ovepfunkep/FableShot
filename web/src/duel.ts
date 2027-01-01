@@ -11,7 +11,9 @@ export type DuelFormat = keyof typeof duelFormats;
 export type Outcome = 'win' | 'draw' | 'loss';
 export type DuelEnd = { members?:string[]; rivals?:string[]; penalty?:number; theirPenalty?:number; us?: string; them?: string; outcome?: Outcome };
 export type TieAttempt = { us?: string; them?: string; decision?: Outcome; reason?: string; ourMm?: number; theirMm?: number };
-export type DiaryDuel = { confirmed?:'win'|'loss'; version: 1; format: DuelFormat; ends: DuelEnd[]; attempts: TieAttempt[] };
+type DuelCard = { confirmed?:'win'|'loss'; version: 1; format: DuelFormat; ends: DuelEnd[]; attempts: TieAttempt[]; stopAfter?: number };
+export type DuelRevision = DuelCard & { own:(number|null)[]; reported:string };
+export type DiaryDuel = DuelCard & { revisions?: DuelRevision[] };
 type Pair = [number, number];
 export type DuelResult = {
   state: 'empty' | 'partial' | 'tie' | 'complete' | 'conflict';
@@ -22,12 +24,20 @@ const short = (s: unknown) => s === undefined || typeof s === 'string' && s.leng
 const outcome = (s: unknown) => s === undefined || s === 'win' || s === 'draw' || s === 'loss';
 const mm = (s: unknown) => s === undefined || typeof s === 'number' && Number.isFinite(s) && s >= 0;
 export function validDuel(value: unknown): value is DiaryDuel {
+  const history=(value as DiaryDuel)?.revisions;
+  return validCard(value) && (history===undefined || Array.isArray(history) &&
+    history.every(item=>validCard(item) && typeof item.reported==='string' && item.reported.length<=240 &&
+      Array.isArray(item.own) && item.own.length<=5 && item.own.every((n:unknown)=>n===null||Number.isSafeInteger(n))));
+}
+
+function validCard(value: unknown) {
   const d = value as DiaryDuel;
   if (!d || d.version !== 1 || typeof d.format !== 'string' || !Object.hasOwn(duelFormats, d.format)) return false;
   const row = (e: DuelEnd) => !!e && typeof e === 'object' && !Array.isArray(e) && short(e.us) && short(e.them);
   const team=(data?:string[])=>data===undefined || Array.isArray(data) && data.length===duelFormats[d.format].tieArrows && data.every(short);
   const penalty=(n?:number)=>n===undefined || Number.isSafeInteger(n) && n>=0 && n<=60;
-  return (d.confirmed===undefined || d.confirmed==='win' || d.confirmed==='loss') && Array.isArray(d.ends) && d.ends.length <= duelFormats[d.format].ends &&
+  return (d.stopAfter===undefined || Number.isSafeInteger(d.stopAfter) && d.stopAfter>0 && d.stopAfter<duelFormats[d.format].ends) &&
+    (d.confirmed===undefined || d.confirmed==='win' || d.confirmed==='loss') && Array.isArray(d.ends) && d.ends.length <= duelFormats[d.format].ends &&
     d.ends.every(e => row(e) && outcome(e.outcome) && team(e.members) && team(e.rivals) && penalty(e.penalty) && penalty(e.theirPenalty)) &&
     Array.isArray(d.attempts) && d.attempts.length <= 100 && d.attempts.every(a => row(a) && outcome(a.decision) &&
       mm(a.ourMm) && mm(a.theirMm) && (a.reason === undefined || typeof a.reason === 'string' && a.reason.length <= 240));
@@ -85,6 +95,44 @@ export function endSide(row:DuelEnd|undefined,side:'us'|'them',arrows:number,sou
   return value===null ? null : value-deduction;
 }
 
+export function duelTimeline(duel:DiaryDuel,own:readonly(number|null)[]=[]) {
+  const {arrows,tieArrows,target,ends}=duelFormats[duel.format];
+  const rows:{us:number|null;them:number|null;outcome?:Outcome;score:Pair;gap:boolean}[]=[];
+  let gap=false;
+  const score:Pair=[0,0];
+  for(let i=0;i<ends;i++){
+    const row=duel.ends[i];
+    if(!duel.ends.slice(i).some(filled) && !(tieArrows===1 && own.slice(i).some(n=>n!=null)))break;
+    const us=endSide(row,'us',arrows,tieArrows===1?own[i]:null);
+    const them=endSide(row,'them',arrows);
+    const outcome=us!=null && them!=null && Number.isFinite(us+them)?compare(us,them):target?row?.outcome:undefined;
+    if(!outcome)gap=true;
+    if(target && outcome){score[0]+=award(outcome);score[1]+=2-award(outcome);}
+    if(!target){score[0]+=us??0;score[1]+=them??0;}
+    rows.push({us,them,outcome,gap,score:[...score]});
+    if(target && !gap && Math.max(...score)>=target)break;
+  }
+  return rows;
+}
+
+// Keep every linked series and the excluded rows. Acknowledgement is valid only
+// while the recalculated deciding set still has the same index.
+export function earlyFinish(duel:DiaryDuel,own:readonly(number|null)[],reported='') {
+  const {target,ends,tieArrows}=duelFormats[duel.format];
+  if(!target)return null;
+  const timeline=duelTimeline(duel,own),last=timeline.at(-1),stopAfter=timeline.length;
+  if(!last || last.gap || Math.max(...last.score)<target || stopAfter>=ends ||
+    !duel.ends.slice(stopAfter).some(filled) && !(tieArrows===1 && own.slice(stopAfter,ends).some(n=>n!=null)))return null;
+  const revised={...duel,stopAfter};
+  const result=calculateDuel(revised,own,reported);
+  return result.state==='complete'?{revised,result}:null;
+}
+
+export function keepDuelRevision(next:DiaryDuel,previous:DiaryDuel,own:readonly(number|null)[],reported:string):DiaryDuel {
+  const {revisions=[],...card}=previous;
+  return {...next,revisions:[...revisions,{...card,own:own.slice(0,5).map(n=>Number.isFinite(n)?n:null),reported}]};
+}
+
 export function calculateDuel(duel:DiaryDuel,own:readonly(number|null)[]=[],reported=''):DuelResult {
   const result=calculateEnds(duel,own,reported);
   if(!duel.confirmed || result.state==='conflict') return result;
@@ -135,7 +183,7 @@ function calculateEnds(duel: DiaryDuel, own: readonly (number | null)[] = [], re
       if (calculated) count++;
     }
   }
-  if (decided && (duel.ends.slice(last + 1).some(filled) || tieArrows === 1 && own.slice(last + 1, ends).some(n => n != null)))
+  if (decided && duel.stopAfter!==last+1 && (duel.ends.slice(last + 1).some(filled) || tieArrows === 1 && own.slice(last + 1, ends).some(n => n != null)))
     return conflict('Есть серии после досрочной победы');
   const match = reported.trim().match(/^(\d+)\s*[:–-]\s*(\d+)$/);
   const final: Pair | null = match && [Number(match[1]), Number(match[2])];

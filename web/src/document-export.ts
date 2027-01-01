@@ -1,3 +1,4 @@
+import { maxBytes } from './native-source-store.ts';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export const MAX_DOCUMENT_BYTES = 12 * 1024 * 1024;
@@ -24,7 +25,7 @@ const extensions: Record<DocumentMimeType, string> = {
   'application/pdf': '.pdf', 'application/json': '.json', 'text/plain': '.txt', 'text/csv': '.csv', 'image/png': '.png', 'application/zip': '.zip',
 };
 
-function validateDocument(document: DocumentExport): void {
+function validateDocument(document: DocumentExport, limit = MAX_DOCUMENT_BYTES): void {
   const extension = Object.hasOwn(extensions, document.mimeType) ? extensions[document.mimeType] : undefined;
   if (!extension || typeof document.name !== 'string' || !document.name.trim() ||
       document.name.length > 160 || document.name !== document.name.trim() ||
@@ -33,7 +34,7 @@ function validateDocument(document: DocumentExport): void {
     throw new Error('Проверь имя и формат файла перед сохранением.');
   }
   if (!(document.bytes instanceof Uint8Array) || document.bytes.byteLength === 0 ||
-      (document.mimeType !== 'application/zip' && document.bytes.byteLength > MAX_DOCUMENT_BYTES)) {
+      (document.mimeType !== 'application/zip' && document.bytes.byteLength > limit)) {
     throw new Error(document.mimeType === 'application/zip' ? 'Архив пуст или повреждён.' : 'Файл должен содержать от 1 байта до 12 МБ.');
   }
 }
@@ -52,19 +53,22 @@ export function documentExportPayload(document: DocumentExport): {
 
 /** Native saved=true follows a completed write. In a browser it means a download was dispatched. */
 export async function exportDocument(document: DocumentExport): Promise<DocumentExportResult> {
-  validateDocument(document);
+  const largePdf = document.mimeType === 'application/pdf' && document.bytes instanceof Uint8Array &&
+    document.bytes.length > MAX_DOCUMENT_BYTES;
+  if (largePdf && document.bytes.length > maxBytes) throw Error('Размер PDF превышает 64 МБ.');
+  validateDocument(document, largePdf ? maxBytes : MAX_DOCUMENT_BYTES);
   if (Capacitor.isNativePlatform()) {
     if (!Capacitor.isPluginAvailable('DocumentExport')) {
       throw new Error('Сохранение файлов недоступно. Обнови тестовое приложение.');
     }
-    if (document.diagnosticArchive) {
+    if (document.diagnosticArchive || largePdf) {
       const { token } = await nativeDocumentExport.beginDiagnosticExport({ name: document.name, mimeType: document.mimeType, size: document.bytes.length });
       try {
         for (let offset = 0; offset < document.bytes.length; offset += 256 * 1024) {
           const { dataBase64 } = documentExportPayload({ ...document, bytes: document.bytes.subarray(offset, offset + 256 * 1024) });
           await nativeDocumentExport.appendDiagnosticExport({ token, offset, dataBase64 });
         }
-        const result = await nativeDocumentExport.finishDiagnosticExport({ token, name: document.name, mimeType: document.mimeType, saveOnly: true });
+        const result = await nativeDocumentExport.finishDiagnosticExport({ token, name: document.name, mimeType: document.mimeType, saveOnly: largePdf ? !!document.saveOnly : true });
         return result.saved === true ? { ...result, saveConfirmed: true } : result;
       } finally { await nativeDocumentExport.abortDiagnosticExport({ token }).catch(() => {}); }
     }

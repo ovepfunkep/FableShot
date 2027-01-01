@@ -1,3 +1,4 @@
+import { maxBytes } from './native-source-store.ts';
 import {useEffect,useRef,useState} from 'react';
 
 // Keep the bitmap local and bound its area independently of the page's physical dimensions.
@@ -12,7 +13,7 @@ export function ProtocolPage({file,page}:{file:File;page:number}) {
     setError('');
     setZoom(false);
     void (async()=>{
-      if(file.size>5*1024*1024 || !Number.isSafeInteger(page) || page<1)throw Error('Проверь страницу и размер файла до 5 МБ.');
+      if(file.size>maxBytes || !Number.isSafeInteger(page) || page<1)throw Error('Проверь страницу и размер файла до 64 МБ.');
       const pdf=await import('pdfjs-dist');
       pdf.GlobalWorkerOptions.workerSrc=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
       const data=await file.arrayBuffer();

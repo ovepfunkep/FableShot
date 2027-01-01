@@ -2,7 +2,7 @@ import { ChoicePicker } from './ChoicePicker.tsx';
 import { prepareTournament } from './tournament-import.ts';
 import { grantHost } from './competition-history.ts';
 import { ArenaLauncher } from './ArenaScreen.tsx';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BottomSheet, useConfirmation } from './BottomSheet.tsx';
 import { Icon } from './TrainingChrome.tsx';
 import { BOW_CATEGORIES, bowCategoryName } from './equipment.ts';
@@ -10,11 +10,19 @@ import type { DiaryEntry } from './persistence.ts';
 import { compareDiaryDate } from './diary-history.ts';
 import { roundShots } from './practice.ts';
 import { summarize } from './target.ts';
-import { emptyTournamentStart, isTournament, MAX_PROTOCOL_FILE, readTournamentAttachment, tournamentLinks, tournamentStatuses, tournamentTitle } from './tournaments.ts';
+import { emptyTournamentStart, isTournament, attachmentContent, persistTournamentSources, readTournamentAttachment, tournamentLinks, tournamentStatuses, tournamentTitle } from './tournaments.ts';
 import type { Tournament, TournamentAttachment, TournamentStart } from './tournaments.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { exportDocument } from './document-export.ts';
 import './tournaments.css';
+import './cup.css';
+import { FileReview, ImportButton } from './TournamentImport.tsx';
+import { TournamentBookView } from './TournamentBook.tsx';
+import { TournamentAward, TournamentMedal } from './TournamentAward.tsx';
+import { bookData,resolvePerson } from './tournament-book.ts';
+import { qualification } from './competition-practice.ts';
+import { FreeDuelSetup } from './FreeDuelSetup.tsx';
+import type { FreeDuel } from './free-duel.ts';
 import { StageEditor, StageReports } from './TournamentStages.tsx';
 import { stageParts, tournamentPortion, withSessions } from './tournament-stages.ts';
 
@@ -107,7 +115,28 @@ function StartEditor({ start, index, entries, occupied, onChange, onRemove, show
 }
 
 import { CompetitionHistory } from './CompetitionHistory.tsx';
-export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, tournaments, entries, onBack, onSave, onRemove, onFinish, onOpenSession, passportId }: {
+function ProtocolImage({file, alt}: {file: TournamentAttachment; alt: string}) {
+  const [url, setUrl] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true, src = '';
+    setFailed(false);
+    setUrl(undefined);
+    void attachmentContent(file).then(bytes => {
+      if (!active) return;
+      src = URL.createObjectURL(new Blob([bytes], {type: file.type}));
+      setUrl(src);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; if (src) URL.revokeObjectURL(src); };
+  }, [file]);
+  if (failed) return alt ? <span role="alert">Не удалось открыть фото</span> : null;
+  return url ? <img loading="lazy" src={url} alt={alt} onError={() => setFailed(true)} /> : null;
+}
+
+export function TournamentsScreen({ identity,onSpar,room,onStart,onTarget,cupGrants,write,excluded, tournaments, entries, onBack, onSave, onRemove, onFinish, onOpenSession, passportId }: {
+  identity?:import('./tournament-book.ts').Identity;
+  onSpar:(request:FreeDuel)=>Promise<boolean>;
+  room?:()=>void;
   onStart:(choice:import('./tournaments.ts').TournamentChoice)=>void;
   onTarget?:(event:string)=>void;
   cupGrants:import('./achievement-ledger.ts').AchievementGrant[];
@@ -119,6 +148,12 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
 }) {
   const { preferences } = useTrainingPreferences();
   const [draft, setDraft] = useState<Tournament | null>(null);
+  const [pdf,setPdf]=useState<{files:File[];target?:Tournament;inForm?:boolean}>();
+  const [browse,setBrowse]=useState<string>();
+  const [award,setAward]=useState<{tournament:Tournament;start?:TournamentStart;premiere?:boolean}>();
+  const [spar,setSpar]=useState<FreeDuel>();
+  const [filter,setFilter]=useState(0);
+  const bookEvent=tournaments.find(t=>t.id===browse&&t.book);
   const [incoming,setIncoming]=useState<ReturnType<typeof prepareTournament>>();
   const [importProblem,setImportProblem]=useState('');
   const [removing, setRemoving] = useState<Tournament | null>(null);
@@ -136,6 +171,9 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
   const links = useMemo(() => tournamentLinks(tournaments), [tournaments]);
   const byId = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
   const ongoing=entries.find(e=>!e.deletedAt && !e.practice.savedAt && !e.paused);
+  const hasDuels=entries.some(e=>!e.deletedAt&&e.practice.sparrings?.some(s=>!s.active))||
+    tournaments.some(t=>t.starts.some(s=>s.stages?.some(r=>r.kind==='duel')));
+  const section=passportId||!hasDuels||!tournaments.length?0:filter;
   function continueSession(entry:DiaryEntry) {
     if(entry.paused && ongoing) ask({title:'Приостановить текущую тренировку?',
       detail:'Стрелы сохранятся в дневнике.',action:'Продолжить турнир',accept:()=>onOpenSession(entry.id,ongoing.id)});
@@ -153,8 +191,26 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
   const edit = (value: Tournament, fresh=false) => { setAutomatic(fresh?value.starts.map(s=>s.id):[]); original.current=value; editGeneration.current++; setReadingFile(false); setError(''); setDraft(value); };
   const closeEditor = () => { editGeneration.current++; setReadingFile(false); setDraft(null); };
 
+  const create=(past=false)=>{
+    const start=emptyTournamentStart();
+    edit({id:crypto.randomUUID(),title:'',from:localDate.format(new Date()),to:null,
+      venue:'',protocol:'',note:'',starts:[start]},!past);
+  };
+  const today=localDate.format(new Date());
+  const upcoming = visibleTournaments.flatMap(item=>item.completed?[]:item.starts.flatMap(start=>{
+    const active=start.sessionIds.map(id=>byId.get(id)).find(e=>e&&!e.deletedAt&&!e.practice.savedAt);
+    return active || start.status==='planned'&& (item.to??item.from)>=today?[{item,start,active,key:JSON.stringify([item.id,start.id])}]:[];
+  })).sort((a,b)=>Number(!!b.active)-Number(!!a.active)||a.item.from.localeCompare(b.item.from));
+  const [focus,setFocus]=useState<string>();
+  const next=upcoming.find(u=>u.key===focus)??upcoming[0];
+  const draw=useMemo(()=>{
+    const book=next?.item.book;
+    if(book?.start===next?.start.id && book?.identity)return resolvePerson(bookData(book.docs).people,book.identity)?.draw;
+  },[next?.item.book,next?.start.id]);
+  const liveQualification=next?.active&&qualification(next.active.practice,next.start.stages?.filter(s=>s.entryId===next.active?.id));
+  const count=liveQualification?.n??(next?.active?tournamentPortion(next.active,next.start,'scored')?.practice.rounds.flatMap(roundShots).length??0:0);
   async function addAttachment(file: File) {
-    if (!draft || readingFile || (draft.attachments?.length ?? 0) >= 3) return;
+    if (!draft || readingFile) return;
     const generation = editGeneration.current;
     setReadingFile(true); setError('');
     try {
@@ -174,20 +230,54 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
     setExportingFile(true); setAttachmentError(null);
     try {
       await exportDocument({ name: `FableShot-протокол-${file.id.slice(0, 8)}.pdf`, mimeType: 'application/pdf',
-        bytes: Uint8Array.from(atob(file.data), char => char.charCodeAt(0)) });
+        bytes: await attachmentContent(file) });
     } catch (cause) {
       setAttachmentError({ id, message: cause instanceof Error ? cause.message : 'Не удалось открыть протокол.' });
     } finally { setExportingFile(false); }
   }
-  return <main className="conditions-page" data-testid="tournaments-screen">
+  return <main className="conditions-page cup-page" data-testid="tournaments-screen">
     <header className="topbar">
       <button type="button" className="icon-button" aria-label="Назад" onClick={onBack}><Icon name="back" /></button>
       <h1>{passportId ? 'Паспорт турнира' : 'Турниры'}</h1>
+      {!passportId && next && <button type="button" className="text-action" aria-label="Добавить турнир" onClick={()=>create()}>＋ Мой старт</button>}
     </header>
     <div className="conditions-content tournament-list">
-      {!passportId && <button type="button" className="primary" onClick={() => edit({ id: crypto.randomUUID(), title: '', from: localDate.format(new Date()),
-        to: null, venue: '', protocol: '', note: '', starts: [emptyTournamentStart()] },true)}>Добавить турнир</button>}
-      {!passportId && <details className="tournament-link-picker">
+      {!passportId && <>
+        {next?<section className="cup-upcoming">
+          <div className="cup-kicker"><span>{next.item.from<=today?'Сегодня':date.format(new Date(next.item.from+'T12:00:00'))}</span>
+            {draw&&<b>Смена {draw.shift} · Щит {draw.target}</b>}</div>
+          <div className="cup-live">
+            <div><h2>{tournamentTitle(next.item)}</h2><p>{next.start.category||next.item.venue||'Квалификация'}</p></div>
+            {next.active&&<div className="cup-dial">
+              <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/>{liveQualification&&<circle cx="50" cy="50" r="44" pathLength={liveQualification.volume} strokeDasharray={count+' '+liveQualification.volume}/>}</svg>
+              <b>{count}</b><small>{liveQualification?'из '+liveQualification.volume+' стрел':'стрел'}</small>
+            </div>}
+          </div>
+          {upcoming.length>1&&<select aria-label="Ближайшие старты" value={next.key} onChange={e=>setFocus(e.target.value)}>
+            {upcoming.map(u=><option key={u.key} value={u.key}>{tournamentTitle(u.item)} · {u.start.category||u.item.from}</option>)}
+          </select>}
+          <button type="button" className="primary" onClick={()=>next.active?continueSession(next.active):onStart({tournamentId:next.item.id,startId:next.start.id})}>
+            {next.active?'Продолжить тренировку':'Начать тренировку'}</button>
+        </section>:<section className="cup-upcoming">
+          {!tournaments.length&&<><div className="cup-kicker">Мой первый старт</div><h2>Выступаю на турнире</h2>
+          <p>Добавь название и дату. Остальное можно заполнить у щита.</p></>}
+          <button type="button" className="primary" onClick={()=>create()}>Добавить турнир</button>
+        </section>}
+        <div className="cup-actions">
+          <button type="button" onClick={()=>setSpar({name:'',format:'sets'})}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M3 3l5 1 11 12-3 3L4 8Zm11 17 6-6m-2 4 4 4M14 8l5-5h2v3l-5 5M8 14l-4 4m-2 4 5-5m-4-3 7 7"/></svg>
+            Свободная дуэль</button>
+          <ArenaLauncher onTarget={onTarget} onHosted={host=>write(d=>grantHost(d,new Date().toISOString(),host))} entries={entries} />
+        </div>
+        <h2 className="cup-past">Мои выступления</h2>
+        {hasDuels&&!!tournaments.length&&<div className="cup-tabs">{['Все','Турниры','Дуэли'].map((name,i)=>
+          <button type="button" key={name} onClick={()=>setFilter(i)} aria-pressed={section===i}>{name}</button>)}</div>}
+        <div className="cup-tools">
+          <button type="button" onClick={()=>create(true)}>Оформить прошлый старт</button>
+          <ImportButton onFiles={files=>setPdf({files})} caption="Импорт PDF"/>
+        </div>
+      </>}
+      {!passportId && <details className="tournament-link-picker cup-legacy">
         <summary>Импорт паспорта</summary>
         <input aria-label="Файл паспорта" type="file" accept=".json" onChange={async event=>{
           const file=event.target.files?.[0];event.target.value='';
@@ -206,19 +296,21 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
           <button type="button" className="primary" onClick={()=>{edit(incoming.value);setIncoming(undefined);}}>Проверить перед сохранением</button>
         </section>}
       </details>}
-      {!passportId && <ArenaLauncher onTarget={onTarget} onHosted={host=>write(d=>grantHost(d,new Date().toISOString(),host))} entries={entries} />}
-      {!passportId && <CompetitionHistory cupGrants={cupGrants} write={write} tournaments={tournaments} entries={entries} excluded={excluded} category={preferences.rankCategory??null}/>}
-      {!visibleTournaments.length && <p className="tournament-empty">{passportId
-        ? 'Турнир больше недоступен.' : 'Здесь появятся твои турниры, категории и места.'}</p>}
-      {visibleTournaments.map(item => <article key={item.id} className="tournament-card" data-testid="tournament-card"
+      {!visibleTournaments.length && passportId && <p className="tournament-empty">Турнир больше недоступен.</p>}
+      {section!==2&&visibleTournaments.map(item => <article key={item.id} className="tournament-card" data-testid="tournament-card"
         data-finish-effect={preferences.animations && celebration?.id === item.id ? celebration.prize ? 'prize' : 'normal' : undefined}
         onAnimationEnd={event => { if (event.target === event.currentTarget && celebration?.id === item.id) setCelebration(null); }}>
-        <header><Icon name="trophy" /><h2>{tournamentTitle(item)}</h2>
+        <header className="cup-cover">
+          {item.attachments?.filter(a=>a.type.startsWith('image/')).slice(0,1).map(a=><ProtocolImage key={a.id} file={a} alt=""/>)}
+          <div><small>{date.format(new Date(item.from+'T12:00:00'))}{item.to&&item.to!==item.from?' — '+date.format(new Date(item.to+'T12:00:00')):''}</small>
+          <h2>{tournamentTitle(item)}</h2>
+          {item.venue&&<small>{item.venue}</small>}</div>
           <button type="button" className="icon-button" aria-label={`Редактировать ${tournamentTitle(item)}`} onClick={() => edit(structuredClone(item))}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m4 16 12-12 4 4L8 20H4zm9-9 4 4" /></svg>
           </button>
         </header>
-        <p>{date.format(new Date(`${item.from}T12:00:00`))}{item.to ? ` — ${date.format(new Date(`${item.to}T12:00:00`))}` : ''}{item.venue ? ` · ${item.venue}` : ''}{item.completed ? ' · Завершён' : ''}</p>
+        {item.book&&<button type="button" className="cup-results" onClick={()=>setBrowse(item.id)}><Icon name="notes"/>Участники и сетка<Icon name="right"/></button>}
+        {item.completed&&<small className="cup-complete">Завершён</small>}
         {item.starts.map((start, index) => {
           const sessions = start.sessionIds.flatMap(id => { const entry = byId.get(id); return entry && !entry.deletedAt ? [entry] : []; });
           const saved=sessions.filter(e=>!!e.practice.savedAt);
@@ -229,14 +321,16 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
           const score = summarize(shots);
           return <section className="tournament-result" key={start.id}>
             <div className="tournament-result-header"><h3>{start.category || `Старт ${index + 1}`}</h3><span>{tournamentStatuses[start.status]}</span></div>
-            {start.bow && <p>{bowCategoryName(start.bow)}</p>}
-            {canStart && !item.completed && !live.length &&
+            {start.medal&&<button type="button" className="cup-award-link" onClick={()=>setAward({tournament:item,start})}><TournamentMedal medal={start.medal}/>Награда<Icon name="right"/></button>}
+            {start.bow && !item.book && <p>{bowCategoryName(start.bow)}</p>}
+            {canStart && !item.completed && !live.length && (passportId||next?.item.id!==item.id||next.start.id!==start.id) &&
               <button type="button" className="text-action" onClick={()=>onStart({tournamentId:item.id,startId:start.id})}>Начать тренировку</button>}
-            {live.map(entry=><button type="button" className="text-action" key={entry.id} onClick={()=>continueSession(entry)}>
+            {live.filter(entry=>passportId||next?.active?.id!==entry.id).map(entry=><button type="button" className="text-action" key={entry.id} onClick={()=>continueSession(entry)}>
               Продолжить тренировку{live.length>1?' · '+sessionLabel(entry):''}
             </button>)}
             <div className="tournament-score-row">
-              {start.result && <div><span>По протоколу</span><strong>{start.result}</strong></div>}
+              {start.result && !(start.stages?.some(s=>s.id==='pdf:qual'&&'Квалификация '+s.result===start.result)) &&
+                <div><span>По протоколу</span><strong>{start.result}</strong></div>}
               {start.place !== null && <div><span>Место</span><strong>{start.place}{start.participants ? ` из ${start.participants}` : ''}</strong></div>}
               {!!shots.length && <div><span>По стрелам</span><strong>{score.points}/{score.maximum}</strong></div>}
             </div>
@@ -250,7 +344,7 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
         {!!item.attachments?.length && <details className="tournament-attachments"><summary>Вложения · {item.attachments.length}</summary>
           {item.attachments.map(file => file.type === 'application/pdf'
             ? <button type="button" key={file.id} className="text-action" disabled={exportingFile} onClick={() => void openPdf(item.id, file)}>{file.name}</button>
-            : <figure key={file.id}><img loading="lazy" src={`data:${file.type};base64,${file.data}`} alt={file.name} /><figcaption>{file.name}</figcaption></figure>)}
+            : <figure key={file.id}><ProtocolImage file={file} alt={file.name} /><figcaption>{file.name}</figcaption></figure>)}
           {attachmentError?.id === item.id && <p role="alert">{attachmentError.message}</p>}
         </details>}
         <footer>
@@ -259,7 +353,18 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
             onClick={() => { setError(''); setFinishing(item); }}>Завершить турнир</button>}
         </footer>
       </article>)}
+      {!passportId && section!==1 && <CompetitionHistory showMeetings={section===2}
+        onSpar={(name,id)=>setSpar({name:name??'',id,format:'sets'})} cupGrants={cupGrants} write={write} tournaments={tournaments} entries={entries} excluded={excluded} category={preferences.rankCategory??null}/>}
     </div>
+    {award&&<TournamentAward {...award} onClose={()=>setAward(undefined)}/>}
+    {spar&&<FreeDuelSetup initial={spar} entries={ordered.filter(e=>!e.deletedAt)} active={ongoing?.practice.sparrings?.find(s=>s.active)}
+      start={onSpar} room={room} onClose={()=>setSpar(undefined)}/>}
+    {bookEvent&&<TournamentBookView key={JSON.stringify(bookEvent.book?.identity)} event={bookEvent} onClose={()=>setBrowse(undefined)} importFiles={files=>setPdf({files,target:bookEvent})}/>}
+    {pdf&&<FileReview identity={identity} files={pdf.files} events={tournaments} draft={pdf.target} inForm={pdf.inForm} onClose={()=>setPdf(undefined)} onApply={async value=>{
+      if(pdf.inForm){setDraft(value);setAutomatic([]);return true;}
+      if(!await onSave(await persistTournamentSources(value)))return false;
+      setBrowse(value.id);return true;
+    }}/>}
     {!draft && confirmation}
     {draft && <BottomSheet title={tournaments.some(item => item.id === draft.id) ? 'Редактировать турнир' : 'Участие в турнире'} tag="tournament-editor" onClose={closeEditor} startAtTop
       onDismissRequest={()=>{
@@ -277,10 +382,13 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
         if (!isTournament(value)) { setError('Проверь даты, ссылку и место. Место не может превышать число участников.'); return; }
         setSaving(true);
         try {
-          if (await onSave(value)) closeEditor();
-          else setError('Не удалось сохранить турнир. Проверь связанные тренировки и общий размер вложений.');
+          if (await onSave(await persistTournamentSources(value))) closeEditor();
+          else setError('Не удалось сохранить турнир. Проверь связанные тренировки и свободное место.');
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : 'Не удалось сохранить оригинал.');
         } finally {setSaving(false);}
       }}>
+        <ImportButton onFiles={files=>setPdf({files,target:draft,inForm:true})} caption={draft.book?'Обновить из PDF':'Заполнить из PDF'}/>
         <div className="tournament-fields">
           <label className="tournament-wide">Название<input value={draft.title} maxLength={160} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
           <label>Начало<input type="date" required value={draft.from} onChange={e => setDraft({ ...draft, from: e.target.value })} /></label>
@@ -310,9 +418,8 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
             <button type="button" className="icon-button" aria-label={`Убрать ${file.name}`} onClick={() =>
               setDraft({ ...draft, attachments: draft.attachments?.filter(item => item.id !== file.id) })}><Icon name="delete" /></button>
           </div>)}
-          <label>Прикрепить протокол<input type="file" accept="application/pdf,image/jpeg,image/png" disabled={readingFile || (draft.attachments?.length ?? 0) >= 3}
+          <label>Прикрепить протокол<input type="file" accept="application/pdf,image/jpeg,image/png" disabled={readingFile}
             onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void addAttachment(file); }} /></label>
-          <small>PDF до {MAX_PROTOCOL_FILE / 1024} КБ. Большие фото уменьшаются при добавлении.</small>
         </details>
         <div className="tournament-submit">
           {error && <p role="alert">{error}</p>}
@@ -327,7 +434,8 @@ export function TournamentsScreen({ onStart,onTarget,cupGrants,write,excluded, t
       {error && <p role="alert">{error}</p>}
       <button type="button" className="primary" onClick={async () => {
         if (!await onFinish(finishing.id)) { setError('Не удалось завершить турнир.'); return; }
-        if (preferences.animations && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if(finishing.starts.some(s=>s.status==='participated'&&s.medal))setAward({tournament:finishing,premiere:true});
+        else if (preferences.animations && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
           setCelebration({ id: finishing.id, prize: finishing.starts.some(start => start.status === 'participated' && start.place !== null && start.place <= 3) });
         }
         setFinishing(null);

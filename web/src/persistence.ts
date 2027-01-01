@@ -4,6 +4,7 @@ import type { SeriesPhoto } from './gallery.ts';
 import { validPracticeDisplay } from './practice-ui-settings.ts';
 import { isImportSource, isLocalDate } from './import-source.ts';
 import { isTournamentList } from './tournaments.ts';
+import { validIdentity, type Identity } from './tournament-book.ts';
 import type { Tournament } from './tournaments.ts';
 import type { ImportSource } from './import-source.ts';
 import { isTrainingTime } from './training-time.ts';
@@ -45,6 +46,7 @@ export type NativeArchiveReference = { sha256: string; bytes: number };
 export const NATIVE_ARCHIVE_BYTE_LIMIT = 64 * 1024 * 1024;
 export type TrainingSetup = { conditions: Conditions; rule: RoundRule; numberedArrows: boolean | null };
 export type Diary = { version: 1; entries: DiaryEntry[]; achievementLedger?: AchievementLedger; nativeArchive?: NativeArchiveReference;
+  tournamentIdentity?: Identity;
   notes?: DiaryNote[]; lastSetup?: TrainingSetup; tournaments?: Tournament[]; groupSeries?: GroupSeriesJournal[] };
 
 type LegacyPractice = {
@@ -206,6 +208,8 @@ export function savePractice(value: Practice): Promise<void> | void {
 export function isDiary(value: unknown): value is Diary {
   if (!value || typeof value !== 'object') return false;
   const { version, entries, achievementLedger, nativeArchive, notes, lastSetup, tournaments, groupSeries } = value as Partial<Diary>;
+  const identity=(value as Partial<Diary>).tournamentIdentity;
+  if(identity!==undefined&&!validIdentity(identity))return false;
   if (version !== 1 || !Array.isArray(entries) || achievementLedger !== undefined && !isAchievementLedger(achievementLedger)) return false;
   if (groupSeries !== undefined && (!Array.isArray(groupSeries) || !groupSeries.every(isGroupSeriesJournal) ||
     new Set(groupSeries.map(journal => journal.trainingId ?? journal.entryId)).size !== groupSeries.length ||

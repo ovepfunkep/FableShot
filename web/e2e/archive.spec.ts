@@ -270,3 +270,32 @@ test('Android diary activates after confirmation and round-trips the original ZI
     expect(Buffer.from((await inspectWebArchive(restoredBackup)).nativeSource!)).toEqual(originalZip);
   } finally { await clean.close(); }
 });
+
+test('restoring and exporting a tournament preserves its external protocol in a clean browser', async ({page}) => {
+  const pdf = new Uint8Array(6 * 1024 * 1024);
+  pdf.set(new TextEncoder().encode('%PDF-1.7'));
+  const sha256 = await archiveDigest(pdf);
+  const records = Object.fromEntries(DATA_KEYS.map(key => [key, null])) as DataRecords;
+  records[DATA_KEYS[0]] = JSON.stringify({...JSON.parse(diary(1)), tournaments:[{
+    id:'cup', title:'Кубок', from:'2026-11-11', to:null, venue:'', protocol:'', note:'',
+    starts:[{id:'one', category:'', bow:null, status:'participated', result:'', place:null, participants:null, sessionIds:[]}],
+    attachments:[{id:'pdf', name:'file.pdf', type:'application/pdf', original:{sha256, bytes:pdf.length}}]
+  }]});
+  const bytes = await createWebArchive(records, 'test', undefined, async () => pdf);
+  async function archive() {
+    await page.getByTestId('open-settings').click();
+    await openSettingsCategory(page, 'data', 'settings-archive');
+    await page.getByTestId('settings-archive').click();
+  }
+  await page.goto('./');
+  await archive();
+  await page.getByTestId('archive-file').setInputFiles({name:'cup.zip',mimeType:'application/zip',buffer:Buffer.from(bytes)});
+  await page.getByTestId('archive-restore').click();
+  await page.getByTestId('archive-confirm-apply').click();
+  await expect(page.getByTestId('home-screen')).toBeVisible();
+  await archive();
+  const download = page.waitForEvent('download');
+  await page.getByTestId('archive-save').click();
+  const restored = await inspectWebArchive(await readFile(await (await download).path()));
+  expect(await archiveDigest(restored.protocols![sha256])).toBe(sha256);
+});

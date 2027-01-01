@@ -103,3 +103,46 @@ for (const themeMode of ['light', 'dark'] as const) {
     await expect(card).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
   });
 }
+
+for (const themeMode of ['light', 'dark'] as const) {
+  for (const themeAccent of ['#00ff00', '#bc9bff']) {
+    test(`equipment filled action matches Orbit buttons in ${themeMode} / ${themeAccent}`, async ({ page }, info) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(preferences => {
+        localStorage.setItem('app.fableshot.training-preferences.v1', JSON.stringify({ version: 1, preferences }));
+      }, { ...DEFAULT_PREFERENCES, onboardingSeen: true, themeMode, themeAccent });
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto('./');
+      const buttonColors = (node: Element) => {
+        const style = getComputedStyle(node);
+        return { gradient: style.backgroundImage, foreground: style.color };
+      };
+      const primary = page.getByTestId('home-start-training');
+      await expect(primary).toBeVisible();
+      const expected = await primary.evaluate(buttonColors);
+      expect(expected.gradient).toMatch(/^linear-gradient\(/);
+      await page.getByTestId('nav-equipment').click();
+      const add = page.getByTestId('equipment-catalog-add');
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const tab of ['bows', 'arrows', 'kits']) {
+          await page.getByTestId(`equipment-catalog-tab-${tab}`).click();
+          await expect(add).toBeVisible();
+          await expect.poll(() => add.evaluate(buttonColors)).toEqual(expected);
+          const box = (await add.boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          expect(box.height).toBeGreaterThanOrEqual(44);
+        }
+        await page.getByTestId('equipment-catalog-tab-bows').click();
+        await page.screenshot({ path: info.outputPath(`equipment-${width}.png`) });
+      }
+      await add.click();
+      await expect(page.getByTestId('equipment-catalog-name')).toBeVisible();
+      const save = page.getByTestId('equipment-catalog-save');
+      await expect.poll(() => save.evaluate(buttonColors)).toEqual(expected);
+      await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+      await expect(add).toBeVisible();
+      expect(await page.locator('html').evaluate(node => node.style.getPropertyValue('--action'))).toBe(themeAccent);
+    });
+  }
+}

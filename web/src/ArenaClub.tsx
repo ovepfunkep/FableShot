@@ -1,4 +1,6 @@
-import { createContext, Fragment, useContext, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { ArenaDraw, ArenaProgress } from './ArenaDraw.tsx';
+import { clubAlerts, feeder, isBronze } from './arena-dispatch.ts';
 import { bowCategoryName } from './equipment.ts';
 import { Icon } from './TrainingChrome.tsx';
 import { scoreColor } from './score-appearance.ts';
@@ -114,7 +116,7 @@ function Teams({club,send}:{club:Club;send:Dispatch}) {
   const table = personalTable(club);
   const [division,setDivision]=useState('');
   const ready = table.every(r=>r.count===club.rules.ends && r.total!==null);
-  return <details className="arena-advanced"><summary>Личный зачёт и составы</summary>
+  return <details className="arena-advanced arena-operations"><summary>Личный зачёт и составы</summary>
     <label>Личный зачёт<select value={division} onChange={e=>setDivision(e.target.value)}>
       <option value="">Общий · турнирные очки</option>
       {[...new Set(club.people.map(p=>p.bow))].map(bow=><option key={bow} value={bow}>{bowCategoryName(bow)} · фактические</option>)}
@@ -141,13 +143,18 @@ function Qualification({club,send}:{club:Club;send:Dispatch}) {
   const [drafts,setDrafts] = useState(new Map<string,string>());
   const mode = club.qualification ?? 'cards';
   if (club.finished && club.rules.format === 'qualification') return null;
-  if (club.seeds.length) return <details>
+  if (club.seeds.length) return <details className="arena-operations">
     <summary>{club.rules.format === 'combined' ? 'Посев' : 'Места'} · {
       {scores:'по очкам',manual:'вручную',random:'жеребьёвка'}[club.seedSource ?? 'scores']}</summary>
     <ol>{club.seeds.map(id => <li key={id}>{entryName(club,id)}
       {mode !== 'skip' && ' · '+table.find(row => row.id === id)?.total+' очк.'}</li>)}</ol>
   </details>;
-  return <><h2>Результаты</h2>
+  const complete=table.every(row=>row.complete);
+  const tie=complete && table.some((row,i)=>i>0 && row.total===table[i-1].total);
+  return <>
+    {mode!=='skip' && <ArenaProgress label={assigned && club.rules.size>1?'Готовые команды':'Карточки готовы'}
+      marks={table.map(r=>r.complete && r.total!==null?'done':r.count && r.total===null?'issue':'pending')}/>}
+    {tie && mode!=='skip' && <strong className="arena-attention">Равенство очков · укажи порядок и основание</strong>}
     {assigned && !club.cards.length && !club.aggregates?.length && <label>Ввод квалификации
       <select value={mode} disabled={drafts.size > 0} onChange={e => void send({type:'qualification',mode:e.target.value as QualificationMode})}>
         <option value="cards">По стрелам</option><option value="aggregate">Итоговые очки</option>
@@ -186,7 +193,7 @@ function MatchEditor({club,match,send}:{club:Club;match:ClubMatch;send:Dispatch}
   const [values,setValues] = useState(prior?.score?.map(String) ?? ['','']);
   const [choice,choose] = useState('');
   const [reason,setReason] = useState('');
-  const [end,setEnd] = useState(1);
+  const [end,setEnd] = useState(Math.min(match.ends+1,club.rules.duelEnds));
   const [a,b] = values.map(parseTotal);
   const direct = mode === 'winner';
   const tied = a !== null && a === b;
@@ -287,41 +294,52 @@ function Revision({club,send}:{club:Club;send:Dispatch}) {
         revision:club.reviews?.length??0,expected:affected.map(m=>m.id)})){choose('');explain('');}}}>Создать новую версию сетки</button></>}
   </details>;
 }
-function Duels({club,send}:{club:Club;send:Dispatch}) {
-  const mine=useContext(PersonalView);
-  const person=club.people.find(p=>p.id===mine);
-  const bracket = matches(club).filter(m=>!person || m.players.includes(entry(club,person)));
+function Duels({club,send,self}:{club:Club;send:Dispatch;self:string}) {
+  const personal=useContext(PersonalView);
+  const person=club.people.find(p=>p.id===self);
+  const mine=person && entry(club,person);
+  const bracket=matches(club).filter(m=>!personal || !!mine && m.players.includes(mine));
   const [selected,select] = useState('');
-  const match = bracket.find(m => m.id === selected);
+  const panel=useRef<HTMLDivElement>(null);
+  const match=bracket.find(m=>m.id===selected);
+  const attention=clubAlerts(club);
   const locked = (m:ClubMatch) => m.players.includes(null) || club.finished || dependentStarted(club,m.id);
-  const stages = [...new Set(bracket.map(m => m.id.split('-')[0]))];
-  return <><div className="arena-section-heading"><h2>Дуэли</h2><small>{bracket.filter(m => m.winner).length}/{bracket.length}</small></div>
-    <div className="arena-bracket">
-    {stages.map(stage => <section key={stage} className="arena-stage">
-      <h3>{stage === 'Бронза' ? stage : stage === 'R2' ? 'Финал' : stage === 'R4' ? 'Полуфиналы' : stage === 'R8' ? 'Четвертьфиналы' : '1/'+Number(stage.slice(1))/2+' финала'}</h3>
-      {bracket.filter(m => m.id.split('-')[0] === stage).map(m => {
-        const result = club.results?.find(r => r.match === m.id);
-        return <Fragment key={m.id}><button className="arena-match arena-club-match" data-active={m.id === selected} aria-label={m.id+' · '+m.players.map(id => id ? entryName(club,id) : 'BYE').join(' / ')} disabled={locked(m)} onClick={() => select(selected === m.id ? '' : m.id)}>
-          {m.players.map((id,i) => <span className="arena-line" key={i} data-winner={!!id && id === m.winner}><strong>{id ? entryName(club,id) : m.winner ? 'BYE' : '—'}</strong>
-            {result?.score ? <b>{result.score[i]}</b> : m.ends > 0 ? <b>{club.rules.scoring === 'sets' ? m.sets[i] : m.totals[i]}</b> : null}
-            {id && id === m.winner && <Icon name="check"/>}</span>)}
-          <small>{m.winner ? 'Победа: '+entryName(club,m.winner) : locked(m) ? 'Ожидание' : club.awaiting?.includes(m.id)?'Предварительно':'Ввести результат'}</small>
-        </button>
-        {!m.winner && club.votes?.some(v=>v.match===m.id) && <small>
-          {club.votes.filter(v=>v.match===m.id).length>1?'Сверить':'Одна сторона'} · {club.votes.filter(v=>v.match===m.id).map(v=>v.score.join(':')).join(' / ')}
-        </small>}
-        {match?.id === m.id && !locked(match) && <MatchEditor key={match.id} club={club} match={match} send={async action => {
-          const ok = await send(action);
-          if (ok && (action.type === 'result' || action.type === 'decide' || action.type==='confirmCards')) select('');
-          return ok;
-        }}/>}</Fragment>;
-      })}
-    </section>)}</div>
+  useLayoutEffect(()=>{
+    if (selected) panel.current?.scrollIntoView({block:'start'});
+  },[selected]);
+  return <>
+    <ArenaDraw games={bracket} attention={attention} mine={mine} personal={!!personal} renderMatch={m=>{
+      const votes=club.votes?.filter(v=>v.match===m.id)??[];
+      const score=club.rules.scoring==='sets'?m.sets:m.totals;
+      const title=m.id==='R2-1'?'Финал':isBronze(m.id)?'За бронзу':m.id;
+      const hint=m.winner ? (m.players.includes(null)?'Свободный проход':'Победа: '+entryName(club,m.winner))
+        : locked(m) ? 'Ожидание' : attention.has(m.id)?'Сверить результат':m.tied?'Решение судьи'
+        : club.awaiting?.includes(m.id)?'Предварительно':m.ends?'Серий · '+m.ends:'Ввести результат';
+      const names=m.players.map((id,i)=>id ? entryName(club,id) : m.winner ? 'BYE' :
+        (isBronze(m.id)?'Проигравший ':'Победитель ')+feeder(m.id,i));
+      return <button type="button" className="arena-match arena-club-match" data-active={m.id===selected}
+        aria-label={m.id+' · '+names.map((n,i)=>m.players[i]?n:m.winner?'BYE':'Ожидание').join(' / ')+' · '+hint+(score.length?' · '+score.join(' : '):'')}
+        disabled={locked(m)} onClick={()=>select(selected===m.id?'':m.id)}>
+        <small>{title} · {hint}</small>
+        {names.map((name,i)=><span className="arena-line" key={i} data-winner={!!m.players[i] && m.players[i]===m.winner}>
+          <strong>{name}</strong>{score[i]!=null && <b>{score[i]}</b>}
+          {m.players[i] && m.players[i]===m.winner && <Icon name="check"/>}
+        </span>)}
+        {!m.winner && votes.length>0 && <small>{votes.length>1?'Сверить':'Одна сторона'} · {votes.map(v=>v.score.join(':')).join(' / ')}</small>}
+      </button>;
+    }}/>
+    {match && !locked(match) && <div ref={panel} className="arena-draw-editor">
+      <MatchEditor key={match.id} club={club} match={match} send={async action=>{
+        const ok=await send(action);
+        if(ok && (action.type==='result' || action.type==='decide' || action.type==='confirmCards')) select('');
+        return ok;
+      }}/>
+    </div>}
   </>;
 }
 function Assignments({club,send}:{club:Club;send:Dispatch}) {
   const [auto,setAuto] = useState(false);
-  return <details><summary>Участники и расстановка</summary>
+  return <details className="arena-operations"><summary>Участники и расстановка</summary>
     <label>Расстановка по щитам<select value={auto ? 'auto' : 'manual'} onChange={e => setAuto(e.target.value === 'auto')}>
       <option value="manual">Вручную</option><option value="auto">Авто</option></select></label>
     {auto ? <AutoPreview club={club} part="shields" send={async action => {
@@ -368,7 +386,7 @@ export function ClubTournament({event,send,target,attached}:{event:LocalClub;sen
     </details>}
     {self && target && !attached && bound?.device==='target' && bound.training===target.training && <button onClick={target.open}>Вернуться на мишень</button>}
     <div className="arena-event-stage"><span className="arena-stage-label">{club.finished ? 'Завершён' : club.seeds.length && club.rules.format === 'combined' ? 'Дуэли' : club.started ? 'Квалификация' : 'Регистрация'}</span><small>{club.rules.size === 1 ? 'Личный зачёт' : 'Команды · '+club.rules.size}</small></div>
-    <details className="arena-advanced"><summary>Условия турнира</summary>
+    <details className={'arena-advanced'+(club.started?' arena-operations':'')}><summary>Условия турнира</summary>
       <p>{club.rules.size === 1 ? 'Индивидуально' : 'В команде '+club.rules.size+' участника'} · разминка {club.rules.warmups} сер.</p>
       <p>Квалификация · {club.rules.ends} сер. × {club.rules.arrows} стр. на участника · {club.rules.seconds} с</p>
       {club.rules.format === 'combined' && <p>Дуэли · {club.rules.duelEnds} сер. × {club.rules.duelArrows} стр. на участника · {club.rules.duelSeconds} с ·
@@ -386,7 +404,7 @@ export function ClubTournament({event,send,target,attached}:{event:LocalClub;sen
       {club.rules.size>1 && <button onClick={()=>void send({type:'individualStart'})}>Личная квалификация до формирования команд</button>}
       <button className="primary" onClick={() => void send({type:'start'})}>Закрыть состав и начать квалификацию</button>
     </> : <>{!club.finished && <Assignments club={club} send={send}/>}{(club.qualification ?? "cards")==="cards" && <Teams club={club} send={send}/>}<Qualification club={club} send={send}/>
-      {club.rules.format === 'combined' && !!club.seeds.length && <Duels club={club} send={send}/>}
+      {club.rules.format === 'combined' && !!club.seeds.length && <Duels club={club} send={send} self={self}/>}
       {club.finished ? <h2>Итоги зафиксированы</h2> : !!club.seeds.length && (club.rules.format === 'qualification' || finalPlaces(club).length>0) &&
         <button className="primary" onClick={() => void send({type:'finish'})}>Завершить турнир и закрыть карточки</button>}</>}
     {!mine && (!!club.seeds.length || !!club.reviews?.length) && <Revision club={club} send={send}/>}

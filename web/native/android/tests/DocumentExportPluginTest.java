@@ -74,6 +74,10 @@ public final class DocumentExportPluginTest {
         assertFalse(DocumentExportPlugin.validExportLength(MIME, 2, 3));
         assertFalse(DocumentExportPlugin.validExportLength(MIME, 0, 0));
         assertFalse(DocumentExportPlugin.validExportLength("application/pdf", 3, 3));
+        int pdfLimit = 64 * 1024 * 1024;
+        assertTrue(DocumentExportPlugin.validExportLength("application/pdf", pdfLimit, pdfLimit));
+        assertFalse(DocumentExportPlugin.validExportLength("application/pdf", pdfLimit, pdfLimit - 1));
+        assertFalse(DocumentExportPlugin.validExportLength("application/pdf", pdfLimit + 1, pdfLimit + 1));
         assertTrue(DocumentExportPlugin.validExportLength(MIME, cap + 1L, null));
         assertFalse(DocumentExportPlugin.validExportLength("application/pdf", 12L * 1024 * 1024 + 1, null));
     }

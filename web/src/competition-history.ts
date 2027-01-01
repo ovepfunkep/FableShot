@@ -1,6 +1,6 @@
 import {entryCalendarDate} from './diary-history.ts';
 import type { DiaryEntry } from './persistence.ts';
-import { duelFormats, endSide } from './duel.ts';
+import { duelFormats, duelTimeline, endSide } from './duel.ts';
 import { personalBestExerciseCandidates } from './exercise-rank.ts';
 import type { RankCategory } from './sport-ranks.ts';
 import type { Tournament } from './tournaments.ts';
@@ -20,7 +20,8 @@ export function competitionHistory(tournaments:readonly Tournament[],entries:rea
     awards.set(id,title);evidence.set(id,basis);
   }
   const sessions=new Map(entries.filter(e=>!e.deletedAt).map(e=>[e.id,e]));
-  const matches:{key:string;stage:TournamentStage;view?:ReturnType<typeof stageView>;source:string;entry?:DiaryEntry;date:string;winner:string|null}[]=[];
+  const matches:{key:string;stage:TournamentStage;view?:ReturnType<typeof stageView>;source:string;entry?:DiaryEntry;
+    date:string;winner:'win'|'loss'|null;result:ReturnType<typeof stageOutcome>}[]=[];
   const qualifiers=new Map<string,Tournament>();
   const nonQualification=new Map<string,Set<number>>();
   for (const t of tournaments) for(const start of t.starts) for(const stage of start.stages??[]) {
@@ -37,7 +38,7 @@ export function competitionHistory(tournaments:readonly Tournament[],entries:rea
     const view=stage.additional?.length?stageView(stage,sessions):undefined;
     const own=linkedScores(view?.stage??stage,view?.series??series);
     const result=stageOutcome(stage,own);
-    matches.push({key,stage,entry,view,source,date,winner:result?.winner??null});
+    matches.push({key,stage,entry,view,source,date,result,winner:result?.winner??null});
     if(!eligible || stage.teamMatch || duel && duelFormats[duel.format].tieArrows!==1 ||
       result?.state==='conflict' || stage.decision && !result?.winner) return;
     const [event,start]=JSON.parse(key);
@@ -118,10 +119,7 @@ export function duelBalance(rows:ReturnType<typeof competitionHistory>['matches'
     }
     const rules=duelFormats[d.format];
     if(!rules.target)continue;
-    for(const [i,row] of d.ends.entries()) {
-      const a=endSide(row,'us',rules.arrows,rules.tieArrows===1?own[i]:null);
-      const b=endSide(row,'them',rules.arrows);
-      const outcome=row.outcome??(a===null || b===null?undefined:a===b?'draw':a>b?'win':'loss');
+    for(const {outcome} of duelTimeline(d,own)) {
       if(outcome==='win') wins++;
       if(outcome==='loss') losses++;
       if(outcome==='draw') draws++;

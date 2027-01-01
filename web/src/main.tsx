@@ -12,6 +12,7 @@ import type { ReportPosition } from './ReportOverview.tsx';
 import { grantHost, reconcileTournamentAwards } from './competition-history.ts';
 import { CompetitionBar } from './CompetitionBar.tsx';
 import { promoteMatches, linkNextEnd } from './competition-practice.ts';
+import { startFreeDuel,type FreeDuel } from './free-duel.ts';
 import { BottomSheet, ConditionsScreen } from './ConditionsScreen.tsx';
 import { PracticeTimerBadge, PracticeTimerWindow } from './PracticeTimerWindow.tsx';
 import { FatigueNotice, recordFatigueClose, rememberFatigueBreak, useFatigueSession } from './FatigueNotice.tsx';
@@ -210,7 +211,7 @@ function App() {
   const [conditionsBack, setConditionsBack] = useState<'journal' | 'training' | 'report' | 'group-room'>('training');
   const [futureConditions, setFutureConditions] = useState(false);
   const [liveClub,setLiveClub]=useState<{event:string;self:string;training:string;visible:boolean}>();
-  const [roomBack,setRoomBack]=useState<'journal'|'training'>('journal');
+  const [roomBack,setRoomBack]=useState<'journal'|'training'|'tournaments'>('journal');
   const [roomSetup, setRoomSetup] = useState<RoomMembership | null>(null);
   const [roomSwitch, setRoomSwitch] = useState<RoomMembership | null>(null);
   const [joiningOwnTraining, setJoiningOwnTraining] = useState(false);
@@ -671,8 +672,16 @@ function App() {
   }
 
   async function startPractice(conditions?: Conditions, rule = suggested.rule, numberedArrows = suggested.numberedArrows,
-    tournament?: TournamentChoice, title?: string, display?: PracticeDisplay) {
-    if (ongoing && !roomSetup && !tournamentSetup) { selectEntry(ongoing, 'training'); return true; }
+    choice?: TournamentChoice | FreeDuel, title?: string, display?: PracticeDisplay) {
+    const tournament=choice && 'tournamentId' in choice ? choice : undefined;
+    const spar=choice && 'format' in choice ? choice : undefined;
+    if (ongoing && !roomSetup && !tournamentSetup) {
+      if(spar && !ongoing.practice.sparrings?.some(s=>s.active)){
+        if(!await writeDiary(d=>({...d,entries:d.entries.map(e=>e.id===ongoing.id?{...e,practice:startFreeDuel(e.practice,spar)}:e)}),ongoing.id))return false;
+        setSelection(null);
+      }
+      selectEntry(ongoing, 'training'); return true;
+    }
     if (!conditions && paused) return resumeEntry(paused);
     const chosen = refreshConditions(conditions ?? suggested.conditions);
     if (!chosen) return false;
@@ -682,6 +691,7 @@ function App() {
       lensShaftGuide: display?.lensShaftGuide,
     });
     if (setupMemo) next = bindTechnique(next, setupMemo);
+    if (spar) next=startFreeDuel(next,spar);
     const id = crypto.randomUUID();
     const startedAt = new Date().toISOString();
     const baseline = freezeProgressBaseline(diaryRef.current?.entries ?? [], id, startedAt, chosen, startedAt);
@@ -1463,7 +1473,10 @@ function App() {
     onSaveSession={(id, notes) => writeDiary(previous => ({
       ...previous, entries: previous.entries.map(item => item.id === id ? { ...item, notes } : item),
     }))} />;
-  if (page === 'tournaments') return <TournamentsScreen onStart={setup=>{
+  if (page === 'tournaments') return <TournamentsScreen identity={state.diary?.tournamentIdentity}
+    room={supportsLocalRoom()?()=>{setRoomBack('tournaments');setPage('group-room')}:undefined}
+    onSpar={spar=>startPractice(suggested.conditions,undefined,undefined,spar)}
+    onStart={setup=>{
       if (ongoing) { setTab('home'); setPage('journal'); setConfirmTournament(setup); }
       else prepareTournament(setup);
     }} onTarget={ongoing?openClubTarget:undefined} cupGrants={grants.filter(g=>g.id.startsWith('CUP'))} write={change=>writeDiary(change)} excluded={state.diary?.achievementLedger?.excludedCompetitions ?? []} tournaments={tournaments} entries={entries} passportId={tournamentPassportId}

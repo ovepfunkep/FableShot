@@ -7,6 +7,7 @@ import { firstOpenSeries, roster, seedingPlan, seriesAt } from './arena-organize
 import { conditionsLabel } from './ArenaSetup.tsx';
 import { exits, ExitForm, ScorePad, SeriesLine } from './ArenaInput.tsx';
 import type { Controls } from './ArenaInput.tsx';
+import { ArenaProgress } from './ArenaDraw.tsx';
 
 export function Registration({ enough, ...controls }: Controls & { enough: boolean }) {
   const { state, send } = controls;
@@ -23,7 +24,9 @@ export function Registration({ enough, ...controls }: Controls & { enough: boole
       <label>Имя участника<input value={guest} onChange={e => setGuest(e.target.value)} required /></label>
       <button className="arena-action" disabled={!guest.trim()}>Добавить участника</button>
     </form>
-    <h2>Готовы · {state.participants.filter(p => !p.exit).length}</h2>
+    <div className="arena-section-heading"><h2>Готовы · {state.participants.filter(p => !p.exit).length}</h2>
+      {state.participants.some(p=>p.entryId) && <small>Из комнаты · {state.participants.filter(p=>p.entryId && !p.exit).length}</small>}
+    </div>
     {!enough && <small>Для старта нужно минимум {minimum}.</small>}
     {state.participants.map(p => <div key={p.id} className="arena-row">
       <strong>{name(p.id)}</strong>
@@ -48,11 +51,13 @@ export function Standings({ rows, ...controls }: Controls & { rows: Qualificatio
   const planned = state.config.rounds.reduce((sum, r) => sum + r.series * r.arrowsPerSeries, 0);
   const current = rows.find(row => row.id === selected);
   return <section className="arena-stack">
-    <h2>Подтверждено · {rows.filter(r => r.place !== null).length} из {state.participants.filter(p => !p.exit).length}</h2>
+    <ArenaProgress label={'Подтверждено · '+rows.filter(r => r.place !== null).length+' из '+state.participants.filter(p => !p.exit).length}
+      marks={rows.filter(r=>['confirmed','incomplete','unconfirmed'].includes(r.status)).map(r=>r.status==='confirmed'?'done':r.status==='unconfirmed'?'issue':'pending')}
+      compact/>
     <div className="arena-scoreboard">
     {rows.map(row => <button key={row.id} type="button" className="arena-table-row" onClick={() => setSelected(row.id)}>
       <b className="arena-rank">{row.place ?? '—'}</b><span className="arena-table-name"><strong>{name(row.id)}</strong><small>{statuses[row.status]} · {row.count}/{planned}</small></span>
-      <span className="arena-table-points"><b>{row.total}</b><small>10: {row.tens} · 9: {row.nines}</small></span>
+      <span className="arena-table-points"><b>{row.count?row.total:'—'}</b><small>10: {row.tens} · 9: {row.nines}</small></span>
     </button>)}</div>
     {current && <Card {...controls} row={current} close={() => setSelected('')} />}
   </section>;

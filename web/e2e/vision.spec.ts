@@ -254,7 +254,10 @@ test('Score06 atomically saves a fully resolved camera result without a second t
   await cameraEvent(page, { kind: 'finish-request', cam05: { frameId: 'capture-42', requestId: '42', test: false, score06: true } });
   await expect(page.getByTestId('vision-dialog')).toHaveCount(0);
   const stored = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
-  expect(stored.map(shot => shot.points)).toEqual([8, 8, 9]);
+  expect(stored.map(shot => shot.points)).toEqual([9, 8, 8]);
+  await expect(page.getByTestId('shot-1').locator('.arrow-score')).toHaveText('9');
+  await expect(page.getByTestId('shot-2').locator('.arrow-score')).toHaveText('8');
+  await expect(page.getByTestId('shot-3').locator('.arrow-score')).toHaveText('8');
   await page.reload();
   expect(currentSeries((await readDiary(page)).entries[0].practice)!.series.shots).toEqual(stored);
 });
@@ -404,7 +407,7 @@ for (const width of [320, 390]) {
     await review.getByTestId('target').click();
     await expect(review).toHaveCount(0);
     const stored = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
-    expect(stored.map(shot => shot.points)).toEqual([9, 8, 10]);
+    expect(stored.map(shot => shot.points)).toEqual([10, 9, 8]);
   });
   test(`Score06 resolves score and extra-hit questions before separate save at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
@@ -435,7 +438,7 @@ for (const width of [320, 390]) {
     await review.getByTestId('vision-save').click();
     await expect(review).toHaveCount(0);
     const stored = currentSeries((await readDiary(page)).entries[0].practice)!.series.shots;
-    expect(stored.map(shot => shot.points)).toEqual([9,8,9,8]);
+    expect(stored.map(shot => shot.points)).toEqual([9,9,8,8]);
     expect(stored[0].point).toEqual({ x: .25, y: 0 });
   });
 }
@@ -807,5 +810,7 @@ for (const split of [false,true]) test(`Score06 assigns numbers by hit ID, split
   await expect(dialog).toHaveCount(0);
   const rounds=(await readDiary(page)).entries[0].practice.rounds;
   expect(rounds.map(r=>r.series.flatMap(s=>s.shots.map(h=>h.physicalArrowNumber))))
-    .toEqual(split?[[1,2],[1]]:[[1,undefined,2]]);
+    .toEqual(split?[[1,2],[1]]:[[2,1,undefined]]);
+  expect(rounds.map(r=>r.series.flatMap(s=>s.shots.map(h=>h.points))))
+    .toEqual(split?[[8,8],[9]]:[[9,8,8]]);
 });

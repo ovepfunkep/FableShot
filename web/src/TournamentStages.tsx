@@ -7,10 +7,33 @@ import { Icon } from './TrainingChrome.tsx';
 import { formatAverage } from './preferences.ts';
 import { DuelHistory, DuelSheet, DuelScoreLine, stageScore } from './DuelSheet.tsx';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
+import { ScorePlot } from './DuelTrend.tsx';
 
 type Session = { entry: DiaryEntry; label: string };
 const title = (stage: TournamentStage) => [stage.title?.trim() || stageNames[stage.kind],
   stage.kind === 'duel' && stage.opponent.trim()].filter(Boolean).join(' · ');
+
+function SeriesGrid({series, used, ids, assign}: {
+  series: ReturnType<typeof stageSeries>; used: Set<number>; ids:Set<number>; assign:(a:number,b:number)=>void;
+}) {
+  const [anchor,setAnchor]=useState<number>();
+  const begin=series.findIndex(s=>s.id===anchor&&!used.has(s.id));
+  return <div className="cup-range">
+    <small aria-live="polite">{begin<0?'Коснись начала и конца диапазона':`Начало №${begin+1} · выбери последнюю серию`}</small>
+    <div>{series.map((s,i)=>{
+      const lo=Math.min(i,begin),hi=Math.max(i,begin);
+      const blocked=used.has(s.id)||begin>=0&&series.slice(lo,hi+1).some(row=>used.has(row.id));
+      const score=summarize(s.shots);
+      return <button key={s.id} type="button" disabled={blocked} aria-pressed={ids.has(s.id)} data-first={begin===i||undefined}
+        aria-label={`Серия ${i+1}, ${score.points} очков, ${s.shots.length} стр.${used.has(s.id)?', занята':''}`}
+        onClick={()=>{
+          if(begin<0)setAnchor(s.id);
+          else{setAnchor(undefined);assign(lo,hi);}
+        }}>№{i+1}<b>{score.points}</b></button>;
+    })}</div>
+    {begin>=0&&<button type="button" className="text-action" onClick={()=>setAnchor(undefined)}>Отменить выбор</button>}
+  </div>;
+}
 
 export function StageEditor({ stages, sessions, onChange }: {
   stages: TournamentStage[]; sessions: Session[]; onChange: (stages: TournamentStage[]) => void;
@@ -42,7 +65,12 @@ export function StageEditor({ stages, sessions, onChange }: {
       const ids = new Set(stage.seriesIds);
       const picked = series.filter(s => ids.has(s.id));
       const from = series.indexOf(picked[0]), to = series.indexOf(picked[picked.length - 1]);
-      const setRange = (a: number, b: number) => update({ seriesIds: series.slice(a, b + 1).map(s => s.id) });
+      const setRange = (a: number, b: number) => {
+        const change=()=>update({seriesIds:series.slice(a,b+1).map(s=>s.id)});
+        if(stage.tripleSizes||stage.joined?.length)
+          ask({title:'Изменить диапазон?',detail:'Разбиение на сеты сбросится. Стрелы останутся в тренировке.',action:'Изменить',accept:change});
+        else change();
+      };
       const stop = series.findIndex((s, index) => index > from && used.has(s.id));
       const view=stageView(stage,new Map(sessions.map(s=>[s.entry.id,s.entry])));
       const shots = view.series.flatMap(s => s.shots);
@@ -66,6 +94,7 @@ export function StageEditor({ stages, sessions, onChange }: {
             {free.filter(item=>!extra.some(p=>p.entryId===item.id)).map(item => <option key={item.id} value={item.id} disabled={!item.available.length && item.id !== entry?.id}>{item.label}</option>)}
           </select>
         </label>}
+        {entry && <SeriesGrid key={entry.id+':'+stage.seriesIds.join(',')} series={series} used={used} ids={ids} assign={setRange}/>}
         {entry && <div className="tournament-fields">
           <label>С серии<select value={from} onChange={e => {
             const a = Number(e.target.value);
@@ -136,16 +165,52 @@ export function StageEditor({ stages, sessions, onChange }: {
     })}
     {!!stages.length && free.map(item => <small key={item.id}>{free.length > 1 && item.label + ' · '}
       Без этапа — {item.available.length} сер. · {item.available.reduce((sum, s) => sum + s.shots.length, 0)} стр.</small>)}
+    {stages.some(s=>s.entryId)&&<details className="cup-preview">
+      <summary>Проверить разметку</summary>
+      {stages.map(stage=>{
+        const {series}=stageView(stage,new Map(sessions.map(s=>[s.entry.id,s.entry])));
+        const shots=series.flatMap(s=>s.shots);
+        return <div key={stage.id} className="cup-row"><span>{title(stage)}<small>{shots.length} стр.</small></span>
+          <b>{shots.length?summarize(shots).points:'—'}</b></div>;
+      })}
+      {free.filter(item=>item.available.length).map(item=>{
+        const shots=item.available.flatMap(s=>s.shots);
+        return <div key={item.id} className="cup-row"><span>Вне этапов<small>{shots.length} стр.</small></span><b>{summarize(shots).points}</b></div>;
+      })}
+    </details>}
     <div className="ts-add">{(Object.keys(stageNames) as TournamentStage['kind'][]).map(kind =>
       <button key={kind} className="text-action" type="button" onClick={() => add(kind)}>+ {stageNames[kind]}</button>)}</div>
   </section>;
+}
+
+function QualificationBars({series}:{series:ReturnType<typeof stageSeries>}) {
+  const [picked,setPicked]=useState<number>();
+  const scores=series.map(s=>summarize(s.shots));
+  if(scores.length<2)return null;
+  const best=scores.reduce((top,v,i)=>v.points>scores[top].points?i:top,0);
+  const i=Math.min(picked??best,scores.length-1);
+  const max=Math.max(1,...scores.map(v=>v.maximum));
+  const text='Серия '+(i+1)+' · '+scores[i].points+' из '+scores[i].maximum;
+  const step=300/scores.length;
+  return <div className="duel-trend">
+    <div className="duel-key"><b>Очки по сериям</b><span>{text}</span></div>
+    <ScorePlot label="Очки по сериям" value={text} index={i} count={scores.length}
+      pick={v=>Math.floor(v*scores.length)} onPick={setPicked}>
+      <svg viewBox="0 0 300 94" width="100%" aria-hidden="true">
+        {[0,1,2].map(n=><line key={n} x1={0} x2={300} y1={8+40*n} y2={8+40*n} stroke="currentColor" strokeDasharray="3 4" opacity=".3"/>)}
+        {scores.map((v,k)=><rect key={series[k].id} x={step*(k+.12)} width={step*.76} rx={Math.min(4,step/4)}
+          y={88-80*v.points/max} height={Math.max(1,80*v.points/max)} fill={i===k?'var(--tournament-gold)':'var(--accent)'}/>)}
+      </svg>
+    </ScorePlot>
+  </div>;
 }
 
 export function StageReports({ stages, sessions }: { stages: TournamentStage[]; sessions: DiaryEntry[] }) {
   const { preferences } = useTrainingPreferences();
   const [selected, setSelected] = useState<string[]>([]);
   const rows = [...stages].sort((a,b)=>
-    (a.date??'9999').localeCompare(b.date??'9999') || (a.time??'99').localeCompare(b.time??'99')).map(original => {
+    (a.date??(a.kind==='duel'?'9999':'0000')).localeCompare(b.date??(b.kind==='duel'?'9999':'0000')) ||
+    (a.time??'99').localeCompare(b.time??'99')).map(original => {
     const {stage,series}=stageView(original,new Map(sessions.map(s=>[s.id,s])));
     const ids = new Set(stage.seriesIds);
     const match = stageScore(stage, series);
@@ -161,7 +226,14 @@ export function StageReports({ stages, sessions }: { stages: TournamentStage[]; 
   };
   return <div className="ts-reports">
     {rows.map(({ stage, series, shots, missing, summary }) => <details key={stage.id}>
-      <summary><span>{title(stage)}</span> <b>{summary || (shots.length ? summarize(shots).points + ' очк.' : '—')}</b></summary>
+      <summary className="cup-stage-row"><span>{title(stage)}</span>
+        <b>{summary || (shots.length ? summarize(shots).points + ' очк.' : '—')}
+          {stage.duel&&<span className="cup-dots">{stage.duel.ends.map((end,i)=>{
+            const own=end.us || (series[i]?String(summarize(series[i].shots).points):'');
+            const result=end.outcome || (own&&end.them?(+own>+end.them?'win':+own<+end.them?'loss':'draw'):null);
+            return result&&<i key={i} data-outcome={result} aria-label={result==='win'?'Выиграна':result==='loss'?'Проиграна':'Поровну'}/>;
+          })}</span>}
+        </b></summary>
       {summary === 'Сверить' && stage.result && <p>По протоколу · {stage.result}</p>}
       <DuelScoreLine stage={stage} series={series} />
       <DuelHistory stage={stage} series={series} />
@@ -171,6 +243,7 @@ export function StageReports({ stages, sessions }: { stages: TournamentStage[]; 
       {stage.place !== null && <p>Место — {stage.place}</p>}
       {missing && <p>Часть серий недоступна</p>}
       {shots.length ? <><strong>{stats(shots)}</strong>
+        {stage.kind==='qualification'&&!missing&&<QualificationBars series={series}/>}
         {series.map((s, n) => <div key={s.id} className="ts-line"><span>{n + 1}</span><span>{s.shots.map(shot => shot.code).join(' · ')}</span><b>{summarize(s.shots).points}</b></div>)}
       </> : <p>Нет записанных стрел</p>}
     </details>)}

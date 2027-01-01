@@ -1,0 +1,53 @@
+.rival-book,.rival-cups {overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+.rival-book summary,.rival-cups summary {cursor:pointer;min-height:44px;padding:12px 0;font-weight:650}
+.rival-book > summary,.rival-cups > summary {margin-block:-8px;font-size:17px}
+.rival-body,.rival-qualification,.rival-story {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.rival-body {margin-top:12px}
+.rival-body h3,.rival-cups h3 {margin:8px 0 0;font-size:17px}
+.rival-body :is(input[type=search],select,textarea){
+  width:100%;min-width:0;min-height:44px;font:inherit;font-size:15px;
+  padding:10px 12px;border:1px solid var(--edge);background:var(--raised);border-radius:var(--control-radius);color:var(--ink)
+}
+.rival-body textarea {min-height:80px}
+.rival-body input[type=checkbox]{flex:none;width:20px;height:20px;margin:0 10px 0 0;accent-color:var(--accent)}
+.rival-body label {display:flex;align-items:center;min-height:44px;font-size:15px;font-weight:650;cursor:pointer}
+.rival-body .ts-block {gap:3px;padding-block:4px;scroll-margin-block-start:12px}
+.rival-body .ts-block:focus-visible {outline:1px solid var(--accent);outline-offset:3px}
+.rival-body .ts-block summary,.rival-cups > div summary {font-size:14px;color:var(--muted)}
+.rival-body small,.rival-cups small {display:block;font-size:13px;color:var(--muted);line-height:1.35}
+.rival-body .text-action {min-height:44px}
+.rival-story {gap:8px}
+.rival-vs {
+  display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);align-items:end;text-align:center;
+  gap:4px;padding-top:8px;font-weight:650;font-size:16px;line-height:1.1;
+}
+.rival-vs span:nth-child(2){grid-column:3}
+.rival-vs span:nth-child(4){font-size:32px;align-self:center;color:var(--muted)}
+.rival-vs b {font-size:clamp(42px,12vw,62px);letter-spacing:-.045em;line-height:1;color:var(--accent)}
+.rival-vs b:last-child {color:var(--tournament-gold)}
+.rival-meter,.rival-meter i {height:7px;display:block}
+.rival-meter {background:var(--tournament-gold);border-radius:10px;overflow:hidden}
+.rival-meter i {background:var(--accent)}
+.rival-story > small {text-align:center}
+.rival-focus {
+  display:flex;align-items:center;gap:10px;width:100%;min-height:48px;color:var(--ink);
+  text-align:left;padding:8px 0;background:none;font:inherit;font-weight:650;font-size:15px;border:none;
+}
+.rival-focus > span {min-width:0;flex:1}
+.rival-focus small {margin-top:3px;font-weight:500}
+.rival-focus b {text-align:right;max-width:42%}
+.rival-focus svg {flex:none;color:var(--muted)}
+.rival-recent {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:3px}
+.rival-recent button {
+  min-height:44px;color:var(--ink);font:inherit;font-size:16px;font-weight:720;
+  background:var(--orbit-inset);border:0;border-radius:12px;
+}
+.rival-recent button[data-result=win]{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.rival-recent button[data-result=loss]{color:var(--tournament-gold);background:color-mix(in srgb,var(--tournament-gold) 12%,transparent)}
+.rival-recent button[aria-pressed=true]{box-shadow:inset 0 0 0 2px currentColor}
+.rival-qualification {gap:4px;padding-block:6px}
+.rival-stat {display:flex;align-items:center;justify-content:space-between;gap:3px 8px;flex-wrap:wrap;font-size:14px}
+.rival-stat small {flex-basis:100%}
+.rival-cups > div {border-top:1px solid var(--edge);margin-top:10px;padding-top:6px}
+.rival-cups .rival-focus > svg:first-child {color:var(--tournament-gold)}
+.rival-cups [data-revoked] .rival-focus {color:var(--muted);filter:grayscale(1)}

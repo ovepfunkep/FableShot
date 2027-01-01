@@ -9,7 +9,7 @@ import { recordTrainingShot } from '../training-time.ts';
 import { localFrameUrl } from './adapter.ts';
 import { isVisionResult } from './contracts.ts';
 import type { VisionResult } from './contracts.ts';
-import { visionSnapshot } from './commit.ts';
+import { compareScanScore, visionSnapshot } from './commit.ts';
 import type { VisionCommit, VisionSnapshot } from './commit.ts';
 import { reviewShot, needsReview } from './review.ts';
 import type { DraftMark, RejectedPrediction } from './review.ts';
@@ -148,6 +148,8 @@ export async function commitDeferredVisionDraft(draft: StoredVisionDraft, marks:
     (later ? laterShots : shots).push(shot);
   }
   if (split && shots.length !== split.size) return 'invalid';
+  shots.sort(compareScanScore);
+  laterShots.sort(compareScanScore);
   try {
     const saved = await write(diary => {
       const entry = pick(diary);

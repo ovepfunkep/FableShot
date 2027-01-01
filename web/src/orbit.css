@@ -54,6 +54,14 @@ html[data-theme-appearance] #root .primary:not(.danger), html[data-theme-appeara
   box-shadow: 0 5px 13px light-dark(#283e921c,#080b281f);
   letter-spacing: -.022em;
 }
+/* Compact filled actions use the same Orbit palette as primary buttons;
+   keep their own dimensions and the raw accent available for the color picker. */
+html[data-theme-appearance] #root :is(.equipment-catalog-add,.notebook-header .notebook-add,.mytargets-import .mytargets-apply) {
+  background-color: var(--accent);
+  background-image: var(--orbit-fill);
+  color: var(--orbit-on);
+  border-color: transparent;
+}
 html[data-theme-appearance] #root :is(.journal-home-card:not(.journal-upcoming), .journal-tab-panel,
   .journal-tab-history-card:not(.is-deleted), .gallery-card, .progress-aggregate-card, .archive-panel, .equipment-catalog-card,
   .profile-panel:not(.profile-name):not(.profile-metrics > *), .settings-panel,.statistics-settings-section,.report-metrics-card,.training-hit-map,.training-mean,

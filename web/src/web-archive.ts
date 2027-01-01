@@ -41,7 +41,7 @@ export function unpackArchive(bytes: Uint8Array): Record<string, Uint8Array> {
   try {
     return checkedUnzip(bytes, { maxInputBytes: bytes.length, maxExpandedBytes: expandedBudget + NATIVE_ARCHIVE_BYTE_LIMIT,
       maxEntries: 1003, allowedName: name => name === 'manifest.json' || name === payloadPath || name === nativePath || /^sources\/protocols\/[0-9a-f]{64}$/.test(name),
-      maxEntryBytes: name => name === nativePath ? NATIVE_ARCHIVE_BYTE_LIMIT : name === payloadPath ? expandedBudget : name.startsWith("sources/protocols/") ? 5*1024*1024 : 1024 * 1024 });
+      maxEntryBytes: name => name === nativePath ? NATIVE_ARCHIVE_BYTE_LIMIT : name === payloadPath ? expandedBudget : name.startsWith("sources/protocols/") ? NATIVE_ARCHIVE_BYTE_LIMIT : 1024 * 1024 });
   } catch (cause) {
     const code = cause instanceof Error ? cause.message : '';
     throw new Error(code === 'archive_too_large' ? 'Распакованный архив слишком большой.'
@@ -172,12 +172,16 @@ export function nativeArchiveReference(records: DataRecords): NativeArchiveRefer
 function protocolRefs(records:DataRecords) {
   const d=JSON.parse(records[DIARY_KEY]??'null') as Diary|null;
   const refs=new Map<string,number>();
-  for(const t of d?.tournaments??[]) for(const start of t.starts) {
-    for(let item=start.imported;item;item=item.previous) if(item.original) {
-      const {sha256,bytes}=item.original;
-      if(refs.has(sha256) && refs.get(sha256)!==bytes) throw Error('Размеры протокола расходятся.');
-      refs.set(sha256,bytes);
-    }
+  function add(ref?: {sha256:string; bytes:number}) {
+    if (!ref) return;
+    const {sha256,bytes}=ref;
+    if(refs.has(sha256) && refs.get(sha256)!==bytes) throw Error('Размеры протокола расходятся.');
+    refs.set(sha256,bytes);
+  }
+  for(const t of d?.tournaments??[]) {
+    for(const file of t.attachments ?? []) add(file.original);
+    for(const doc of t.book?.docs ?? []) add(doc.original);
+    for(const start of t.starts) for(let item=start.imported;item;item=item.previous) add(item.original);
   }
   return refs;
 }

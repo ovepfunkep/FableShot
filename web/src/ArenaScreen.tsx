@@ -15,6 +15,7 @@ import { bracket, qualification } from './arena.ts';
 import type { Controls } from './ArenaInput.tsx';
 import { supportsLocalRoom } from './group-room-membership.ts';
 import './arena.css';
+import './arena-dispatch.css';
 import { publicResults, arenaCsv, arenaArchive, unpackArena } from './arena-archive.ts';
 import { exportDocument } from './document-export.ts';
 
@@ -27,12 +28,15 @@ const phases = { registration: 'Регистрация', qualification: 'Ква�
 import type { DiaryEntry } from './persistence.ts';
 import { ClubRoom } from './ClubRoom.tsx';
 export function ArenaLauncher({entries=[],onHosted,onTarget}:{onTarget?:(event:string)=>void;onHosted?:import('./competition-history.ts').OnHosted;entries?:readonly DiaryEntry[]}) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<'host'|'join'>();
   return <>
-    <button className="arena-launch" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button className="arena-launch" type="button" aria-haspopup="dialog" onClick={() => setOpen('host')}>
       <Icon name="trophy" />Провести турнир
     </button>
-    {open && <ArenaScreen onTarget={onTarget} onHosted={onHosted} entries={entries} close={() => setOpen(false)} />}
+    <button className="cup-join" type="button" aria-label="Присоединиться" aria-haspopup="dialog" onClick={()=>setOpen('join')}>
+      <Icon name="group"/>Присоединиться
+    </button>
+    {open && <ArenaScreen directJoin={open==='join'} onTarget={onTarget} onHosted={onHosted} entries={entries} close={() => setOpen(undefined)} />}
   </>;
 }
 
@@ -41,7 +45,8 @@ function library() {
   catch { return null; }
 }
 
-export function ArenaScreen({ close,entries=[],onHosted,onTarget,attached }: {
+export function ArenaScreen({ close,entries=[],onHosted,onTarget,attached,directJoin=false }: {
+  directJoin?:boolean;
   attached?:{event:string;self:string;visible:boolean;show:()=>void};onTarget?:(event:string)=>void; onHosted?:import('./competition-history.ts').OnHosted; entries?:readonly DiaryEntry[]; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [saved, setSaved] = useState(library);
@@ -53,7 +58,7 @@ export function ArenaScreen({ close,entries=[],onHosted,onTarget,attached }: {
   const [club,setClub] = useState<LocalClub|null>(()=>saved?.club.clubs.find(c=>c.log.id===attached?.event)??null);
   const active=entries.find(e=>!e.deletedAt && !e.paused && !e.practice.savedAt);
   const last=active?.practice.rounds.at(-1)?.series.at(-1);
-  const [joining, setJoining] = useState(false);
+  const [joining, setJoining] = useState(directJoin);
   const [event, setEvent] = useState<LocalArena | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,7 +71,7 @@ export function ArenaScreen({ close,entries=[],onHosted,onTarget,attached }: {
 
   function back() {
     if (busy) return;
-    if(attached)return close();
+    if(attached || directJoin)return close();
     if (!setup && !event && !joining && !club) return close();
     if(setup && changed.current) {
       ask({title:'Выйти без создания турнира?',action:'Выйти',accept:()=>{changed.current=false;back();}});
@@ -141,7 +146,7 @@ export function ArenaScreen({ close,entries=[],onHosted,onTarget,attached }: {
         <fieldset className="arena-stack arena-content" disabled={busy}
           onChange={()=>{if(setup) changed.current=true;}}
           onClick={e=>{if(setup && (e.target as Element).closest('.arena-add,.arena-round-remove,.choice-picker-options button')) changed.current=true;}}>
-          {(event || club) && <details className="arena-advanced"><summary>Резервная копия турнира</summary>
+          {(event || club) && <details className="arena-advanced arena-backup"><summary>Резервная копия турнира</summary>
             <button type="button" onClick={async()=>{
               setBusy(true);setError('');
               try {
@@ -166,7 +171,8 @@ export function ArenaScreen({ close,entries=[],onHosted,onTarget,attached }: {
               finally{setBusy(false);}
             }}>Протокол {format}</button>)}
           </details>}
-          {club?.state.started && <ClubRoom event={club.log.id} club={club.state} entries={entries} send={action=>saveClub(()=>sendClub(club,action))}/>}
+          {club?.state.started && <ClubRoom event={club.log.id} club={club.state} entries={entries} busy={busy} error={error}
+            visible={!attached || attached.visible} send={action=>saveClub(()=>sendClub(club,action))}/>}
           {club ? <ClubTournament event={club} attached={attached?{self:attached.self,back:close}:undefined}
             target={active && last && (onTarget || attached)?{training:active.id,first:active.practice.rounds.reduce((n,r)=>n+r.series.length,0),open:()=>attached?close():onTarget!(club.log.id)}:undefined} send={action => saveClub(() => sendClub(club,action))}/> : event ? <>
             {supportsLocalRoom() && <Suspense fallback={null}><ArenaRoom event={event} save={save} /></Suspense>}

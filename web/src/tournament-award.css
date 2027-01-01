@@ -1,0 +1,44 @@
+#root .cup-award { background:var(--orbit-field); color:var(--ink); }
+.cup-scene {
+  display:grid; justify-items:center; gap:5px; text-align:center; overflow-wrap:anywhere; padding-block:8px 18px;
+  grid-template-columns:minmax(0,1fr);
+}
+.cup-scene > strong {font-weight:750; font-size:17px}
+.cup-award small {color:var(--muted); font-size:14px}
+.cup-medal {flex:none}
+.cup-medal-large {
+  width:min(100%,45dvh,385px);height:auto;color:light-dark(#85540b,#ffd674);
+  mask-image:linear-gradient(transparent,#000 14%,#000 94%,transparent);
+}
+.cup-medal-large[data-metal=silver]{color:light-dark(#344b6a,#dbefff)}
+.cup-medal-large[data-metal=bronze]{color:light-dark(#7d3521,#ffb97a)}
+.cup-medal-large .cup-face{filter:drop-shadow(0 9px 10px #0e142366);transform-origin:0 0;transform-box:view-box}
+.cup-glint,.cup-rays{opacity:0}
+.cup-caption{display:grid;gap:7px;line-height:1.2}
+.cup-caption h2{margin:0;font-size:clamp(29px,9vw,40px)}
+.cup-caption strong{font-size:18px}
+.cup-stage,.cup-choices button{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:10px 0;border-top:1px solid var(--edge);overflow-wrap:anywhere}
+.cup-stage b{font-variant-numeric:tabular-nums;min-width:50px;text-align:right}
+.cup-choices{display:grid;width:100%;margin-top:12px}
+.cup-choices button{justify-content:flex-start;background:none;color:var(--ink);font:inherit;text-align:left;border:0;border-top:1px solid var(--edge);min-height:48px;cursor:pointer}
+.cup-choices button[aria-pressed=true]:after{content:'✓';margin-left:auto}
+.cup-choices button[aria-pressed=true]{color:var(--accent);font-weight:700}
+.cup-symbol{display:grid;place-items:center;min-height:180px;width:100%;background:repeating-radial-gradient(circle at center,transparent 0 16px,color-mix(in srgb,var(--accent) 18%,transparent) 16px 17px);mask-image:radial-gradient(circle,#000 52px,transparent 132px);color:var(--accent)}
+.cup-symbol svg{width:88px;height:88px}
+.cup-symbol b{font-size:44px}
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion=off]) .cup-scene[data-premiere] {
+    & .cup-arc{animation:cup-wind 1.6s cubic-bezier(.15,.72,.24,1) both}
+    & .cup-medal-large .cup-pendant{animation:cup-hang 1.5s cubic-bezier(.34,.32,.27,1) both;transform-origin:0 -203px}
+    & .cup-medal-large .cup-face{animation:cup-turn 1.46s .08s cubic-bezier(.37,.32,.23,1) both}
+    & .cup-rays{animation:cup-ray 1.02s .55s both}
+    & .cup-glint{animation:cup-glint .87s .83s both}
+    & .cup-caption{animation:cup-reveal .43s .67s both}
+  }
+}
+@keyframes cup-reveal{from{transform:translateY(7px);opacity:0}}
+@keyframes cup-wind{from{transform:rotate(-97deg) scale(.43);opacity:0}}
+@keyframes cup-hang{0%{transform:translateY(-165px) rotate(6deg);opacity:0}40%{transform:translateY(7px) rotate(-3deg);opacity:1}72%{transform:translateY(-3px) rotate(1deg)}}
+@keyframes cup-turn{0%{transform:scaleX(.22)}49%{transform:scaleX(.95)}80%{transform:scaleX(.99)}100%{transform:scaleX(1)}}
+@keyframes cup-ray{from{opacity:0;transform:scale(.62)}34%{opacity:.84}to{opacity:0;transform:scale(1.2)}}
+@keyframes cup-glint{from{transform:translateX(-213px);opacity:0}30%,63%{opacity:1}to{transform:translateX(213px);opacity:0}}
