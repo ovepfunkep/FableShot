@@ -133,10 +133,10 @@ function ProtocolImage({file, alt}: {file: TournamentAttachment; alt: string}) {
   return url ? <img loading="lazy" src={url} alt={alt} onError={() => setFailed(true)} /> : null;
 }
 
-export function TournamentsScreen({ identity,onSpar,room,onStart,onTarget,cupGrants,write,excluded, tournaments, entries, onBack, onSave, onRemove, onFinish, onOpenSession, passportId }: {
+export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTarget,cupGrants,write,excluded, tournaments, entries, onBack, onSave, onRemove, onFinish, onOpenSession, passportId }: {
   identity?:import('./tournament-book.ts').Identity;
   onSpar:(request:FreeDuel)=>Promise<boolean>;
-  room?:()=>void;
+  groupSpar?:()=>void; room?:()=>void;
   onStart:(choice:import('./tournaments.ts').TournamentChoice)=>void;
   onTarget?:(event:string)=>void;
   cupGrants:import('./achievement-ledger.ts').AchievementGrant[];
@@ -171,7 +171,7 @@ export function TournamentsScreen({ identity,onSpar,room,onStart,onTarget,cupGra
   const links = useMemo(() => tournamentLinks(tournaments), [tournaments]);
   const byId = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
   const ongoing=entries.find(e=>!e.deletedAt && !e.practice.savedAt && !e.paused);
-  const hasDuels=entries.some(e=>!e.deletedAt&&e.practice.sparrings?.some(s=>!s.active))||
+  const hasDuels=entries.some(e=>!e.deletedAt&&(e.groupSparId || e.practice.sparrings?.some(s=>!s.active)))||
     tournaments.some(t=>t.starts.some(s=>s.stages?.some(r=>r.kind==='duel')));
   const section=passportId||!hasDuels||!tournaments.length?0:filter;
   function continueSession(entry:DiaryEntry) {
@@ -263,10 +263,12 @@ export function TournamentsScreen({ identity,onSpar,room,onStart,onTarget,cupGra
           <p>Добавь название и дату. Остальное можно заполнить у щита.</p></>}
           <button type="button" className="primary" onClick={()=>create()}>Добавить турнир</button>
         </section>}
+        <h2 className="cup-past">Спарринг</h2>
         <div className="cup-actions">
           <button type="button" onClick={()=>setSpar({name:'',format:'sets'})}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M3 3l5 1 11 12-3 3L4 8Zm11 17 6-6m-2 4 4 4M14 8l5-5h2v3l-5 5M8 14l-4 4m-2 4 5-5m-4-3 7 7"/></svg>
-            Свободная дуэль</button>
+            Один на один</button>
+          {groupSpar && <button type="button" onClick={groupSpar}><Icon name="group"/>Каждый с каждым</button>}
           <ArenaLauncher onTarget={onTarget} onHosted={host=>write(d=>grantHost(d,new Date().toISOString(),host))} entries={entries} />
         </div>
         <h2 className="cup-past">Мои выступления</h2>

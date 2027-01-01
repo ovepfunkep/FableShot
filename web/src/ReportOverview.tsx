@@ -1,3 +1,4 @@
+import { GroupMatches, MatchReport } from './MatchReport.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BestSeriesCard } from './Gallery.tsx';
 import { galleryEnabled } from './gallery.ts';
@@ -202,6 +203,8 @@ export function ReportOverview({ practice, entries, entryId, tournaments = [], o
       {start && <time className="report-start" data-testid="report-training-start" dateTime={start.iso}>{start.label}</time>}
     </header>
     <div className="report-body" data-testid="report-screen" ref={reportBody}>
+      {entry?.groupSparId && !deleted && <GroupMatches me={entry.groupSparId} history={entry.groupRoomHistory}/>}
+      {!deleted && <MatchReport practice={practice} entries={entries} official={(tournament?.start.stages??[]).filter(s=>s.entryId===entryId || s.additional?.some(part=>part.entryId===entryId))}/>}
       {practice.savedAt === null && (!!focus.length || !!technique?.versionId) && <button type="button" className="report-focus" data-testid="report-technique-focus" onClick={onTechnique}>
         <span aria-hidden="true">☷</span><span>{focus.length ? focus.join(' · ') : technique?.title}</span>
       </button>}

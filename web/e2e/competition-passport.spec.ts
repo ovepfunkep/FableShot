@@ -56,6 +56,11 @@ test('same local match number in two tournaments keeps notes and profiles indepe
   await page.keyboard.press('Escape');
   await expect(filters).toBeHidden();
   await expect(page.getByTestId('history-duel')).toHaveCount(2);
+  const duel=page.getByTestId('history-duel').first();
+  await duel.locator('summary').click();
+  await page.getByTestId('nav-home').click();
+  await page.getByTestId('nav-history').click();
+  await expect(duel).toHaveJSProperty('open',true);
   const search=page.getByRole('searchbox',{name:'Найти дуэль'});
   await search.click();
   await search.fill('Весенние');

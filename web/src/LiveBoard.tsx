@@ -10,20 +10,20 @@ const outcomes={win:'Победа',draw:'Ничья',loss:'Поражение'};
 const symbols={win:'▲',draw:'=',loss:'▼'};
 const mark=(value:number|null|undefined)=>Number.isFinite(value)?String(value):'?';
 
-export function LiveBoard({match,all,score,hidden,openMatch,openEnd}:{
-  match:Sparring; all:Series[]; score:DuelResult; hidden:boolean;
+export function LiveBoard({pastId,match,all,score,hidden,openMatch,openEnd}:{
+  pastId?:number; match:Sparring; all:Series[]; score:DuelResult; hidden:boolean;
   openMatch:()=>void; openEnd:(index:number)=>void;
 }){
   const duel=match.duel!,rules=duelFormats[duel.format],sets=!!rules.target;
   const rows=duelTimeline(duel,linkedScores(match,all));
-  const count=match.seriesIds.length,index=count-1;
+  const count=pastId===undefined?match.seriesIds.length:match.seriesIds.indexOf(pastId)+1,index=count-1;
   const current=rows[index];
-  const shots=all.at(-1)?.shots??[];
+  const shots=all.find(s=>s.id===match.seriesIds[index])?.shots??[];
   const name=match.opponent.trim()||'Соперник';
   const gap=rows.slice(0,index).some(r=>r.gap)||(!current && index>rows.length)||!!current?.gap&&!!duel.ends[index]?.them;
   const conflict=score.state==='conflict';
   const deciding=sets && count===rules.ends && !gap && !hidden && !conflict && score.state==='partial';
-  const title=hidden?'Дуэль':conflict?'Сверить':score.state==='tie'?'Перестрелка':
+  const title=hidden?'Дуэль':pastId!==undefined?(sets?'Сет ':'Серия ')+count:conflict?'Сверить':score.state==='tie'?'Перестрелка':
     score.state==='complete'?score.message:deciding?'Решающий':gap?'Неполный':(sets?'Сет ':'Серия ')+count;
   const mine=rules.tieArrows>1?mark(current?.us):shots.length?shots.reduce((a,b)=>a+b.points,0):'—';
   const theirs=current?.them!=null && Number.isFinite(current.them)?'Сумма '+current.them:
@@ -31,6 +31,7 @@ export function LiveBoard({match,all,score,hidden,openMatch,openEnd}:{
   const number=(side:0|1)=>{
     if(hidden)return '•';
     if(conflict)return '—';
+    if(pastId!==undefined)return current?current.score[side]+(current.gap?'+':''):'—';
     if(sets)return rows.length && !rows.some(r=>r.outcome)?'—':score.score[side];
     const missing=rows.filter(r=>r[side?'them':'us']==null).length;
     return missing===0?score.score[side]:missing===rows.length?'—':score.score[side]+'+';

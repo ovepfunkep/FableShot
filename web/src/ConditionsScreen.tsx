@@ -1,3 +1,6 @@
+import { GoalFields } from './CompetitionBar.tsx';
+import { matchingRankExercises, type RankCategory } from './sport-ranks.ts';
+import type { Goal } from './competition-practice.ts';
 import { ChoicePicker } from './ChoicePicker.tsx';
 import { useRef, useState } from 'react';
 import { EquipmentPicker } from './EquipmentPicker.tsx';
@@ -71,14 +74,15 @@ function readPresets() {
   catch (error) { return { presets: [] as TrainingPreset[], error: error instanceof Error ? error.message : 'Не удалось прочитать избранное.' }; }
 }
 
-export function ConditionsScreen({ initial, rule, editableRule, initialNumbering, onApply, onBack, onTechnique, techniqueTitle, tournaments, tournamentSetup,
+export function ConditionsScreen({ initialGoal,category,allowGoal, initial, rule, editableRule, initialNumbering, onApply, onBack, onTechnique, techniqueTitle, tournaments, tournamentSetup,
   correction, onFuture, onCorrection, trainingTitles, initialDisplay, onDisplaySave }: {
+  initialGoal?:Goal; allowGoal?:boolean; category?:RankCategory|null;
   initial: Conditions; rule: RoundRule; editableRule: boolean;
   initialNumbering: boolean | null;
   initialDisplay: PracticeDisplay;
   onDisplaySave: (display: PracticeDisplay) => Promise<boolean>;
   onApply: (conditions: Conditions, rule: RoundRule, numberedArrows: boolean | null, display: PracticeDisplay | undefined,
-    tournament?: TournamentChoice, title?: string) => Promise<boolean>;
+    tournament?: TournamentChoice, title?: string, goal?:Goal) => Promise<boolean>;
   onBack: () => void;
   trainingTitles?: readonly string[];
   tournaments?: readonly Tournament[];
@@ -116,6 +120,8 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
   const tournamentChoice = tournamentOptions.find(option => option.key === tournamentKey)?.choice;
   const hasNumberedSet = equipment?.arrows.numberedCount !== undefined;
   const regularRound=useRef({unit:rule.unit,limit:String(rule.limit??30)});
+  const [goal,setGoal]=useState(initialGoal);
+  const [goalOpen,openGoal]=useState(false);
   const [roundUnit, setRoundUnit] = useState(tournamentSetup ? 'arrows' as const : rule.unit);
   const [roundLimit, setRoundLimit] = useState(String(tournamentSetup ? 30 : rule.limit ?? 30));
   const [sheet, setSheet] = useState<'target' | 'equipment' | 'round' | 'presets' | 'preset' | 'guide' | null>(null);
@@ -168,6 +174,7 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
     try {
       const patch = Object.fromEntries([...touched].map(field => [field, nextConditions[field]])) as Partial<Conditions>;
       const result = preparePracticeConditionsCorrection(correction, patch, choices);
+      if (goal!==initialGoal) result.practice={...result.practice,goal};
       if (displayChanged) result.practice = withPracticeDisplay(result.practice, display);
       if (correction.savedAt === null && editableRule && (nextRule.unit !== rule.unit || nextRule.limit !== rule.limit)) {
         result.practice = { ...result.practice, roundRule: nextRule };
@@ -266,6 +273,12 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
         onEdit={equipment && !correction ? () => { setEditEquipment(true); setSheet('equipment'); } : undefined} />
       <ConditionRow title="Раунд" value={ruleText(nextRule)} icon="round" tag="conditions-options"
         onClick={editableRule ? () => setSheet('round') : undefined} />
+      {allowGoal && <ConditionRow title="Цель" icon="target" tag="conditions-goal" value={goal?goal.points+' за '+goal.volume+' стр.'+(goal.rank?' · '+goal.rank:''):'Не задана'} onClick={()=>openGoal(true)}/>}
+      {goalOpen && <BottomSheet title="Цель тренировки" onClose={()=>openGoal(false)}>
+        <div className="ts-block competition-options"><GoalFields goal={goal} busy={false}
+          exercises={category && valid?matchingRankExercises(nextConditions,category):[]}
+          target={g=>{setGoal(g);openGoal(false)}}/></div>
+      </BottomSheet>}
       {(!correction || correction.savedAt === null) && <details className="conditions-advanced" open={tournamentSetup ? true : undefined}>
         <summary data-testid="conditions-advanced"><Icon name="settings" /><span>Дополнительно</span><Icon name="right" /></summary>
         <div className="conditions-advanced-content">
@@ -319,10 +332,13 @@ export function ConditionsScreen({ initial, rule, editableRule, initialNumbering
         setApplying(true);
         try {
           if (correction) {
-            if (!displayChanged || await onDisplaySave(display)) onBack();
+            if(goal!==initialGoal) {
+              const next={...correction,goal};
+              if(!await onCorrection?.(correction,displayChanged?withPracticeDisplay(next,display):next)) setError('Не удалось сохранить цель.');
+            } else if (!displayChanged || await onDisplaySave(display)) onBack();
             else setError('Не удалось сохранить параметры отображения.');
           } else if (!await onApply(nextConditions, nextRule, numberedArrows,
-            displayChanged ? display : undefined, tournamentChoice, trainingTitle.trim() || undefined)) {
+            displayChanged ? display : undefined, tournamentChoice, trainingTitle.trim() || undefined,goal)) {
             setError('Не удалось применить условия. Повтори действие.');
           }
         } finally { setApplying(false); }

@@ -24,6 +24,15 @@ for(const width of [320,390])test('live duel full hit area and retained early fi
   const dialog=page.getByRole('dialog',{name:/Сет [15] ·/});
   const key=(name:string)=>dialog.getByRole('button',{name,exact:true});
   await expect(spar).toContainText('4:4');
+  await page.getByRole('button',{name:'Предыдущая серия'}).click();
+  await expect(spar).toHaveAccessibleName('Дуэль · серия 4 · 4:4');
+  await page.getByRole('button',{name:'Предыдущая серия'}).click();
+  await expect(spar).toHaveAccessibleName('Дуэль · серия 3 · 2:4');
+  await expect(opponent).toContainText('Сумма 28');
+  await page.screenshot({path:info.outputPath('previous.png')});
+  await page.getByTestId('next-end').click();
+  await page.getByTestId('next-end').click();
+  await expect(spar).toHaveAccessibleName('Дуэль · серия 5 · 4:4');
   await page.screenshot({path:info.outputPath('live.png')});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
   await opponent.locator('strong').click();

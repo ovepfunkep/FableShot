@@ -1,3 +1,5 @@
+import { stagesForEntry, stageNames, linkedScores, stageOutcome } from './tournament-stages.ts';
+import { groupMatches } from './group-sparring.ts';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { historyOutlineSegments } from './score-appearance.ts';
@@ -65,8 +67,8 @@ function EmptyState({ icon, title, children }: { icon: IconName; title: string; 
   </div>;
 }
 
-function HistoryCard({ entry, hundredths, onOpen, tournament }: {
-  entry: JournalEntry; hundredths: boolean; onOpen: () => void;
+function HistoryCard({ onCup, entry, hundredths, onOpen, tournament }: {
+  onCup:()=>void; entry: JournalEntry; hundredths: boolean; onOpen: () => void;
   tournament?: { tournament: Tournament; start: Tournament['starts'][number] };
 }) {
   const { preferences } = useTrainingPreferences();
@@ -87,6 +89,38 @@ function HistoryCard({ entry, hundredths, onOpen, tournament }: {
   const progress = statisticVisible(preferences, 'progress_score') ? compactProgress(practice) : null;
   const outline = historyOutlineSegments(shots, preferences.colorTrainingBorders !== false && !preferences.hideScores && showResult && !draft);
 
+  const matches=practice.sparrings??[];
+  const group=entry.groupSparId?groupMatches(entry.groupRoomHistory,entry.groupSparId):[];
+  const spar=matches.length>0 || !!entry.groupSparId;
+  const results=matches.map(m=>stageOutcome(m,linkedScores(m,series))).concat(group.map(m=>m.result));
+  const result=results[0];
+  const known=results.filter(r=>r?.winner);
+  const W=known.filter(r=>r?.winner==='win').length;
+  const solo=matches.length===1 && !entry.groupSparId;
+  const allSpar=spar && (entry.groupSparId || series.every(s=>!s.shots.length||matches.some(m=>m.seriesIds.includes(s.id))));
+  const stages=stagesForEntry(tournament?.start.stages??[],entry.id);
+  const names=[...new Set(stages.map(s=>stageNames[s.kind]))];
+  const summary=solo ? result?.message || 'Без итога' : results.length ? W+' В · '+(known.length-W)+' П'+(known.length<results.length?' · Без итога '+(results.length-known.length):''):'Ждём участников';
+  if(!entry.deletedAt && (tournament || allSpar)){
+    const dayTitle=entry.title && /^(дуэли|квалификация|пристрелка)$/i.test(entry.title)?entry.title:undefined;
+    const label=tournament? names.join(' · ') || dayTitle || 'Турнир' : entry.groupSparId?'Групповой спарринг':'Спарринг';
+    const title=tournament?tournamentTitle(tournament.tournament):solo?matches[0].opponent||'Без имени':entry.groupSparId?'Участников · '+(group.length+1):'Встречи · '+matches.length;
+    return <div data-testid={'session-'+entry.id} className={'day-meeting '+(tournament?'day-cup is-tournament':'day-spar')}>
+      <button type="button" onClick={onOpen}>
+        <span className="day-kind"><Icon name={tournament?'trophy':entry.groupSparId?'group':'duel'}/>{label}</span>
+        <span className="day-title"><strong>{title}</strong>
+          {tournament ? tournament.start.place!==null && <b>{tournament.start.place} место</b> :
+            showResult && solo && result && !['empty','conflict'].includes(result.state) && <b>{result.score.join(' : ')}</b>}
+        </span>
+        <span className="day-info">{draft?(entry.paused?'На паузе':'В процессе')+' · ':''}
+          {[entry.title && entry.title!==title && entry.title!=='Тренировка' && entry.title!==label?entry.title:'',
+            tournament && !dayTitle && !names.length?tournament.start.category:'',tournament && showResult && maximum?points+' / '+maximum:'',
+            tournament && showAverage && maximum?formatAverage(average,hundredths):'',
+            showResult && spar?(solo?summary+' · '+matches[0].seriesIds.length+' сер.':summary):'',showVolume?shots.length+' стр.':''].filter(Boolean).join(' · ')}</span>
+      </button>
+      {tournament && <button className="day-pass" onClick={onCup} type="button" aria-label={'Турнир · '+title+(tournament.start.place!==null?' · '+tournament.start.place+' место':'')}><TabIcon name="next"/></button>}
+    </div>;
+  }
   return <button type="button" className={`journal-tab-history-card${entry.deletedAt ? ' is-deleted' : ''}${tournament ? ' is-tournament' : ''}`} onClick={onOpen} data-testid={`session-${entry.id}`}
     data-score-outline={outline.length > 0 || undefined}>
     {outline.length > 0 && <HistoryScoreBorder segments={outline} />}
@@ -109,6 +143,7 @@ function HistoryCard({ entry, hundredths, onOpen, tournament }: {
         {rankLabel}
       </span>}
     </span>}
+    {spar && <span className="day-mixed">Спарринг · {solo?matches[0].opponent||'Без имени':matches.length}{showResult?' · '+(solo&&result?.winner?result.score.join(' : '):summary):''}</span>}
     <span className="journal-tab-conditions">
       {mixed ? <span className="journal-tab-icon-value"><TabIcon name="target" />Разные условия</span> : first && <>
         <span className="journal-tab-icon-value" aria-label={`Мишень ${number.format(first.targetDiameterMm / 10)} сантиметров`}>
@@ -126,15 +161,20 @@ function HistoryCard({ entry, hundredths, onOpen, tournament }: {
 
 import {competitionHistory} from './competition-history.ts';
 import {DuelHistory,DuelScoreLine} from './DuelSheet.tsx';
-export function JournalHistory({ entries, filters, onFilters, onOpen, tournaments, onTournaments }: {
+export function JournalHistory({ expandedDuels, onExpand, entries, filters, onFilters, onOpen, tournaments, onTournaments }: {
+  expandedDuels: ReadonlySet<string>; onExpand: (key:string, open:boolean) => void;
   entries: readonly JournalEntry[]; filters: HistoryFilters; onFilters: (filters: HistoryFilters) => void; onOpen: (id: string) => void;
-  tournaments: readonly Tournament[]; onTournaments: () => void;
+  tournaments: readonly Tournament[]; onTournaments: (id?:string) => void;
 }) {
   const { preferences } = useTrainingPreferences();
   const [filterOpen, setFilterOpen] = useState(false);
   const links = useMemo(() => tournamentLinks(tournaments), [tournaments]);
   const view = useMemo(() => tournamentView(entries, links, filters.tournament), [entries, links, filters.tournament]);
-  const filtered = useMemo(() => filterDiary(view.entries, filters, view.ids), [view, filters]);
+  const filtered = useMemo(() => filterDiary(view.entries, filters, view.ids, entry=>{
+    const link=links.get(entry.id);
+    return [link?tournamentTitle(link.tournament):'',...entry.practice.sparrings?.map(m=>'Спарринг '+m.opponent)??[],
+      ...entry.groupSparId?entry.groupRoomHistory?.participants.map(p=>p.displayName??'')??[]:[]];
+  }), [view, filters,links]);
   const { distances, bows } = useMemo(() => historyFilterOptions(view.entries, filters, view.ids), [view, filters]);
   const bowLabel = (value: string) => BOW_CATEGORIES.find(item => item.value === value)?.label ?? 'Не указан';
   const dateLabel = (value: string) => value.split('-').reverse().join('.');
@@ -156,31 +196,12 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
   ];
   const resetFilters = () => onFilters({ ...DEFAULT_HISTORY_FILTERS, query: filters.query, deleted: filters.deleted });
   const groups = new Map<string, { title: string; entries: { entry: JournalEntry; date: Date }[] }>();
-  const competitions=new Map<string,JournalEntry[]>();
-  if(!filters.deleted) for(const entry of filtered) {
-    const tournament=view.ids.has(entry.id)?links.get(entry.id)?.tournament:null;
-    if(!tournament) continue;
-    const series=competitions.get(tournament.id)??[];
-    series.push(entry);
-    competitions.set(tournament.id,series);
-  }
   function historyItem(entry:JournalEntry) {
     const link=view.ids.has(entry.id)?links.get(entry.id):undefined;
-    const cards=link && competitions.get(link.tournament.id);
-    const card=(item:JournalEntry)=><HistoryCard key={item.id} entry={item} hundredths={preferences.averageHundredths}
-      tournament={view.ids.has(item.id)?links.get(item.id):undefined} onOpen={()=>onOpen(item.id)}/>;
-    if(!link || !cards || cards.length<2) return card(entry);
-    return <details className="history-competition">
-      <summary>{tournamentTitle(link.tournament)} · {cards.length}</summary>
-      {[...cards].reverse().map(item=><div key={item.id}>
-        <small>{item.startedAt && shortDate.format(new Date(item.startedAt))} · {links.get(item.id)?.start.category}</small>
-        {card(item)}
-      </div>)}
-    </details>;
+    return <HistoryCard entry={entry} hundredths={preferences.averageHundredths}
+      tournament={link} onOpen={()=>onOpen(entry.id)} onCup={()=>onTournaments(link?.tournament.id)}/>;
   }
   for (const entry of filtered) {
-    const id=links.get(entry.id)?.tournament.id;
-    if(id && competitions.has(id) && competitions.get(id)![0]!==entry) continue;
     const date = new Date(entry.startedAt);
     const known = Number.isFinite(date.getTime());
     const key = known ? `${date.getFullYear()}-${date.getMonth()}` : 'unknown';
@@ -193,7 +214,7 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
     <div className="history-tools">
       <input type="search" aria-label={duels?'Найти дуэль':'Найти тренировку'} placeholder={duels?'Соперник или турнир':'Поиск'} value={filters.query}
         onChange={event => onFilters({ ...filters, query: event.target.value })} />
-      <button type="button" className="icon-button" aria-label="Турниры" data-testid="history-tournaments" onClick={onTournaments}><Icon name="trophy" /></button>
+      <button type="button" className="icon-button" aria-label="Турниры" data-testid="history-tournaments" onClick={()=>onTournaments()}><Icon name="trophy" /></button>
       <button type="button" className="icon-button" aria-label="Фильтры истории" data-testid="history-filters" aria-haspopup="dialog"
         aria-description={chips.length || filters.deleted ? 'Есть активные фильтры' : undefined}
         data-has-filters={!!(chips.length || filters.deleted) || undefined}
@@ -210,7 +231,8 @@ export function JournalHistory({ entries, filters, onFilters, onOpen, tournament
     {duels?.length===0 && <p>Дуэли не найдены</p>}
     {duels?.map(({key,stage,source,date,entry,view})=>{
       const series=entry?.practice.rounds.flatMap(r=>r.series)??[];
-      return <details key={key} className="tournament-card" data-testid="history-duel">
+      return <details key={key} className="tournament-card" data-testid="history-duel"
+        open={expandedDuels.has(key)} onToggle={event=>onExpand(key,event.currentTarget.open)}>
         <summary>{stage.opponent||'Без имени'} · {dateLabel(date)} · {source} {stage.result}</summary>
         <DuelScoreLine stage={view?.stage??stage} series={view?.series??series}/><DuelHistory stage={view?.stage??stage} series={view?.series??series}/>
         {[entry,...stage.additional?.map(p=>entries.find(e=>e.id===p.entryId && !e.deletedAt))??[]].map((e,i)=>e &&

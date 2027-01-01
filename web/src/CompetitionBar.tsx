@@ -1,3 +1,6 @@
+import { ShootOff } from './ShootOff.tsx';
+import { receivedTie } from './contest.ts';
+import { createPortal } from 'react-dom';
 import type { RoomHistory } from './group-leaderboard.ts';
 import { roomShotLabel } from './group-leaderboard.ts';
 import {roomMail,paired,type Letter,type Mailbox} from './contest.ts';
@@ -27,8 +30,8 @@ function withRoom(m:Sparring,room?:RoomHistory):Sparring {
   return ends.some((r,i)=>r!==m.duel!.ends[i]) ? {...m,duel:{...m.duel,ends}} : m;
 }
 
-export function CompetitionBar({ room:saved,device,openRoom,linked,practice, stages, category, hidden, update, reviseStage }: {
-  reviseStage:(before:TournamentStage,after:TournamentStage)=>Promise<boolean>;
+export function CompetitionBar({ pastId,goalSlot,room:saved,device,openRoom,linked,practice, stages, category, hidden, update, reviseStage }: {
+  pastId?:number; goalSlot?:HTMLElement|null; reviseStage:(before:TournamentStage,after:TournamentStage)=>Promise<boolean>;
   openRoom?:()=>void; linked:boolean; room?:RoomHistory; device?:string; practice: Practice; stages: TournamentStage[]; category: RankCategory | null; hidden: boolean;
   update: (fn: (p: Practice) => Practice) => Promise<boolean>;
 }) {
@@ -44,13 +47,14 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
     setDraft(m);
   }
   const [draft,setDraft] = useState<Sparring>();
-  const [volume,setVolume]=useState('60');
-  const [points,setPoints] = useState('');
   const [busy,setBusy] = useState(false);
   const [problem,setProblem]=useState('');
-  const q = qualification(practice, stages);
+  const q = linked || practice.goal ? qualification(practice, stages) : null;
   const matches = practice.sparrings ?? [];
-  const active = matches.find(m => m.active);
+  const previous = pastId===undefined?undefined:matches.find(m=>m.seriesIds.includes(pastId));
+  const official = pastId===undefined || previous ? undefined :
+    stages.find(s=>s.kind==='duel' && s.seriesIds.includes(pastId) && !s.additional?.length && !s.tripleSizes && !s.joined?.length);
+  const active = pastId===undefined?matches.find(m => m.active):previous??(official?{...official,active:false}:undefined);
   const all = practice.rounds.flatMap(r => r.series);
   const [live,setLive]=useState<RoomHistory>();
   const [mail,setMail]=useState<Mailbox>();
@@ -59,7 +63,7 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
   const pairs=device?paired(mail??[],device):[];
   const first=draft?Math.max(1,1+all.filter(s=>s.shots.length && s.id<draft.seriesIds[0]).length):1;
   const receive=useEffectEvent((history?:RoomHistory)=>{
-    if (!active || withRoom(active,history)===active || draft || keypad!==undefined) return;
+    if (pastId!==undefined || !active || withRoom(active,history)===active || draft || keypad!==undefined) return;
     void update(p=>{
       const match=p.sparrings?.at(-1);
       if (!match?.active || match.id!==active.id) return p;
@@ -101,7 +105,7 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
   const incoming=pairs.filter(p=>p.incoming && !p.accepted);
   const liveMatch=active && withRoom(active,room);
   const score = liveMatch && stageScore(liveMatch,all);
-  const end=active?.seriesIds.length??0;
+  const end=active && pastId!==undefined?active.seriesIds.indexOf(pastId)+1:active?.seriesIds.length??0;
   const shots=all.at(-1)?.shots??[];
   const previousSeries=all.filter(s=>s.shots.length).at(-1);
   const recent=!active && !hidden && !shots.length && previousSeries
@@ -120,9 +124,20 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
       previousActive.current:undefined);
     previousActive.current=active?.id;
   },[active?.id,recent?.id,lastResult?.state]);
+  const tied = hidden || pastId!==undefined ? undefined : score?.state==='tie'?liveMatch:needsTie?recent:undefined;
+  const tieDuel=tied?.duel;
+  const attempts=tieDuel?.attempts??[];
+  const previousAttempt=attempts.at(-1);
+  const unfinished=previousAttempt && !previousAttempt.decision && (!previousAttempt.us || !previousAttempt.them);
+  const attemptIndex=attempts.length-(unfinished?1:0);
+  const quickTie=tied && tieDuel && duelFormats[tieDuel.format].tieArrows===1 && attemptIndex<100;
+  const tieKey=quickTie?tied.id+'-'+attemptIndex:'';
+  const [closedTie,setClosedTie]=useState('');
+  const remote=tied && matches.find(m=>m.id===tied.id)?.remote;
+  const received=remote?.offer?receivedTie(mail??[],remote.device,remote.offer,attemptIndex):undefined;
   function openMatch() {
     setProblem('');
-    if(active) editMatch(withRoom(active,room));
+    if(active) editMatch(withRoom(active,room),official);
     else if(recent && needsTie) {
       // Back from an unresolved tie still offers a new match or a rematch.
       setOpen('match');
@@ -134,7 +149,6 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
   }
   const conditions=q?.conditions??all.find(s=>!matches.some(m=>m.seriesIds.includes(s.id)))?.conditions;
   const exercises = category && conditions && (!q || q.compatible) ? matchingRankExercises(conditions,category) : [];
-  const goalVolume=q?.volume??Number(volume);
   const goal = practice.goal;
   const applicable = !goal?.exercise || goal.revision === RANK_REVISION && exercises.some(e => e.id === goal.exercise &&
     goal.volume===e.arrows && e.thresholds.some(t=>t.score===goal.points && t.label===goal.rank));
@@ -189,7 +203,7 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
     review(updated,liveMatch);
   }
   function store(m: Sparring) {
-    if(source) { void persist(()=>reviseStage(source,m)); return; }
+    if(source || official) { void persist(()=>reviseStage((source??official)!,m)); return; }
     const exists = matches.some(s => s.id === m.id);
     void save(p => {
       const list=p.sparrings??[];
@@ -214,20 +228,18 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
     [row.us,row.them].some(value=>Number.isNaN(endValue(value,rules.tieArrows))));
   const skipOpponent=!!quick && !hidden && !invalid && !!shots.length && draft===initialDraft.current &&
     !quick.them && !quick.outcome && !quick.rivals?.some(Boolean);
-  const invalidVolume=!Number.isSafeInteger(goalVolume)||goalVolume<1||goalVolume>1000;
-  const invalidGoal=!/^\d+$/.test(points) || +points<1 || +points>goalVolume*10;
   function openGoal() {
-    setVolume(String(goal?.volume??60));
-    setPoints(goal?String(goal.points):'');
     setProblem('');
     setOpen('goal');
   }
+  if(pastId!==undefined && !active?.duel)return null;
   return <>
     {liveMatch?.duel && score && end>0?
-      <LiveBoard match={liveMatch} all={all} score={score} hidden={hidden} openMatch={openMatch}
+      <LiveBoard pastId={pastId} match={liveMatch} all={all} score={score} hidden={hidden} openMatch={openMatch}
         openEnd={i=>{setProblem('');if(hidden||liveMatch.duel?.ends[i]?.rivals?.some(Boolean))openMatch();else setKeypad(i);}}/>:
+      (linked || showSummary || !!incoming.length || !!device || !!active) &&
       <div className="competition-bar">
-        {q && !active && !showSummary && (hidden ? <span>{q.n} из {q.volume} стрел</span> :
+        {linked && q && !active && !showSummary && (hidden ? <span>{q.n} из {q.volume} стрел</span> :
           <button className="live-goal" onClick={openGoal} data-testid="qualification">
             <strong>{q.points} из {q.volume*10}</strong>
             <b>{q.gap?'Есть пропуски':!q.compatible?'Условия изменились':!q.left?'Итог':q.forecast!=null?'Прогноз '+q.forecast:'Прогноз —'}</b>
@@ -236,13 +248,35 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
             <span>{!goal?'Без цели':!applicable||q.gap||!q.compatible?'Проверить цель':q.needed<=0?'Цель взята':!q.left?'Цель не взята':
               q.pace==null?'Вне досягаемости':'Нужно ср. '+q.pace.toFixed(2).replace('.',',')} ﹀</span>
           </button>)}
-        {!active && !hidden && !q && !showSummary && <button onClick={openGoal} data-testid="qualification">Задать цель</button>}
         <button onClick={openMatch} className={showSummary?'live-finish':''} data-winner={lastResult?.winner??undefined}
           data-premiere={!!finished && finished===recent?.id || undefined}
-          aria-label={active?'Дуэль · серия '+end:showSummary?'Спарринг · '+summary:'Спарринг'} data-testid="sparring">
-          {active?'Дуэль · серия '+end:showSummary?<><small>{recent?.opponent||'Соперник'}</small><strong>{summary}</strong></>:incoming.length?'⚔ · '+incoming.length:'⚔'}
+          aria-label={active?'Дуэль · серия '+end:showSummary?'Спарринг · '+summary:linked?'Турнирная дуэль':'Матч в комнате'} data-testid="sparring">
+          {active?'Дуэль · серия '+end:showSummary?<><small>{recent?.opponent||'Соперник'}</small><strong>{summary}</strong></>:incoming.length?'Приглашения · '+incoming.length:linked?'Дуэль':'Матч'}
         </button>
       </div>}
+    {!linked && goal && q && !active && !hidden && !showSummary && goalSlot && createPortal(
+      <button className="goal-badge" onClick={openGoal} data-testid="qualification">
+        <b>{q.points} / {goal.points}</b>
+        <small>{q.gap||!q.compatible||!applicable?'Проверить цель':q.needed<=0?'Цель взята':q.forecast!=null?'Прогноз '+q.forecast:'Цель · '+q.volume+' стр.'}</small>
+      </button>,goalSlot)}
+    {quickTie && !draft && keypad===undefined && !open && (closedTie===tieKey?
+      <div className="tie-entry"><button type="button" onClick={()=>setClosedTie('')}>Перестрелка · 1 стрела</button></div>:
+      <ShootOff key={tieKey} initial={unfinished?previousAttempt:undefined} number={attemptIndex+1} opponent={tied.opponent}
+        series={all.find(s=>s.id===tied.seriesIds.at(-1))??all.at(-1)!}
+        busy={busy} error={problem || (remote?status:'')} close={()=>setClosedTie(tieKey)} receive={received}
+        send={remote?.offer && device?points=>post({kind:'shootoff',offer:remote.offer!,attempt:attemptIndex,points}):undefined}
+        save={attempt=>{
+          const next={...tied,duel:{...tieDuel,attempts:[...attempts.slice(0,attemptIndex),attempt]}};
+          const result=stageScore(next,all);
+          if(result?.state==='conflict'){setProblem(result.message);return;}
+          if(!matches.some(m=>m===tied || m.id===tied.id)) {void persist(()=>reviseStage(tied,next));return;}
+          void save(p=>{
+            const before=p.sparrings?.find(m=>m.id===tied.id);
+            if(!before || JSON.stringify(before.duel?.attempts)!==JSON.stringify(attempts))throw Error('Матч изменился.');
+            const after=before.active && result?.winner?advanceSeries(p):p;
+            return {...after,sparrings:p.sparrings!.map(m=>m===before?{...m,duel:next.duel,active:m.active&&!result?.winner}:m)};
+          });
+        }}/>)}
     {keypad!==undefined && liveMatch && !hidden && <>
       <DuelKeypad stage={liveMatch} index={keypad} save={writeEnd} close={()=>setKeypad(undefined)} busy={busy} problem={problem}/>
       {confirmation}
@@ -258,20 +292,9 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
             q.needed <= 0 ? 'Достигнута' : !q.left ? 'Не достигнута' : q.pace === null ? 'Уже недостижима' :
             'Ещё '+q.needed+' за '+q.left+' стрел · нужен средний '+q.pace.toFixed(2).replace('.',',')}</span>}
         </>}
-        {!hidden && <>
-          {!q && <label>Объём цели в стрелах<input type="number" min={1} max={1000} value={volume} onChange={e=>setVolume(e.target.value)}/></label>}
-          <label>Цель в очках<input inputMode="numeric" value={points} maxLength={5} onChange={e => setPoints(e.target.value)} /></label>
-          {problem && <p role="alert">{problem}</p>}
-          {invalidVolume?<small role="alert">Укажи от 1 до 1000 стрел</small>:
-            points && invalidGoal?<small role="alert">Укажи от 1 до {goalVolume*10} очков</small>:null}
-          <button className="primary" disabled={busy || invalidGoal || invalidVolume}
-            onClick={() => target({ points: +points, volume:goalVolume })}>Задать цель</button>
-          {exercises.map(e => <label key={e.id}>Норматив · {e.arrows} стрел<select value="" disabled={busy} onChange={event => {
-            const t = e.thresholds[Number(event.target.value)];
-            if (t && event.target.value) target({ points:t.score, volume:e.arrows, exercise:e.id, rank:t.label, revision:RANK_REVISION });
-          }}><option value="">Выбрать</option>{e.thresholds.map((t,i) => <option key={i} value={i}>{t.label} · {t.score}</option>)}</select></label>)}
-          {goal && <button className="text-action" disabled={busy} onClick={() => target()}>Снять цель</button>}
-        </>}
+        {problem && <p role="alert">{problem}</p>}
+        <GoalFields goal={goal} fixed={linked && q?q.volume:undefined} exercises={exercises} busy={busy} target={target}/>
+
       </div>
     </BottomSheet>}
     {open==='match' && !draft && <BottomSheet title="Спарринг" startAtTop onClose={()=>setOpen(undefined)}>
@@ -369,8 +392,31 @@ export function CompetitionBar({ room:saved,device,openRoom,linked,practice, sta
         <button className="primary duel-submit" disabled={busy || badEntry || badAttempt} onClick={() => skipOpponent?setDraft(undefined):review(draft,initialDraft.current!)}>
           {skipOpponent?'Пропустить':invalid && !badEntry && !badAttempt?'Сохранить для сверки':'Сохранить'}
         </button>
-        {draft.active && matches.some(m => m.id === draft.id) && <button disabled={busy || invalid || badEntry || badAttempt} onClick={() => store({...draft,active:false})}>{hasMatchData(draft,practice)?'Завершить дуэль':'Отменить дуэль'}</button>}
+        {pastId===undefined && draft.active && matches.some(m => m.id === draft.id) && <button disabled={busy || invalid || badEntry || badAttempt} onClick={() => store({...draft,active:false})}>{hasMatchData(draft,practice)?'Завершить дуэль':'Отменить дуэль'}</button>}
       </div>
     </BottomSheet>}
   </>;
+}
+
+export function GoalFields({goal,exercises,busy,fixed,target}:{
+  goal?:Goal;exercises:ReturnType<typeof matchingRankExercises>;busy:boolean;fixed?:number;target:(value?:Goal)=>void;
+}){
+  const [volume,setVolume]=useState(String(goal?.volume??60));
+  const [points,setPoints]=useState(goal?String(goal.points):'');
+  const goalVolume=fixed??Number(volume);
+  const invalidVolume=!Number.isSafeInteger(goalVolume)||goalVolume<1||goalVolume>1000;
+  const invalidGoal=!/^\d+$/.test(points) || +points<1 || +points>goalVolume*10;
+  return (<>
+          {!fixed && <label>Объём цели в стрелах<input type="number" min={1} max={1000} value={volume} onChange={e=>setVolume(e.target.value)}/></label>}
+          <label>Цель в очках<input inputMode="numeric" value={points} maxLength={5} onChange={e => setPoints(e.target.value)} /></label>
+          {invalidVolume?<small role="alert">Укажи от 1 до 1000 стрел</small>:
+            points && invalidGoal?<small role="alert">Укажи от 1 до {goalVolume*10} очков</small>:null}
+          <button className="primary" disabled={busy || invalidGoal || invalidVolume}
+            onClick={() => target({ points: +points, volume:goalVolume })}>Задать цель</button>
+          {exercises.map(e => <label key={e.id}>Норматив · {e.arrows} стрел<select value="" disabled={busy} onChange={event => {
+            const t = e.thresholds[Number(event.target.value)];
+            if (t && event.target.value) target({ points:t.score, volume:e.arrows, exercise:e.id, rank:t.label, revision:RANK_REVISION });
+          }}><option value="">Выбрать</option>{e.thresholds.map((t,i) => <option key={i} value={i}>{t.label} · {t.score}</option>)}</select></label>)}
+          {goal && <button className="text-action" disabled={busy} onClick={() => target()}>Снять цель</button>}
+        </>);
 }

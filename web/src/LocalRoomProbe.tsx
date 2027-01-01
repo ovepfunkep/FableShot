@@ -1,3 +1,4 @@
+import { sparRoomName } from './group-sparring.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { InvitationQr, InviteScanner } from './RoomInvitation.tsx';
 import { checkBrowserRoom } from './browser-room-probe.ts';
@@ -10,8 +11,8 @@ import { Icon } from './TrainingChrome.tsx';
 import { ChoicePicker } from './ChoicePicker.tsx';
 
 
-export default function LocalRoomProbe({ native, onTraining, unavailableReason, displayName, onFinalResults }: {
-  native: boolean; onTraining?: (membership: RoomMembership) => void; unavailableReason?: string; displayName?: string;
+export default function LocalRoomProbe({ groupSpar, native, onTraining, unavailableReason, displayName, onFinalResults }: {
+  groupSpar?:boolean; native: boolean; onTraining?: (membership: RoomMembership) => void; unavailableReason?: string; displayName?: string;
   onFinalResults?: () => Promise<void>;
 }) {
   const [addresses, setAddresses] = useState<string[]>([]);
@@ -20,7 +21,7 @@ export default function LocalRoomProbe({ native, onTraining, unavailableReason, 
   const [invitation, setInvitation] = useState('');
   const [verified, setVerified] = useState('');
   const [name, setName] = useState(displayName ?? '');
-  const [roomTitle, setRoomTitle] = useState('');
+  const [roomTitle, setRoomTitle] = useState(groupSpar?sparRoomName:'');
   const [joinedRoom, setJoinedRoom] = useState<{ code: string; title?: string; cg3: boolean; pg1: boolean; shotPositions: boolean; tableV2: boolean; finalized: boolean }>();
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -135,7 +136,8 @@ export default function LocalRoomProbe({ native, onTraining, unavailableReason, 
         }}>{room.finalizedAt ? 'Открыть итоги' : 'Подвести итоги'}</button>}
         <button type="button" className="room-pill" disabled={busy} onClick={() => setConfirmClose(true)}>{room.finalizedAt ? 'Отключить выдачу итогов' : 'Закрыть комнату'}</button>
       </> : <>
-        {!room.restorable && <label>Название комнаты<input maxLength={60} placeholder="Групповая тренировка" value={roomTitle}
+        {!room.restorable && groupSpar && <p>Каждый с каждым · 5 сетов по 3 стрелы. Начните вместе с первой серии.</p>}
+        {!room.restorable && !groupSpar && <label>Название комнаты<input maxLength={60} placeholder="Групповая тренировка" value={roomTitle}
           onChange={event => setRoomTitle(event.target.value)} /></label>}
         {room.restorable && <p>Комната сохранена. Выберите текущий адрес точки доступа, чтобы восстановить обмен.</p>}
         <p>Включите точку доступа в настройках телефона и вернитесь сюда.</p>

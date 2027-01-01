@@ -100,7 +100,7 @@ export function CompetitionHistory({entries,tournaments,category,excluded,write,
         {profile && <RivalStory key={profile} name={profiles.get(profile)??''} rows={individual} onOpen={openMatch}
           onSpar={onSpar && (name=>onSpar(name,individual[0]?.stage.opponentId))}/>}
         {profile && ['Спарринги','Турнирные дуэли'].map((title,i)=>{
-          const rows=individual.filter(m=>(m.source==='Спарринг')===(i===0));
+          const rows=individual.filter(m=>(m.source==='Спарринг'||m.source==='Групповой спарринг')===(i===0));
           return rows.length>0 && <div className="rival-stat" key={title}>
             <span>{title}</span><b>{rows.filter(r=>r.winner==='win').length} В · {rows.filter(r=>r.winner==='loss').length} П</b>
             {rows.some(r=>!r.winner) && <small>Без исхода · {rows.filter(r=>!r.winner).length}</small>}
@@ -141,20 +141,20 @@ export function CompetitionHistory({entries,tournaments,category,excluded,write,
           const note=notes[key]??stage.opponentNote??'';
           return <section className="ts-block" key={key} tabIndex={-1}
             ref={node=>{if(node)sections.current.set(key,node);else sections.current.delete(key);}}>
-            <label>{checkbox(key)}{stage.opponent || 'Соперник'} · {date}</label>
+            <label>{source!=='Групповой спарринг' && checkbox(key)}{stage.opponent || 'Соперник'} · {date}</label>
             <small>{source}{stage.title?' · '+stage.title:''}</small>
             {stage.result && (result?.state!=='complete'||stage.result.replaceAll(' ','')!==result.score.join(':')) && <strong>Протокол · {stage.result}</strong>}
             <DuelScoreLine stage={view?.stage??stage} series={series}/>
             {stage.duel && <details className="match-history"><summary>Ход встречи</summary>
               <DuelHistory stage={view?.stage??stage} series={series}/>
             </details>}
-            <details><summary>Соперник и заметка</summary>
+            {source!=='Групповой спарринг' && <details><summary>Соперник и заметка</summary>
               {stage.opponentId && split(key)}
               <form onSubmit={e=>{e.preventDefault();void patch([key],{opponentNote:note});}}>
                 <textarea aria-label="Заметка о встрече" maxLength={1000} value={note} onChange={e=>setNotes({...notes,[key]:e.target.value})}/>
                 <button className="text-action" disabled={saving || note===(stage.opponentNote??'')}>Сохранить заметку</button>
               </form>
-            </details>
+            </details>}
           </section>;
         })}
       </div>

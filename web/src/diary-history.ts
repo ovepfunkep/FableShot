@@ -120,7 +120,7 @@ export function frequentTrainingTitles(entries: readonly DiaryEntry[]): string[]
   return [...titles.values()].sort((a, b) => b.count - a.count).slice(0, 5).map(item => item.title);
 }
 
-export function filterDiary(entries: readonly DiaryEntry[], filters: HistoryFilters, tournamentIds?: ReadonlySet<string>): DiaryEntry[] {
+export function filterDiary(entries: readonly DiaryEntry[], filters: HistoryFilters, tournamentIds?: ReadonlySet<string>, extra?:(entry:DiaryEntry)=>string[]): DiaryEntry[] {
   const query = filters.query.trim().toLocaleLowerCase('ru-RU');
   return entries.filter(entry => {
     if (!!entry.deletedAt !== filters.deleted) return false;
@@ -130,7 +130,7 @@ export function filterDiary(entries: readonly DiaryEntry[], filters: HistoryFilt
     const date = entryCalendarDate(entry);
     if ((filters.from && (!date || date < filters.from)) || (filters.to && (!date || date > filters.to))) return false;
     if ((filters.distance || filters.bow) && !conditions.some(item => matchesTrainingConditions(item, filters))) return false;
-    if (query && ![entry.title ?? '', date ?? '', ...conditions.flatMap(item => [item.equipment?.name ?? '', item.equipment?.bow.name ?? '', item.equipment?.arrows.name ?? '']),
+    if (query && ![...extra?.(entry)??[],entry.title ?? '', date ?? '', ...conditions.flatMap(item => [item.equipment?.name ?? '', item.equipment?.bow.name ?? '', item.equipment?.arrows.name ?? '']),
       ...(entry.notes ?? []).filter(note => note.deletedAtMs == null).flatMap(note => [note.body, note.place, note.feeling, note.conditions, ...note.tags])]
       .some(text => text.toLocaleLowerCase('ru-RU').includes(query))) return false;
     return true;

@@ -6,6 +6,13 @@ import { readDiary } from './stored-journal.ts';
 const button=(page:Page,name:string)=>page.getByRole('button',{name,exact:true});
 const field=(page:Page,name:string)=>page.getByLabel(name,{exact:true});
 
+async function freeMatch(page:Page, name:string) {
+  await tournaments(page);
+  await button(page,'Один на один').click();
+  await field(page,'Имя соперника').fill(name);
+  await button(page,'Начать спарринг').click();
+}
+
 async function tournaments(page:Page) {
   await page.getByTestId('nav-history').click();
   await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
@@ -45,15 +52,15 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
 
   test('correct a typo, cancel Back, win early and cancel an empty rematch',async({page},info)=>{
     await page.getByTestId('home-start-training').click();
-    await page.getByTestId('qualification').click();
+    await button(page,'Условия тренировки').click();
+    await page.getByTestId('conditions-goal').click();
     await field(page,'Цель в очках').fill('601');
     await expect(page.getByRole('alert')).toContainText('до 600');
     await expect(button(page,'Задать цель')).toBeDisabled();
     await page.keyboard.press('Escape');
     const duel=page.getByTestId('sparring');
-    await duel.click();
-    await field(page,'Соперник').fill('Ирина');
-    await button(page,'Сохранить').click();
+    await page.reload();
+    await freeMatch(page,'Ирина');
     for(let n=1;n<=3;n++) {
       for(let shot=0;shot<3;shot++) await page.getByTestId('target').click();
       await duel.click();
@@ -177,22 +184,35 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
       await button(page,'Сохранить турнир').click();
       await button(page,'Начать тренировку').click();
       await button(page,'Начать тренировку').click();
-    } else await page.getByTestId('home-start-training').click();
+    } else await freeMatch(page,'Гость');
     const duel=page.getByTestId('sparring');
-    await duel.click();
-    await field(page,'Соперник').fill('Гость');
-    await button(page,'Сохранить').click();
+    if(official) {
+      await duel.click();
+      await field(page,'Соперник').fill('Гость');
+      await button(page,'Сохранить').click();
+    }
     for(let n=1;n<=5;n++){
       for(let i=0;i<3;i++)await page.getByTestId('target').click();
       await duel.click();
       await field(page,'Соперник · серия '+n).fill('30');
       if(n===5) await expect(button(page,'+ Перестрелка')).toBeVisible();
       await button(page,'Сохранить').click();
+      if(n===5){
+        await expect(page.getByRole('dialog',{name:'Перестрелка 1'})).toBeVisible();
+        await page.keyboard.press('Escape');
+      }
       await button(page,'Следующая серия').click();
     }
     await expect(duel).toContainText('Нужна перестрелка');
     await page.reload();
     await page.getByTestId('home-start-training').click();
+    const tie=page.getByRole('dialog',{name:'Перестрелка 1'});
+    await tie.getByTestId('target').click();
+    await expect(tie.getByLabel('Вы',{exact:true})).toHaveValue('10');
+    await tie.getByLabel('Гость',{exact:true}).fill('10');
+    await expect(tie.getByText('Чья стрела ближе?')).toBeVisible();
+    await page.screenshot({path:info.outputPath('quick-tie.png')});
+    await page.keyboard.press('Escape');
     await duel.click();
     await button(page,'+ Перестрелка').click();
     await field(page,'Наши очки').fill('19');
@@ -224,10 +244,8 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
   });
 
   test('a skipped set stays unknown, hiding scores also hides duel results',async({page},info)=>{
-    await page.getByTestId('home-start-training').click();
+    await freeMatch(page,'');
     const duel=page.getByTestId('sparring');
-    await duel.click();
-    await button(page,'Сохранить').click();
     for(let n=1;n<=3;n++) {
       for(let i=0;i<3;i++)await page.getByTestId('target').click();
       await duel.click();

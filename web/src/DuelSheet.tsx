@@ -53,6 +53,8 @@ export function DuelHistory({ stage, series }: { stage: TournamentStage; series:
       const b = endSide(row,"them",rules.arrows);
       return <div key={i} className="ts-line"><span>{rules.target ? 'Сет' : 'Серия'} {i+1}</span>
         <b>{Number.isFinite(a) ? a : '—'} : {Number.isFinite(b) ? b : '—'}</b>
+        {(row.us?.trim().includes(' ') || row.them?.trim().includes(' ') || stage.seriesIds[i] && !stage.tripleSizes && !stage.joined?.length) &&
+          <small className="match-arrows">{row.us?.trim().includes(' ')?row.us:!stage.tripleSizes && !stage.joined?.length?series.find(s=>s.id===stage.seriesIds[i])?.shots.map(s=>s.code).join(' ')||'—':'—'} · {row.them?.trim().includes(' ')?row.them:'—'}</small>}
         {stop && i>=stop ? <span>Вне зачёта</span> : row.outcome ? <span>{outcomes[row.outcome]}</span> :
           i<last && (a==null || b==null) && <span>Пропуск</span>}
       </div>;

@@ -1,3 +1,5 @@
+import { sparRoomName } from './group-sparring.ts';
+import { GroupMatches } from './MatchReport.tsx';
 import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { GalleryScreen, GallerySettings, GalleryGuide, PhotoHeart } from './Gallery.tsx';
@@ -212,6 +214,8 @@ function App() {
   const [futureConditions, setFutureConditions] = useState(false);
   const [liveClub,setLiveClub]=useState<{event:string;self:string;training:string;visible:boolean}>();
   const [roomBack,setRoomBack]=useState<'journal'|'training'|'tournaments'>('journal');
+  const [goalSlot,setGoalSlot]=useState<HTMLDivElement|null>(null);
+  const [groupSpar,setGroupSpar]=useState(false);
   const [roomSetup, setRoomSetup] = useState<RoomMembership | null>(null);
   const [roomSwitch, setRoomSwitch] = useState<RoomMembership | null>(null);
   const [joiningOwnTraining, setJoiningOwnTraining] = useState(false);
@@ -222,6 +226,8 @@ function App() {
   const announcedRooms = useRef(new Map<string, string | null>());
   const [repeatSetup, setRepeatSetup] = useState<(NonNullable<Diary['lastSetup']> & PracticeDisplay) | null>(null);
   const [setupMemo, setSetupMemo] = useState<TechniqueSelection | null>(null);
+  const historyScroll = useRef(0);
+  const [expandedDuels, setExpandedDuels] = useState<Set<string>>(() => new Set());
   const [historyFilters, setHistoryFilters] = useState(DEFAULT_HISTORY_FILTERS);
   const [notesScope, setNotesScope] = useState<DiaryNoteScope | null>(null);
   const [postHit, setPostHit] = useState<(Edit & { celebrated: boolean }) | null>(null);
@@ -672,10 +678,11 @@ function App() {
   }
 
   async function startPractice(conditions?: Conditions, rule = suggested.rule, numberedArrows = suggested.numberedArrows,
-    choice?: TournamentChoice | FreeDuel, title?: string, display?: PracticeDisplay) {
+    choice?: TournamentChoice | FreeDuel, title?: string, display?: PracticeDisplay, goal?:Practice['goal']) {
     const tournament=choice && 'tournamentId' in choice ? choice : undefined;
     const spar=choice && 'format' in choice ? choice : undefined;
     if (ongoing && !roomSetup && !tournamentSetup) {
+      if(spar && ongoing.groupSparId)throw Error('Сначала заверши групповой спарринг.');
       if(spar && !ongoing.practice.sparrings?.some(s=>s.active)){
         if(!await writeDiary(d=>({...d,entries:d.entries.map(e=>e.id===ongoing.id?{...e,practice:startFreeDuel(e.practice,spar)}:e)}),ongoing.id))return false;
         setSelection(null);
@@ -691,6 +698,8 @@ function App() {
       lensShaftGuide: display?.lensShaftGuide,
     });
     if (setupMemo) next = bindTechnique(next, setupMemo);
+    if(goal) next={...next,goal};
+    if (roomSetup?.roomName===sparRoomName)next={...next,roundRule:{unit:'unlimited',limit:null}};
     if (spar) next=startFreeDuel(next,spar);
     const id = crypto.randomUUID();
     const startedAt = new Date().toISOString();
@@ -698,6 +707,7 @@ function App() {
     const achievementLedger = diaryRef.current?.achievementLedger ?? { epoch: crypto.randomUUID(), grants: [] };
     const item: DiaryEntry = { id, startedAt, createdAt: startedAt, practice: attachProgressBaseline(next, baseline),
       ...(title ? { title } : {}),
+      ...(roomSetup?.roomName===sparRoomName?{groupSparId:roomSetup.entryId}:{}),
       ...(roomSetup ? { groupRoomName: roomSetup.roomName ?? 'Групповая тренировка' } : {}),
       achievementEnrollment: { epoch: achievementLedger.epoch, rankCategory: preferences.rankCategory ?? null,
         stageRankVersion: STAGE_RANK_ENROLLMENT_VERSION, seriesStories: true, ...(roomSetup ? { roomAwards: true as const } : {}) } };
@@ -901,7 +911,8 @@ function App() {
     if (page !== 'training') setSpotFocus(undefined);
   }, [page, round.id, newRoundMotion?.round]);
   const roundFull = isRoundFull(practice);
-  const canAppend = !seriesEditor && !!entry && !past && !completed && !(practice.roundRule.unit === 'arrows' && roundFull);
+  const groupLimit=entry?.groupSparId ? (roomJournal?.ends.length??0)<5 ? 3 : 1 : undefined;
+  const canAppend = (!groupLimit || shots.length<groupLimit) && !seriesEditor && !!entry && !past && !completed && !(practice.roundRule.unit === 'arrows' && roundFull);
   const canInput = !pendingShot && (editing !== null || canAppend);
   const initialTargetCount = series.initialTargetCount;
   const visionContext = useMemo(() => {
@@ -1106,6 +1117,10 @@ function App() {
   }
 
   async function mainAction() {
+    if (groupLimit && !past && !completed && !editing && !seriesEditor && shots.length!==groupLimit) {
+      setState(s=>({...s,error:groupLimit===1?'Для перестрелки нужна одна стрела.':'В сете должно быть три стрелы.'}));
+      return;
+    }
     if (editing) await saveEdit(seriesEditor);
     else if (completed) setPage('report');
     else if (past) showSeries(seriesIds[position + 1]);
@@ -1406,7 +1421,7 @@ function App() {
       {targetGuide && <TargetGuide kind={targetGuide} onClose={() => setTargetGuide(null)} />}</>;
   }
 
-  if (page === 'journal') return <JournalShell tab={tab} galleryAvailable={showGallery} onTab={setTab} onSettings={() => setPage('settings')}
+  if (page === 'journal') return <JournalShell tab={tab} historyScroll={historyScroll} galleryAvailable={showGallery} onTab={setTab} onSettings={() => setPage('settings')}
     displayName={displayName} avatar={googleAccount?.picture} onProfile={() => { setRankProfileOrigin(null); setPage('profile'); }}>
     {offlineLabel}
     {error}
@@ -1426,7 +1441,7 @@ function App() {
       conditions={homeConditions}
       onProgress={() => setTab('progress')}
       onEquipment={() => setTab('equipment')}
-      onGroup={supportsLocalRoom() ? () => {setRoomBack('journal');setPage('group-room');} : undefined}
+      onGroup={supportsLocalRoom() ? () => {setRoomBack('journal');setGroupSpar(false);setPage('group-room');} : undefined}
       needsEquipment={!ongoing && !paused && needsHomeEquipment} onStart={() => startPractice()} onOpen={openSaved}
       onConditions={() => {
         setSetupMemo(null);
@@ -1434,8 +1449,14 @@ function App() {
         if (ongoing) selectEntry(ongoing, 'conditions');
         else { setSessionId(null); setPage('conditions'); }
       }} />}
-    {tab === 'history' && <JournalHistory entries={entries} filters={historyFilters} onFilters={setHistoryFilters} onOpen={openSaved}
-      tournaments={tournaments} onTournaments={() => { setTournamentPassportId(null); setTournamentsBack('journal'); setPage('tournaments'); }} />}
+    {tab === 'history' && <JournalHistory expandedDuels={expandedDuels} onExpand={(key, open) => setExpandedDuels(previous => {
+      if (previous.has(key) === open) return previous;
+      const next = new Set(previous);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    })} entries={entries} filters={historyFilters} onFilters={setHistoryFilters} onOpen={openSaved}
+      tournaments={tournaments} onTournaments={id => { setTournamentPassportId(id??null); setTournamentsBack('journal'); setPage('tournaments'); }} />}
     {confirmTournament && <BottomSheet title="Начать турнир?" onClose={() => setConfirmTournament(undefined)}>
       <p>Текущая тренировка будет приостановлена, когда ты начнёшь турнир.</p>
       <button type="button" className="primary" onClick={() => prepareTournament(confirmTournament)}>Перейти к условиям</button>
@@ -1474,7 +1495,8 @@ function App() {
       ...previous, entries: previous.entries.map(item => item.id === id ? { ...item, notes } : item),
     }))} />;
   if (page === 'tournaments') return <TournamentsScreen identity={state.diary?.tournamentIdentity}
-    room={supportsLocalRoom()?()=>{setRoomBack('tournaments');setPage('group-room')}:undefined}
+    room={supportsLocalRoom()?()=>{setRoomBack('tournaments');setGroupSpar(false);setPage('group-room')}:undefined}
+    groupSpar={supportsLocalRoom()?()=>{setRoomBack('tournaments');setGroupSpar(true);setPage('group-room');}:undefined}
     onSpar={spar=>startPractice(suggested.conditions,undefined,undefined,spar)}
     onStart={setup=>{
       if (ongoing) { setTab('home'); setPage('journal'); setConfirmTournament(setup); }
@@ -1505,7 +1527,7 @@ function App() {
     </header>
     <div className="conditions-content settings-content">
       {roomHelpOpen && <RoomHelp onClose={() => setRoomHelpOpen(false)} />}
-      <Suspense fallback={<p>Открываем комнаты…</p>}><LocalRoomProbe native={Capacitor.isPluginAvailable('LocalRoomProbe')}
+      <Suspense fallback={<p>Открываем комнаты…</p>}><LocalRoomProbe groupSpar={groupSpar} native={Capacitor.isPluginAvailable('LocalRoomProbe')}
         displayName={displayName}
         onTraining={state.diary ? enterRoomTraining : undefined}
         onFinalResults={async () => setHostResults(await finalizeHostedRoom())}
@@ -1514,7 +1536,7 @@ function App() {
         onClose={() => setHostResults(null)} />}
       {roomSwitch && <BottomSheet title={roomSwitch.roomName || 'Войти в комнату'} onClose={() => setRoomSwitch(null)}
         onDismissRequest={() => !joiningOwnTraining} tag="room-training-choice">
-        {ongoing && !ongoing.groupRoomName && !ongoing.groupRoomHistory && !state.diary?.groupSeries?.some(item => item.trainingId === ongoing.id)
+        {roomSwitch.roomName===sparRoomName ? <p>Для спарринга все начинают с первой тройки. Предыдущие серии в комнату не попадут.</p> : ongoing && !ongoing.groupRoomName && !ongoing.groupRoomHistory && !state.diary?.groupSeries?.some(item => item.trainingId === ongoing.id)
           ? <><p>В зачёт войдут все серии текущей тренировки, включая отстрелянные до входа. Начатая серия отправится после закрытия.</p>
             {roomPreviewSeries.length > 0 && <p>Готово к отправке · {roomPreviewSeries.length} сер. · {roomPreviewSeries.reduce((count, series) => count + series.shots.length, 0)} стрел</p>}
             <button type="button" className="primary" disabled={joiningOwnTraining}
@@ -1613,7 +1635,9 @@ function App() {
 
   if (page === 'conditions') return <>
     {offlineLabel}
-    <ConditionsScreen key={setup ? 'setup' : sessionId}
+    <ConditionsScreen initialGoal={setup?undefined:practice.goal} category={rankCategory}
+      allowGoal={setup?roomSetup?.roomName!==sparRoomName:!completed && !entry?.groupSparId}
+      key={setup ? 'setup' : sessionId}
       initial={setup ? newConditions : active.series.conditions} rule={setup ? setupDefaults.rule : practice.roundRule} editableRule={setup || !hasHits && practice.savedAt === null}
       correction={!setup && hasHits && !futureConditions ? practice : undefined}
       onFuture={!setup && !futureConditions && conditionsBack === 'training' && hasHits ? () => setFutureConditions(true) : undefined}
@@ -1640,11 +1664,14 @@ function App() {
       tournaments={setup ? tournaments : undefined}
       tournamentSetup={setup ? tournamentSetup : undefined}
       trainingTitles={setup ? frequentTrainingTitles(recent) : undefined}
-      onBack={leaveConditions} onApply={async (conditions, rule, numberedArrows, display, tournament, title) => {
+      onBack={leaveConditions} onApply={async (conditions, rule, numberedArrows, display, tournament, title,goal) => {
         if (setup) {
-          return startPractice(conditions, rule, numberedArrows, tournament, title, display ?? setupDisplay);
+          return startPractice(conditions, rule, numberedArrows, tournament, title, display ?? setupDisplay,goal);
         }
-        const apply = (previous: Practice) => applyConditions(previous, conditions, hasHits ? undefined : rule, numberedArrows);
+        const apply = (previous: Practice) => {
+          const next=applyConditions(previous, conditions, hasHits ? undefined : rule, numberedArrows);
+          return goal===practice.goal?next:{...next,goal};
+        };
         if (apply(practice) === practice) {
           if (display && !await savePracticeDisplay(display)) return false;
           leaveConditions();
@@ -1789,7 +1816,8 @@ function App() {
         <button type="button" className="icon-button" aria-label="Следующая серия" data-testid="history-series-next"
           disabled={editorPosition >= editorSeriesIds.length - 1 || !!pendingShot} onClick={() => void stepSeriesEditor(1)}><Icon name="right" /></button>
       </div> : <div className="series-editor-heading">
-        {achievementNotice || <h1>{editing ? `Стрела ${editing.index + 1}` : 'Тренировка'}</h1>}
+        <div className="goal-slot" ref={setGoalSlot}/>
+        {achievementNotice || <h1>{editing ? `Стрела ${editing.index + 1}` : entry?.groupSparId?'Спарринг':'Тренировка'}</h1>}
         {roomJournal && <output className="room-sync-status" aria-live="polite" data-testid="room-sync-status">
           {entry?.groupRoomHistory?.finalizedAt ? 'Итоги зафиксированы' : pendingRoomCount ? `В очереди · ${pendingRoomCount}` : 'Групповая'}
         </output>}
@@ -1816,12 +1844,13 @@ function App() {
       mySeries={lastClosedRoomSeries}
       myOpenSeries={practice.savedAt === null ? roomJournal.ends.length + 1 : undefined}
       onClose={() => setRoomLeaderboardOpen(false)} />}
-    {!seriesEditor && !completed && !past && entry && <CompetitionBar key={entry.id} practice={projectedPractice}
-      category={rankCategory} hidden={hideInputScores} update={change=>update(change).then(ok=>{if(ok)setSelection(null);return ok;})}
+    {!seriesEditor && !completed && entry?.groupSparId && <GroupMatches me={entry.groupSparId} history={entry.groupRoomHistory} ordinal={roomJournal?.ends.find(e=>e.endId===series.id)?.ordinal??(roomJournal?.ends.length??0)+1} hidden={hideInputScores} live/>}
+    {!seriesEditor && !completed && entry && !entry.groupSparId && <CompetitionBar goalSlot={goalSlot} key={entry.id+(past?'-'+series.id:'')} pastId={past?series.id:undefined} practice={projectedPractice}
+      category={rankCategory} hidden={hideInputScores} update={change=>update(change).then(ok=>{if(ok && !past)setSelection(null);return ok;})}
       reviseStage={(before,after)=>writeDiary(previous=>reviseTournamentDuel(previous,entry.id,before,after))}
-      linked={tournaments.some(t=>t.starts.some(s=>s.sessionIds.includes(entry.id)))}
+      linked={!!(liveClub && liveClub.training===entry.id) || tournaments.some(t=>t.starts.some(s=>s.sessionIds.includes(entry.id)))}
       room={entry.groupRoomHistory} device={roomJournal?.entryId}
-      openRoom={!roomJournal && !entry.groupRoomName && supportsLocalRoom()?()=>{setRoomBack('training');setPage('group-room');}:undefined}
+      openRoom={!roomJournal && !entry.groupRoomName && supportsLocalRoom()?()=>{setRoomBack('training');setGroupSpar(false);setPage('group-room');}:undefined}
       stages={stagesForEntry(tournaments.flatMap(t=>t.starts.flatMap(s=>s.stages??[])),entry.id)} />}
     {!seriesEditor && <TrainingSummary roundNumber={practice.rounds.indexOf(round) + 1}
       roundEmphasis={newRoundMotion?.session === sessionId && newRoundMotion.round === round.id ? round.id : undefined}

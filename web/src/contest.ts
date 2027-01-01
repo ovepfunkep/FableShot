@@ -1,7 +1,8 @@
 import {commandBinding,commandRevision,entry,matches,type Club,type ClubCommand,type Submission} from './arena-club.ts';
 
 export type Mail={device:string;token:string;body:string};
-export type Letter={kind:'club';event:string;revision:number;command:ClubCommand} |
+export type Letter={kind:'shootoff';offer:string;attempt:number;points:string} |
+  {kind:'club';event:string;revision:number;command:ClubCommand} |
   {kind:'offer';target:string;first:number;format:'sets'|'total'} |
   {kind:'accept';offer:string;first:number} | {kind:'confirm';offer:string;score:string};
 
@@ -72,4 +73,9 @@ export function paired(mail:Mailbox,device:string) {
     return [{token,other,format:o.format,incoming:device!==from,accepted,first:device===from?accepted:o.first,
       own,opponent,agreed:!!accepted && !!own && own===opponent}];
   });
+}
+
+export function receivedTie(mail:Mailbox,device:string,offer:string,attempt:number) {
+  const item=mail.filter(m=>m.device===device && m.letter.kind==='shootoff' && m.letter.offer===offer && m.letter.attempt===attempt).at(-1)?.letter;
+  return item?.kind==='shootoff' && typeof item.points==='string' && /^(10|[0-9])$/.test(item.points)?item.points:undefined;
 }

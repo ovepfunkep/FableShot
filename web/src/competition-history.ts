@@ -1,3 +1,4 @@
+import { groupMatches } from './group-sparring.ts';
 import {entryCalendarDate} from './diary-history.ts';
 import type { DiaryEntry } from './persistence.ts';
 import { duelFormats, duelTimeline, endSide } from './duel.ts';
@@ -79,6 +80,8 @@ export function competitionHistory(tournaments:readonly Tournament[],entries:rea
   }
   const best=new Map<string,number>();
   for(const entry of [...sessions.values()].sort((a,b)=>a.startedAt.localeCompare(b.startedAt))) {
+    if(entry.groupSparId) for(const {stage} of groupMatches(entry.groupRoomHistory,entry.groupSparId))
+      match(matchKey(null,entry.id,stage.id),stage,entry,'Групповой спарринг',entryCalendarDate(entry)??entry.startedAt.slice(0,10),false);
     for(const stage of entry.practice.sparrings??[]) match(matchKey(null,entry.id,stage.id),stage,entry,'Спарринг',entryCalendarDate(entry)??entry.startedAt.slice(0,10),false);
     if(!entry.practice.savedAt || !category) continue;
     const tournament=qualifiers.get(entry.id);

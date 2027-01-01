@@ -10,7 +10,7 @@ for (const width of [320, 390])
     await page.goto('./');
     await page.getByTestId('nav-history').click();
     await page.getByTestId('history-screen').getByRole('button', { name: 'Турниры', exact: true }).click();
-    const free = page.getByRole('button', { name: 'Свободная дуэль', exact: true });
+    const free = page.getByRole('button', { name: 'Один на один', exact: true });
     await page.screenshot({ path: info.outputPath('home.png') });
     await free.click();
     const form = page.getByTestId('cup-spar');

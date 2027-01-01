@@ -37,6 +37,7 @@ const previousPracticeKey = 'app.fableshot.practice-pilot.v2';
 const practiceKey = 'app.fableshot.practice-pilot.v3';
 export const DIARY_KEY = 'app.fableshot.practice-diary.v1';
 export type DiaryEntry = { id: string; startedAt: string; createdAt?: string; practice: Practice; title?: string; localDate?: string | null;
+  groupSparId?: string;
   groupRoomName?: string;
   groupRoomHistory?: RoomHistory;
   source?: ImportSource; deletedAt?: string | null; trainingTime?: TrainingTime; notes?: DiaryNote[];
@@ -231,6 +232,7 @@ export function isDiary(value: unknown): value is Diary {
       (entry.nativeArchiveSession !== undefined && (typeof entry.nativeArchiveSession !== 'string' ||
         !entry.nativeArchiveSession || entry.nativeArchiveSession.length > 128)) ||
       (entry.title !== undefined && (typeof entry.title !== 'string' || entry.title.length > 5000)) ||
+      (entry.groupSparId !== undefined && (typeof entry.groupSparId !== "string" || !/^[a-f0-9]{64}$/.test(entry.groupSparId))) ||
       (entry.groupRoomName !== undefined && (typeof entry.groupRoomName !== 'string' || !entry.groupRoomName.trim() || entry.groupRoomName.length > 60)) ||
       (entry.groupRoomHistory !== undefined && !isRoomHistory(entry.groupRoomHistory)) ||
       (entry.deletedAt !== undefined && (!isSavedAt(entry.deletedAt) || (entry.deletedAt !== null && entry.practice.savedAt === null && !entry.paused))) ||

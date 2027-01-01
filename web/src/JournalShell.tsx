@@ -47,8 +47,9 @@ function JournalGlyph({ name }: { name: keyof typeof paths }) {
   </svg>;
 }
 
-export function JournalShell({ tab, onTab, onSettings, onProfile, displayName, avatar, children, galleryAvailable = true }: {
+export function JournalShell({ tab, historyScroll, onTab, onSettings, onProfile, displayName, avatar, children, galleryAvailable = true }: {
   tab: JournalTab;
+  historyScroll: { current: number };
   galleryAvailable?: boolean;
   onTab: (tab: JournalTab) => void;
   onSettings?: () => void;
@@ -60,7 +61,19 @@ export function JournalShell({ tab, onTab, onSettings, onProfile, displayName, a
   const content = useRef<HTMLElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const marker = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0; }, [tab]);
+  useLayoutEffect(() => {
+    const list = content.current;
+    if (!list) return;
+    if (tab !== 'history') {
+      list.scrollTop = 0;
+      return;
+    }
+    // A tab switch can shrink the list before cleanup, so track position as it changes.
+    list.scrollTop = historyScroll.current;
+    const remember = () => { historyScroll.current = Math.max(0, list.scrollTop); };
+    list.addEventListener('scroll', remember, { passive: true });
+    return () => list.removeEventListener('scroll', remember);
+  }, [tab, historyScroll]);
   useLayoutEffect(() => {
     const nav = navigation.current;
     const active = nav?.querySelector<HTMLElement>('[aria-current] .journal-navigation-icon');
