@@ -23,7 +23,7 @@ function csvRow(values:(string|number|undefined|null)[]) {
     return '"'+text.replaceAll('"','""')+'"';
   }).join(';');
 }
-export function publicResults(event:Club|Arena) {
+export function publicResults(event:Club|Arena,date?:string,name?:string) {
   const people:{place?:number;name:string;team:string;points:number|null;seed:number|null;status:string}[]=[];
   const grid:{round:string;left:string;right:string;score:string;winner:string}[]=[];
   if('people' in event) {
@@ -48,7 +48,7 @@ export function publicResults(event:Club|Arena) {
     for(const m of event.result?.matches??(event.seeds.length?bracket(event).matches:[]))grid.push({round:m.id,left:label(m.players[0]),right:label(m.players[1]),
       score:(m.record?.score.setPoints??m.record?.score.totals)?.join(':')??'',winner:label(m.winner)});
   }
-  return {format:'fableshot-results',version:1,title:'people' in event?event.name:'Турнир',
+  return {format:'fableshot-results',version:1,title:name??('people' in event?event.name:'Турнир'),...(date?{date}:{}),
     revision:'people' in event?(event.reviews?.length??0)+1:event.version,people,grid};
 }
 export function arenaCsv(event:Club|Arena) {

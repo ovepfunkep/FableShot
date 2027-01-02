@@ -1,10 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateDuel, duelTimeline, earlyFinish, endValue, keepDuelRevision, validDuel, type DiaryDuel, type Outcome } from '../src/duel.ts';
+import { calculateDuel, duelMarks, duelTimeline, earlyFinish, endValue, keepDuelRevision, validDuel, type DiaryDuel, type Outcome } from '../src/duel.ts';
 import { scoreDuel, type DuelCard } from '../src/arena-scoring.ts';
 
 const sets = (...values: Outcome[]): DiaryDuel => ({
   version: 1, format: 'sets', ends: values.map(outcome => ({ outcome })), attempts: [],
+});
+
+test('duel report distinguishes totals, incomplete marks, misses and individual shoot-off arrows',()=>{
+  assert.deepEqual(duelMarks('9',3),[]);
+  assert.deepEqual(duelMarks('10',1),[{code:'10',points:10}]);
+  assert.deepEqual(duelMarks('х;9,М',3),[{code:'Х',points:10},{code:'9',points:9},{code:'М',points:0}]);
+  assert.deepEqual(duelMarks('9 8',3),[{code:'9',points:9},{code:'8',points:8}]);
+  assert.equal(duelMarks('11 8 9',3),null);
 });
 
 test('all five-set sequences agree with the existing Arena scorer up to the deciding set', () => {

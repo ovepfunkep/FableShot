@@ -36,8 +36,11 @@ for(const width of [320,390])test('separate tournament days, sparring report and
   await expect(page.getByTestId('session-29')).toContainText('6 : 2');
   await page.screenshot({animations:'disabled',path:info.outputPath('history-days.png')});
   await page.getByTestId('session-29').click();
-  await expect(page.locator('.match-review')).toContainText('9 8 8');
-  await expect(page.locator('.match-review')).toContainText('26 : 25');
+  const rows=page.locator('.match-review .duel-table tbody tr');
+  await expect(rows.first().locator('td:nth-child(3) .report-hit')).toHaveText(['9','8','8']);
+  await expect(rows.first().locator('td b')).toHaveText(['26','25']);
+  await expect(rows.nth(2).locator('td:nth-child(3) .report-hit')).toHaveCount(0);
+  await expect(rows.locator('td:last-child')).toHaveText(['2:0','2:2','4:2','6:2']);
   await page.screenshot({animations:'disabled',path:info.outputPath('spar-report.png')});
   await page.getByRole('button',{name:'Назад',exact:true}).click();
   await page.getByTestId('session-26').locator('.day-pass').click();
@@ -56,7 +59,8 @@ test('one shot on the tie target resolves a 5:5 without a sixth regular end',asy
   const tie=page.getByRole('dialog',{name:'Перестрелка 1'});
   await tie.getByTestId('target').click();
   await tie.getByLabel('Артём').fill('10');
-  await tie.getByRole('button',{name:'Моя'}).click();
+  await expect(tie.getByRole('button',{name:'Артём',exact:true})).toBeVisible();
+  await tie.getByRole('button',{name:'Вы',exact:true}).click();
   await expect(page.getByTestId('sparring')).toContainText('6:5');
   const p=(await readDiary(page)).entries[0].practice;
   expect(p.sparrings![0].duel!.attempts).toMatchObject([{us:'10',them:'10',decision:'win'}]);
@@ -95,4 +99,53 @@ for(const width of [320,390])test('history keeps search and position on return '
   await expect.poll(top).toBe(0);
   await page.getByTestId('nav-history').click();
   await check();
+});
+
+for(const width of [320,390])test('duel table keeps both archers aligned through the deciding arrow '+width,async({page},info)=>{
+  await page.setViewportSize({width,height:width===320?705:844});
+  await page.emulateMedia({colorScheme:width===320?'light':'dark'});
+  const entries=['Артём','Оченьдлиннаяфамилия Александр Александрович','Дарья','Роман','Антон'].map((name,i)=>{
+    const entry=session(25-i,'Тренировка',5,true);
+    const match=entry.practice.sparrings![0];
+    match.opponent=name;
+    const d=match.duel!;
+    d.ends=['10,8,8','9 7 8','9 7 М','9 10 8','Х 10 10'].map(them=>({them}));
+    d.attempts=[{us:'10',them:'10',decision:i?'loss':'win',reason:'Ближе к центру'}];
+    if(i===2)d.attempts=[{us:'10',them:'10',decision:'draw',reason:'Повторить'},{us:'10',them:'9'}];
+    if(i===3){d.ends[1]={};d.attempts=[];}
+    if(i===4){d.format='total';d.attempts=[];}
+    return entry;
+  });
+  await page.addInitScript(d=>localStorage.setItem('app.fableshot.practice-diary.v1',JSON.stringify(d)),{version:1,entries});
+  await page.goto('./');
+  await page.getByTestId('nav-history').click();
+  const report=page.locator('.match-review');
+  const table=report.getByRole('table',{name:'Ход встречи'});
+  const scores=table.locator('tbody:first-of-type tr:not(.duel-note) td:last-child');
+  const attempts=table.locator('.duel-ties .report-hit');
+  for(const entry of entries){
+    await page.getByTestId('session-'+entry.id).click();
+    await expect(table).toBeVisible();
+    await expect(report).not.toContainText('Соперник');
+    expect(await table.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth)).toBe(true);
+    if(entry.id==='25'){
+      await expect(table.getByRole('columnheader')).toHaveText(['Сет','Вы','Артём','Счёт']);
+      expect(await table.locator('thead th').first().evaluate(h=>h.clientHeight)).toBeLessThan(41);
+      await expect(scores).toHaveText(['1:1','3:1','5:1','5:3','5:5']);
+      await expect(attempts).toHaveText(['10+','10']);
+      await expect(table.locator('.duel-ties td:last-child')).toHaveText('6:5');
+      await expect(report.locator('.duel-key')).toContainText('Артём');
+      await page.screenshot({path:info.outputPath('sets.png'),animations:'disabled'});
+      await report.getByRole('slider').press('Home');
+      await expect(report.getByRole('slider')).toHaveAttribute('aria-valuetext','Сет 1 · 1:1');
+    }
+    if(entry.id==='24')await expect(attempts).toHaveText(['10','10+']);
+    if(entry.id==='23')await expect(attempts).toHaveText(['10','10','10','9']);
+    if(entry.id==='22')await expect(scores).toHaveText(['1:1','—','—','—','—']);
+    if(entry.id==='21'){
+      await expect(scores).toHaveText(['26:26','52:50','78:66','104:93','130:123']);
+      await page.screenshot({path:info.outputPath('totals.png'),animations:'disabled'});
+    }
+    await page.getByRole('button',{name:'Назад',exact:true}).click();
+  }
 });

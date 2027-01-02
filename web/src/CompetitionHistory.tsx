@@ -148,7 +148,7 @@ export function CompetitionHistory({entries,tournaments,category,excluded,write,
             {stage.duel && <details className="match-history"><summary>Ход встречи</summary>
               <DuelHistory stage={view?.stage??stage} series={series}/>
             </details>}
-            {source!=='Групповой спарринг' && <details><summary>Соперник и заметка</summary>
+            {source!=='Групповой спарринг' && <details><summary>{stage.opponent.trim()||'Соперник'} · заметка</summary>
               {stage.opponentId && split(key)}
               <form onSubmit={e=>{e.preventDefault();void patch([key],{opponentNote:note});}}>
                 <textarea aria-label="Заметка о встрече" maxLength={1000} value={note} onChange={e=>setNotes({...notes,[key]:e.target.value})}/>

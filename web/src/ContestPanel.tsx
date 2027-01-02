@@ -13,6 +13,7 @@ export function ContestPanel({device,table}:{device:string;table:NonNullable<Ret
   const me=table.roster.find(p=>p.device===device);
   if(!me) return <p>Ожидание привязки карточки организатором</p>;
   const match=table.matches.find(m=>m.players.includes(me.side));
+  const rival=match && table.roster.find(p=>p.side!==me.side && match.players.includes(p.side));
   const team=table.roster.filter(p=>p.side===me.side);
   const receipt=table.receipts.filter(r=>r.device===device && (!sent || r.token===sent)).at(-1);
   const ready=table.size===1 || me.captain;
@@ -46,7 +47,7 @@ export function ContestPanel({device,table}:{device:string;table:NonNullable<Ret
       </form>
     </details>}
     {match && ready && <>
-      <label>{match.id} · мы : соперник<input placeholder="6:4" value={score} onChange={e=>setScore(e.target.value)}/></label>
+      <label>{match.id} · {table.size===1?'Вы':'Мы'} : {rival?.team||rival?.name||'Соперник'}<input placeholder="6:4" value={score} onChange={e=>setScore(e.target.value)}/></label>
       <button disabled={!/^\d{1,5}:\d{1,5}$/.test(score)} onClick={()=>send({kind:'score',match:match.id,score:score.split(':').map(Number) as [number,number]})}>Подтвердить счёт</button>
       {votes.length>0 && <p>{votes.length===1?'Ждём вторую сторону':'Сверить'} · {votes.map(v=>v.score.join(':')).join(' / ')}</p>}
     </>}

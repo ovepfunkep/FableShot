@@ -43,15 +43,23 @@ function validCard(value: unknown) {
       mm(a.ourMm) && mm(a.theirMm) && (a.reason === undefined || typeof a.reason === 'string' && a.reason.length <= 240));
 }
 
-// A single number denotes an announced sum. A list denotes individual arrows.
+// A single number denotes an announced sum, except in a one-arrow shoot-off.
+export function duelMarks(raw:string|undefined,arrows:number) {
+  const input=raw?.trim().toUpperCase();
+  if(!input || arrows>1 && /^\d+$/.test(input))return [];
+  const marks=input.split(/[\s,;]+/);
+  if(marks.length>arrows || marks.some(mark=>!/^(?:[0-9]|10|X|Х|M|М)$/.test(mark)))return null;
+  return marks.map(code=>({code,points:/[XХ]/.test(code)?10:/[MМ]/.test(code)?0:Number(code)}));
+}
+
 export function endValue(raw: string | undefined, arrows: number): number | null {
-  const input = raw?.trim().toUpperCase();
+  const input = raw?.trim();
   if (!input) return null;
   if (/^\d+$/.test(input)) return Number(input) <= arrows * 10 ? Number(input) : NaN;
-  const marks = input.split(/[\s,;]+/);
-  if (marks.length > arrows || marks.some(mark => !/^(?:[0-9]|10|X|Х|M|М)$/.test(mark))) return NaN;
+  const marks=duelMarks(input,arrows);
+  if (!marks) return NaN;
   if (marks.length < arrows) return null;
-  return marks.reduce((sum, mark) => sum + (/[XХ]/.test(mark) ? 10 : /[MМ]/.test(mark) ? 0 : Number(mark)), 0);
+  return marks.reduce((sum, mark) => sum + mark.points, 0);
 }
 
 const compare = (a: number, b: number): Outcome => a === b ? 'draw' : a > b ? 'win' : 'loss';

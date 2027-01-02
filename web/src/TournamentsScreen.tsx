@@ -1,7 +1,8 @@
 import { ChoicePicker } from './ChoicePicker.tsx';
 import { prepareTournament } from './tournament-import.ts';
 import { grantHost } from './competition-history.ts';
-import { ArenaLauncher } from './ArenaScreen.tsx';
+import { ArenaScreen, HostedRow, EventActions, library, RestoreEvent, type OrganizerView } from './ArenaScreen.tsx';
+import { athletes, attachPersonal, currentEvent, eventDate, eventFinished, eventKey, eventName, publishEnds, withHostResult, type SavedEvent } from './hosted-tournament.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BottomSheet, useConfirmation } from './BottomSheet.tsx';
 import { Icon } from './TrainingChrome.tsx';
@@ -10,7 +11,7 @@ import type { DiaryEntry } from './persistence.ts';
 import { compareDiaryDate } from './diary-history.ts';
 import { roundShots } from './practice.ts';
 import { summarize } from './target.ts';
-import { emptyTournamentStart, isTournament, attachmentContent, persistTournamentSources, readTournamentAttachment, tournamentLinks, tournamentStatuses, tournamentTitle } from './tournaments.ts';
+import { emptyTournamentStart, saveTournament, isTournament, attachmentContent, persistTournamentSources, readTournamentAttachment, tournamentLinks, tournamentStatuses, tournamentTitle } from './tournaments.ts';
 import type { Tournament, TournamentAttachment, TournamentStart } from './tournaments.ts';
 import { useTrainingPreferences } from './TrainingPreferences.tsx';
 import { exportDocument } from './document-export.ts';
@@ -133,6 +134,44 @@ function ProtocolImage({file, alt}: {file: TournamentAttachment; alt: string}) {
   return url ? <img loading="lazy" src={url} alt={alt} onError={() => setFailed(true)} /> : null;
 }
 
+function SelectAthlete({event,items,close,save}:{event:SavedEvent;items:readonly Tournament[];close:()=>void;save:(item:Tournament)=>Promise<boolean>}) {
+  const key=eventKey(event);
+  const own=items.find(t=>t.host?.key===key);
+  const [id,setId]=useState(own?.host?.athlete??'');
+  const [selected,choose]=useState('');
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const options=items.filter(t=>!t.host).flatMap(t=>t.starts.filter(s=>s.status!=='absent').map(s=>({t,s})));
+  const existing=selected?options[Number(selected)]:undefined;
+  async function apply(unlink=false) {
+    setBusy(true);
+    try {
+      const item=unlink&&own?{...own,host:undefined}:attachPersonal(event,id,existing?.t,existing?.s.id);
+      if(!await save(item))throw Error();
+      close();
+    } catch {setError('Не удалось сохранить связь с дневником. Проверь выбранный старт.');setBusy(false);}
+  }
+  return <BottomSheet title="Моё выступление" onClose={close} onDismissRequest={()=>!busy}>
+    <div className="tournament-form">
+      <strong>{eventName(event)}</strong>
+      {own?<><p>В дневнике · {tournamentTitle(own)}</p>
+        <button className="text-action" disabled={busy} onClick={()=>void apply(true)}>Отвязать личный старт</button></>:<>
+        <label>Я в составе<select value={id} onChange={e=>setId(e.target.value)}>
+          <option value="">Выбери себя</option>
+          {athletes(event).map((p,i)=><option key={p.id} value={p.id}>{i+1}. {p.name}{'team' in p&&p.team?' · '+p.team:''}</option>)}
+        </select></label>
+        {!!options.length&&<label>В дневнике<select value={selected} onChange={e=>choose(e.target.value)}>
+          <option value="">Создать личный старт</option>
+          {options.map(({t,s},i)=><option key={i} value={i}>{t.from} · {tournamentTitle(t)} · {s.category||'Старт '+(t.starts.indexOf(s)+1)}</option>)}
+        </select></label>}
+        {!!existing?.s.sessionIds.length&&<p>Полные серии квалификации из выбранного старта попадут в свободные ячейки общего зачёта.</p>}
+        <button type="button" className="primary" disabled={!id||busy} onClick={()=>void apply()}>Связать с дневником</button>
+      </>}
+      {error&&<p role="alert">{error}</p>}
+    </div>
+  </BottomSheet>;
+}
+
 export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTarget,cupGrants,write,excluded, tournaments, entries, onBack, onSave, onRemove, onFinish, onOpenSession, passportId }: {
   identity?:import('./tournament-book.ts').Identity;
   onSpar:(request:FreeDuel)=>Promise<boolean>;
@@ -152,6 +191,50 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
   const [browse,setBrowse]=useState<string>();
   const [award,setAward]=useState<{tournament:Tournament;start?:TournamentStart;premiere?:boolean}>();
   const [spar,setSpar]=useState<FreeDuel>();
+  const [role,chooseRole]=useState(false);
+  const [view,openView]=useState<OrganizerView>();
+  const [selected,selectAthlete]=useState<SavedEvent>();
+  const [managed,manage]=useState<SavedEvent>();
+  const [saved,refresh]=useState(library);
+  const [warning,warn]=useState('');
+  const [changeError,setChangeError]=useState('');
+  const hosted=useMemo(()=>new Map(saved?[...saved.events,...saved.club.clubs].map(e=>[eventKey(e),e]):[]),[saved]);
+  const linked=new Map(tournaments.filter(t=>t.host).map(t=>[t.host!.key,t]));
+  const total=tournaments.length+[...hosted.keys()].filter(k=>!linked.has(k)).length;
+  const [revision,retry]=useState(0);
+  function reload() { refresh(library()); retry(v=>v+1); }
+  // Reconcile on return, including a saved practice or a restored organizer archive.
+  useEffect(()=>{
+    if(view)return;
+    warn('');
+    if(!linked.size)return;
+    let active=true;
+    async function reconcile() {
+      const notes:string[]=[];
+      let changed=false;
+      for(const [key,item] of linked) {
+        if(!active || !hosted.has(key))continue;
+        try {
+          const message=await publishEnds(currentEvent(key),item,entries);
+          if(message)notes.push(tournamentTitle(item)+' · '+message);
+          if(!active)return;
+          changed=true;
+          // Reconcile from the persisted organizer snapshot after publishing personal ends.
+          const event=currentEvent(key);
+          const updated=withHostResult(item,event);
+          if(updated!==item && !await write(diary=>{
+            const latest=diary.tournaments?.find(t=>t.id===item.id);
+            if(!latest || latest.host?.key!==key || latest.host.athlete!==item.host?.athlete || latest.host.start!==item.host?.start)return diary;
+            const result=withHostResult(latest,event);
+            return result===latest?diary:saveTournament(diary,result);
+          }))throw Error();
+        } catch {notes.push(tournamentTitle(item)+' · Не удалось обновить зачёт. Обнови список.');}
+      }
+      if(active){if(changed)refresh(library());warn(notes.join(' '));}
+    }
+    void reconcile();
+    return ()=>{active=false;};
+  },[revision,view]);
   const [filter,setFilter]=useState(0);
   const bookEvent=tournaments.find(t=>t.id===browse&&t.book);
   const [incoming,setIncoming]=useState<ReturnType<typeof prepareTournament>>();
@@ -173,7 +256,7 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
   const ongoing=entries.find(e=>!e.deletedAt && !e.practice.savedAt && !e.paused);
   const hasDuels=entries.some(e=>!e.deletedAt&&(e.groupSparId || e.practice.sparrings?.some(s=>!s.active)))||
     tournaments.some(t=>t.starts.some(s=>s.stages?.some(r=>r.kind==='duel')));
-  const section=passportId||!hasDuels||!tournaments.length?0:filter;
+  const section=passportId||!hasDuels||!total?0:filter;
   function continueSession(entry:DiaryEntry) {
     if(entry.paused && ongoing) ask({title:'Приостановить текущую тренировку?',
       detail:'Стрелы сохранятся в дневнике.',action:'Продолжить турнир',accept:()=>onOpenSession(entry.id,ongoing.id)});
@@ -182,6 +265,10 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
   const visibleTournaments = passportId
     ? tournaments.filter(item => item.id === passportId)
     : [...tournaments].sort((a, b) => b.from.localeCompare(a.from));
+  const cards:{day:string;item?:Tournament;event?:SavedEvent}[]=visibleTournaments.map(item=>({
+    day:item.from,item,event:item.host?hosted.get(item.host.key):undefined}));
+  if(!passportId)for(const [key,event] of hosted)if(!linked.has(key))cards.push({event,day:eventDate(event)});
+  cards.sort((a,b)=>b.day.localeCompare(a.day));
   // Only new starts follow the date and recorded results. An explicit choice always wins.
   const [automatic,setAutomatic]=useState<string[]>([]);
   function statusFor(item:Tournament,start:TournamentStart) {
@@ -199,7 +286,8 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
   const today=localDate.format(new Date());
   const upcoming = visibleTournaments.flatMap(item=>item.completed?[]:item.starts.flatMap(start=>{
     const active=start.sessionIds.map(id=>byId.get(id)).find(e=>e&&!e.deletedAt&&!e.practice.savedAt);
-    return active || start.status==='planned'&& (item.to??item.from)>=today?[{item,start,active,key:JSON.stringify([item.id,start.id])}]:[];
+    const event=item.host?.start===start.id?hosted.get(item.host.key):undefined;
+    return active || !(event&&eventFinished(event)) && start.status==='planned'&& (item.to??item.from)>=today?[{item,start,active,key:JSON.stringify([item.id,start.id])}]:[];
   })).sort((a,b)=>Number(!!b.active)-Number(!!a.active)||a.item.from.localeCompare(b.item.from));
   const [focus,setFocus]=useState<string>();
   const next=upcoming.find(u=>u.key===focus)??upcoming[0];
@@ -235,97 +323,55 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
       setAttachmentError({ id, message: cause instanceof Error ? cause.message : 'Не удалось открыть протокол.' });
     } finally { setExportingFile(false); }
   }
-  return <main className="conditions-page cup-page" data-testid="tournaments-screen">
-    <header className="topbar">
-      <button type="button" className="icon-button" aria-label="Назад" onClick={onBack}><Icon name="back" /></button>
-      <h1>{passportId ? 'Паспорт турнира' : 'Турниры'}</h1>
-      {!passportId && next && <button type="button" className="text-action" aria-label="Добавить турнир" onClick={()=>create()}>＋ Мой старт</button>}
-    </header>
-    <div className="conditions-content tournament-list">
-      {!passportId && <>
-        {next?<section className="cup-upcoming">
-          <div className="cup-kicker"><span>{next.item.from<=today?'Сегодня':date.format(new Date(next.item.from+'T12:00:00'))}</span>
-            {draw&&<b>Смена {draw.shift} · Щит {draw.target}</b>}</div>
-          <div className="cup-live">
-            <div><h2>{tournamentTitle(next.item)}</h2><p>{next.start.category||next.item.venue||'Квалификация'}</p></div>
-            {next.active&&<div className="cup-dial">
-              <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/>{liveQualification&&<circle cx="50" cy="50" r="44" pathLength={liveQualification.volume} strokeDasharray={count+' '+liveQualification.volume}/>}</svg>
-              <b>{count}</b><small>{liveQualification?'из '+liveQualification.volume+' стрел':'стрел'}</small>
-            </div>}
-          </div>
-          {upcoming.length>1&&<select aria-label="Ближайшие старты" value={next.key} onChange={e=>setFocus(e.target.value)}>
-            {upcoming.map(u=><option key={u.key} value={u.key}>{tournamentTitle(u.item)} · {u.start.category||u.item.from}</option>)}
-          </select>}
-          <button type="button" className="primary" onClick={()=>next.active?continueSession(next.active):onStart({tournamentId:next.item.id,startId:next.start.id})}>
-            {next.active?'Продолжить тренировку':'Начать тренировку'}</button>
-        </section>:<section className="cup-upcoming">
-          {!tournaments.length&&<><div className="cup-kicker">Мой первый старт</div><h2>Выступаю на турнире</h2>
-          <p>Добавь название и дату. Остальное можно заполнить у щита.</p></>}
-          <button type="button" className="primary" onClick={()=>create()}>Добавить турнир</button>
-        </section>}
-        <h2 className="cup-past">Спарринг</h2>
-        <div className="cup-actions">
-          <button type="button" onClick={()=>setSpar({name:'',format:'sets'})}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M3 3l5 1 11 12-3 3L4 8Zm11 17 6-6m-2 4 4 4M14 8l5-5h2v3l-5 5M8 14l-4 4m-2 4 5-5m-4-3 7 7"/></svg>
-            Один на один</button>
-          {groupSpar && <button type="button" onClick={groupSpar}><Icon name="group"/>Каждый с каждым</button>}
-          <ArenaLauncher onTarget={onTarget} onHosted={host=>write(d=>grantHost(d,new Date().toISOString(),host))} entries={entries} />
-        </div>
-        <h2 className="cup-past">Мои выступления</h2>
-        {hasDuels&&!!tournaments.length&&<div className="cup-tabs">{['Все','Турниры','Дуэли'].map((name,i)=>
-          <button type="button" key={name} onClick={()=>setFilter(i)} aria-pressed={section===i}>{name}</button>)}</div>}
-        <div className="cup-tools">
-          <button type="button" onClick={()=>create(true)}>Оформить прошлый старт</button>
-          <ImportButton onFiles={files=>setPdf({files})} caption="Импорт PDF"/>
-        </div>
-      </>}
-      {!passportId && <details className="tournament-link-picker cup-legacy">
-        <summary>Импорт паспорта</summary>
-        <input aria-label="Файл паспорта" type="file" accept=".json" onChange={async event=>{
-          const file=event.target.files?.[0];event.target.value='';
-          if(!file) return;
-          setIncoming(undefined);setImportProblem('');
-          try {
-            if(file.size>512000) throw Error('Файл паспорта больше 500 КБ.');
-            setIncoming(prepareTournament(await file.text(),tournaments,entries));
-          } catch(error) {setImportProblem(error instanceof SyntaxError?'Проверь JSON.':error instanceof Error?error.message:'Не удалось прочитать файл.');}
-        }}/>
-        {importProblem && <p role="alert">{importProblem}</p>}
-        {incoming && <section>
-          <strong>{tournamentTitle(incoming.value)} · {incoming.value.from}</strong>
-          {incoming.stages.map(s=><p key={s.id}>{s.title} {s.opponent} · {s.result} · серий {stageParts(s).reduce((n,p)=>n+p.seriesIds.length,0)}</p>)}
-          {incoming.warnings.map((w,i)=><p key={i}>{w}</p>)}
-          <button type="button" className="primary" onClick={()=>{edit(incoming.value);setIncoming(undefined);}}>Проверить перед сохранением</button>
-        </section>}
-      </details>}
-      {!visibleTournaments.length && passportId && <p className="tournament-empty">Турнир больше недоступен.</p>}
-      {section!==2&&visibleTournaments.map(item => <article key={item.id} className="tournament-card" data-testid="tournament-card"
+  const featured=!passportId&&section!==2&&next?cards.find(c=>c.item===next.item):undefined;
+  function renderCard({item,event}:typeof cards[number]) {
+        const controls=event&&<HostedRow key={eventKey(event)} item={event} linked={!!item} open={()=>openView(event)} actions={()=>{setChangeError('');manage(event);}}/>;
+        if(!item)return controls;
+        return <article key={item.id} className="tournament-card" data-testid="tournament-card"
         data-finish-effect={preferences.animations && celebration?.id === item.id ? celebration.prize ? 'prize' : 'normal' : undefined}
         onAnimationEnd={event => { if (event.target === event.currentTarget && celebration?.id === item.id) setCelebration(null); }}>
         <header className="cup-cover">
           {item.attachments?.filter(a=>a.type.startsWith('image/')).slice(0,1).map(a=><ProtocolImage key={a.id} file={a} alt=""/>)}
-          <div><small>{date.format(new Date(item.from+'T12:00:00'))}{item.to&&item.to!==item.from?' — '+date.format(new Date(item.to+'T12:00:00')):''}</small>
+          <div><small>{item.from===today?'Сегодня · ':''}{date.format(new Date(item.from+'T12:00:00'))}{item.to&&item.to!==item.from?' — '+date.format(new Date(item.to+'T12:00:00')):''}</small>
           <h2>{tournamentTitle(item)}</h2>
           {item.venue&&<small>{item.venue}</small>}</div>
           <button type="button" className="icon-button" aria-label={`Редактировать ${tournamentTitle(item)}`} onClick={() => edit(structuredClone(item))}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m4 16 12-12 4 4L8 20H4zm9-9 4 4" /></svg>
           </button>
         </header>
+        {featured?.item?.id===item.id && next && <section className="cup-upcoming">
+          {draw&&<div className="cup-kicker"><b>Смена {draw.shift} · Щит {draw.target}</b></div>}
+          {next.active&&<div className="cup-live">
+            <p>{next.start.category||'Квалификация'}</p>
+            <div className="cup-dial">
+              <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/>{liveQualification&&<circle cx="50" cy="50" r="44" pathLength={liveQualification.volume} strokeDasharray={count+' '+liveQualification.volume}/>}</svg>
+              <b>{count}</b><small>{liveQualification?'из '+liveQualification.volume+' стрел':'стрел'}</small>
+            </div>
+          </div>}
+          {upcoming.length>1&&<select aria-label="Ближайшие старты" value={next.key} onChange={e=>setFocus(e.target.value)}>
+            {upcoming.map(u=><option key={u.key} value={u.key}>{tournamentTitle(u.item)} · {u.start.category||u.item.from}</option>)}
+          </select>}
+          <button type="button" className="primary" onClick={()=>next.active?continueSession(next.active):onStart({tournamentId:next.item.id,startId:next.start.id})}>
+            {next.active?'Продолжить тренировку':'Начать тренировку'}</button>
+        </section>}
+        {controls}
+        {item.host&&!event&&<small>Доступен только личный старт. Для управления восстанови ZIP турнира.</small>}
         {item.book&&<button type="button" className="cup-results" onClick={()=>setBrowse(item.id)}><Icon name="notes"/>Участники и сетка<Icon name="right"/></button>}
         {item.completed&&<small className="cup-complete">Завершён</small>}
         {item.starts.map((start, index) => {
           const sessions = start.sessionIds.flatMap(id => { const entry = byId.get(id); return entry && !entry.deletedAt ? [entry] : []; });
           const saved=sessions.filter(e=>!!e.practice.savedAt);
           const live=sessions.filter(e=>!e.practice.savedAt);
+          const closed=event && item.host?.start===start.id && eventFinished(event);
           const canStart=start.status==='planned' || start.status==='participated' &&
             (item.to??item.from)>=localDate.format(new Date()) && blankResult(start);
           const shots = sessions.flatMap(entry => tournamentPortion(entry, start, 'scored')?.practice.rounds.flatMap(roundShots) ?? []);
           const score = summarize(shots);
           return <section className="tournament-result" key={start.id}>
-            <div className="tournament-result-header"><h3>{start.category || `Старт ${index + 1}`}</h3><span>{tournamentStatuses[start.status]}</span></div>
+            <div className="tournament-result-header"><h3>{start.category || (item.host?.start===start.id?'Моё выступление':`Старт ${index + 1}`)}</h3><span>{tournamentStatuses[start.status]}</span></div>
             {start.medal&&<button type="button" className="cup-award-link" onClick={()=>setAward({tournament:item,start})}><TournamentMedal medal={start.medal}/>Награда<Icon name="right"/></button>}
             {start.bow && !item.book && <p>{bowCategoryName(start.bow)}</p>}
-            {canStart && !item.completed && !live.length && (passportId||next?.item.id!==item.id||next.start.id!==start.id) &&
+            {canStart && !closed && !item.completed && !live.length && (passportId||next?.item.id!==item.id||next.start.id!==start.id) &&
               <button type="button" className="text-action" onClick={()=>onStart({tournamentId:item.id,startId:start.id})}>Начать тренировку</button>}
             {live.filter(entry=>passportId||next?.active?.id!==entry.id).map(entry=><button type="button" className="text-action" key={entry.id} onClick={()=>continueSession(entry)}>
               Продолжить тренировку{live.length>1?' · '+sessionLabel(entry):''}
@@ -354,10 +400,95 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
           {!item.completed && item.starts.some(start => start.status === 'participated') && <button type="button" className="text-action"
             onClick={() => { setError(''); setFinishing(item); }}>Завершить турнир</button>}
         </footer>
-      </article>)}
+      </article>;
+  }
+  return <main className="conditions-page cup-page"  data-testid="tournaments-screen">
+    <header className="topbar">
+      <button type="button" className="icon-button" aria-label="Назад" onClick={onBack}><Icon name="back" /></button>
+      <h1>{passportId ? 'Паспорт турнира' : 'Турниры'}</h1>
+      {!passportId && next && <button type="button" className="text-action" aria-label="Добавить турнир" onClick={()=>chooseRole(true)}>＋ Добавить</button>}
+    </header>
+    <div className="conditions-content tournament-list">
+      {!passportId && <>
+        {featured?renderCard(featured):!next&&<section className="cup-upcoming">
+          <button type="button" className="primary" onClick={()=>chooseRole(true)}>Добавить турнир</button>
+        </section>}
+        <button className="text-action cup-connect" type="button" onClick={()=>openView('join')}><Icon name="group"/>Присоединиться</button>
+        <h2 className="cup-past">Спарринг</h2>
+        <div className="cup-actions">
+          <button type="button" onClick={()=>setSpar({name:'',format:'sets'})}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M3 3l5 1 11 12-3 3L4 8Zm11 17 6-6m-2 4 4 4M14 8l5-5h2v3l-5 5M8 14l-4 4m-2 4 5-5m-4-3 7 7"/></svg>
+            Один на один</button>
+          {groupSpar && <button type="button" onClick={groupSpar}><Icon name="group"/>Каждый с каждым</button>}
+        </div>
+        {(!featured||total>1||hasDuels||warning)&&<div className="arena-section-heading"><h2 className="cup-past">{featured?'Другие турниры':'Мои турниры'}</h2>
+          <button type="button" aria-label="Обновить список" className="icon-button" onClick={reload}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 10a7 7 0 0 1 12-4l3 6M4 12l3 6a7 7 0 0 0 12-4"/></svg>
+          </button>
+        </div>}
+        {hasDuels&&!!total&&<div className="cup-tabs">{['Все','Турниры','Дуэли'].map((name,i)=>
+          <button type="button" key={name} onClick={()=>setFilter(i)} aria-pressed={section===i}>{name}</button>)}</div>}
+        <div className="cup-tools">
+          <button type="button" onClick={()=>create(true)}>Оформить прошлый старт</button>
+          <ImportButton onFiles={files=>setPdf({files})} caption="Импорт PDF"/>
+        </div>
+      </>}
+      {!passportId && <details className="tournament-link-picker cup-legacy">
+        <summary>Импорт паспорта</summary>
+        <input aria-label="Файл паспорта" type="file" accept=".json" onChange={async event=>{
+          const file=event.target.files?.[0];event.target.value='';
+          if(!file) return;
+          setIncoming(undefined);setImportProblem('');
+          try {
+            if(file.size>512000) throw Error('Файл паспорта больше 500 КБ.');
+            setIncoming(prepareTournament(await file.text(),tournaments,entries));
+          } catch(error) {setImportProblem(error instanceof SyntaxError?'Проверь JSON.':error instanceof Error?error.message:'Не удалось прочитать файл.');}
+        }}/>
+        {importProblem && <p role="alert">{importProblem}</p>}
+        {incoming && <section>
+          <strong>{tournamentTitle(incoming.value)} · {incoming.value.from}</strong>
+          {incoming.stages.map(s=><p key={s.id}>{s.title} {s.opponent} · {s.result} · серий {stageParts(s).reduce((n,p)=>n+p.seriesIds.length,0)}</p>)}
+          {incoming.warnings.map((w,i)=><p key={i}>{w}</p>)}
+          <button type="button" className="primary" onClick={()=>{edit(incoming.value);setIncoming(undefined);}}>Проверить перед сохранением</button>
+        </section>}
+      </details>}
+      {!passportId && <RestoreEvent open={openView}/>}
+      {!saved&&<p role="alert">Нет доступа к турнирам организатора.</p>}
+      {saved&&[...saved.damaged,...saved.club.damaged].map((id,i)=><p key={i} role="alert">Турнир {id} повреждён или имеет неизвестную версию. Исходная запись сохранена.</p>)}
+      {changeError&&<p role="alert">{changeError}</p>}
+      {warning&&<p role="alert">{warning}</p>}
+      {!total && !passportId && <p className="tournament-empty">Турниров пока нет</p>}
+      {!visibleTournaments.length && passportId && <p className="tournament-empty">Турнир больше недоступен.</p>}
+      {section!==2&&cards.filter(c=>c!==featured).map(renderCard)}
       {!passportId && section!==1 && <CompetitionHistory showMeetings={section===2}
         onSpar={(name,id)=>setSpar({name:name??'',id,format:'sets'})} cupGrants={cupGrants} write={write} tournaments={tournaments} entries={entries} excluded={excluded} category={preferences.rankCategory??null}/>}
     </div>
+    {role&&<BottomSheet title="Новый турнир" onClose={()=>chooseRole(false)}>
+      <div className="cup-roles">
+        <button onClick={()=>{chooseRole(false);create();}}><Icon name="target"/>Участвую<Icon name="right"/></button>
+        <button onClick={()=>{chooseRole(false);openView('host');}}><Icon name="trophy"/>Организую<Icon name="right"/></button>
+        <button onClick={()=>{chooseRole(false);openView('both');}}><Icon name="group"/>Организую и участвую<Icon name="right"/></button>
+      </div>
+    </BottomSheet>}
+    {view&&<ArenaScreen view={view} initialName={identity?.name} entries={entries} onTarget={onTarget}
+      close={()=>{openView(undefined);reload();}}
+      personalId={typeof view==='object'?linked.get(eventKey(view))?.host?.athlete:undefined}
+      link={async(event,id)=>{
+        if(id)return onSave(attachPersonal(event,id));
+        selectAthlete(event);return true;
+      }}
+      onHosted={host=>write(d=>grantHost(d,new Date().toISOString(),host))}/>}
+    {selected&&<SelectAthlete event={selected} items={tournaments} close={()=>selectAthlete(undefined)}
+      save={async item=>{if(!await onSave(item))return false;openView(undefined);reload();return true;}}/>}
+    {managed&&<div className="arena"><EventActions item={managed} linked={linked.has(eventKey(managed))} close={()=>manage(undefined)}
+      refresh={async day=>{
+        const item=linked.get(eventKey(managed));
+        if(item) {
+          const updated=day?{...item,from:day,to:item.to&&item.to>=day?item.to:null}:{...item,host:undefined};
+          if(!await onSave(updated))setChangeError('Изменение сохранено только в управлении турниром. Проверь личный старт.');
+        }
+        reload();
+      }}/></div>}
     {award&&<TournamentAward {...award} onClose={()=>setAward(undefined)}/>}
     {spar&&<FreeDuelSetup initial={spar} entries={ordered.filter(e=>!e.deletedAt)} active={ongoing?.practice.sparrings?.find(s=>s.active)}
       start={onSpar} room={room} onClose={()=>setSpar(undefined)}/>}
@@ -392,8 +523,8 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
       }}>
         <ImportButton onFiles={files=>setPdf({files,target:draft,inForm:true})} caption={draft.book?'Обновить из PDF':'Заполнить из PDF'}/>
         <div className="tournament-fields">
-          <label className="tournament-wide">Название<input value={draft.title} maxLength={160} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
-          <label>Начало<input type="date" required value={draft.from} onChange={e => setDraft({ ...draft, from: e.target.value })} /></label>
+          <label className="tournament-wide">Название<input disabled={!!draft.host&&hosted.has(draft.host.key)} value={draft.title} maxLength={160} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
+          <label>Начало<input type="date" required disabled={!!draft.host&&hosted.has(draft.host.key)} value={draft.from} onChange={e => setDraft({ ...draft, from: e.target.value })} /></label>
           <label>Конец<input type="date" min={draft.from} value={draft.to ?? ''} onChange={e => setDraft({ ...draft, to: e.target.value || null })} /></label>
           <label className="tournament-wide">Место проведения<input value={draft.venue} maxLength={160} onChange={e => setDraft({ ...draft, venue: e.target.value })} /></label>
         </div>
@@ -404,7 +535,7 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
           return <StartEditor key={start.id} start={start} index={index} entries={ordered} occupied={occupied}
             shownStatus={statusFor(draft,start)} onStatus={value=>{setAutomatic(ids=>ids.filter(id=>id!==start.id));change(value);}}
             onChange={change}
-            onRemove={draft.starts.length > 1 ? () => setDraft({ ...draft, starts: draft.starts.filter(item => item.id !== start.id) }) : undefined} />;
+            onRemove={draft.starts.length > 1 && draft.host?.start!==start.id ? () => setDraft({ ...draft, starts: draft.starts.filter(item => item.id !== start.id) }) : undefined} />;
         })}
         <button type="button" className="text-action" disabled={draft.starts.length >= 40}
           onClick={() => {
@@ -428,7 +559,7 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
           <button type="submit" className="primary" disabled={readingFile || saving}>Сохранить турнир</button>
         </div>
         {tournaments.some(item => item.id === draft.id) && <button type="button" className="text-action tournament-danger"
-          disabled={readingFile || saving} onClick={() => { setError(''); setRemoving(draft); }}>Удалить турнир</button>}
+          disabled={readingFile || saving} onClick={() => { setError(''); setRemoving(draft); }}>{draft.host?'Удалить личный старт':'Удалить турнир'}</button>}
       </form>
     </BottomSheet>}
     {finishing && <BottomSheet title="Завершить турнир?" onClose={() => setFinishing(null)}>
@@ -443,8 +574,8 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
         setFinishing(null);
       }}>Завершить</button>
     </BottomSheet>}
-    {removing && <BottomSheet title="Удалить турнир?" onClose={() => setRemoving(null)}>
-      <p>Паспорт и отметки турнира будут удалены. Связанные тренировки останутся в дневнике.</p>
+    {removing && <BottomSheet title={removing.host?'Удалить личный старт?':'Удалить турнир?'} onClose={() => setRemoving(null)}>
+      <p>{removing.host?'Данные организатора останутся. Личная запись турнира будет удалена.':'Паспорт и отметки турнира будут удалены.'} Связанные тренировки останутся в дневнике.</p>
       {error && <p role="alert">{error}</p>}
       <button type="button" className="primary" onClick={async () => {
         if (await onRemove(removing.id)) {
@@ -452,7 +583,7 @@ export function TournamentsScreen({ identity,onSpar,groupSpar,room,onStart,onTar
           closeEditor();
           if (passportId) onBack();
         } else setError('Не удалось удалить турнир.');
-      }}>Удалить турнир</button>
+      }}>{removing.host?'Удалить личный старт':'Удалить турнир'}</button>
     </BottomSheet>}
   </main>;
 }

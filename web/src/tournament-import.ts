@@ -9,6 +9,8 @@ export function prepareTournament(text:string,events:readonly Tournament[],entri
   if(input?.format!=='fableshot-tournament-v1' || !isTournament(input.tournament) || !Array.isArray(input.sessions))
     throw Error('Неизвестный формат паспорта.');
   const item:Tournament=input.tournament;
+  // A shared passport cannot authorize writing to a local organizer's scorecard.
+  delete item.host;
   if(item.starts.length!==1 || item.attachments || item.starts[0].imported || !item.starts[0].stages?.length)
     throw Error('Нужен один старт с этапами без вложений.');
   const source=item.starts[0];

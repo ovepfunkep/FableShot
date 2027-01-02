@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyClub, finalPlaces, previewRoster, compoundExample, createClub, defaultRules, identity, matches, points, standings } from '../src/arena-club.ts';
+import { clubStartIssue, applyClub, finalPlaces, previewRoster, compoundExample, createClub, defaultRules, identity, matches, points, standings } from '../src/arena-club.ts';
 import type { Action, Athlete, Mark } from '../src/arena-club.ts';
-import { clubLibrary, newClub, replayClub, sendClub } from '../src/arena-club-local.ts';
+import { arenaArchive, unpackArena } from '../src/arena-archive.ts';
+import { importClub, removeClub, setClubDate, clubLibrary, newClub, replayClub, sendClub } from '../src/arena-club-local.ts';
 import { localArenas } from '../src/arena-local.ts';
 
 const athlete = (id:string,team:string):Athlete => ({id,team,name:id,bow:'barebow',captain:false,shield:team,face:'B'});
@@ -233,4 +234,37 @@ test('a later manual result locks detailed cards and their tie decision', () => 
   send({type:'result',match:'R2-1',source:'winner',winner:'c',confirmed:true});
   assert.throws(() => send(decide));
   assert.equal(finalPlaces(club)[0].id,'c');
+});
+
+test('editing a club date retains the full log and cannot erase more recent activity',async()=>{
+  const legacy=await newClub('Соревнования',defaultRules,sessionStorage);
+  assert.equal(legacy.log.date,undefined);
+  const member=await sendClub(legacy,{type:'athlete',person:athlete('А','Север')},sessionStorage);
+  await assert.rejects(removeClub(legacy,sessionStorage),/изменился/);
+  await assert.rejects(setClubDate(legacy,'2027-01-01',sessionStorage),/изменился/);
+  await assert.rejects(setClubDate(member,'2027-02-29',sessionStorage),/дату/);
+  const updated=await setClubDate(member,'2028-02-29',sessionStorage);
+  assert.deepEqual(updated.state,member.state);
+  assert.deepEqual(updated.log.audit,member.log.audit);
+  assert.equal(updated.log.date,'2028-02-29');
+  const copy=arenaArchive('club',updated.raw);
+  await removeClub(updated,sessionStorage);
+  await assert.rejects(removeClub(updated,sessionStorage),/изменился/);
+  await assert.rejects(setClubDate(updated,'2027-12-01',sessionStorage),/изменился/);
+  assert.deepEqual(await importClub(unpackArena(copy).raw,sessionStorage),updated);
+});
+
+test('club launch guidance matches the roster and the individual qualification alternative',()=>{
+  let club=createClub('Парный старт',defaultRules);
+  assert.match(clubStartIssue(club),/4 участников/);
+  for(const name of ['А','Б','В','Г'])club=applyClub(club,{type:'athlete',pendingTeam:true,person:athlete(name,'')});
+  assert.match(clubStartIssue(club),/Распредели/);
+  assert.throws(()=>applyClub(club,{type:'start'}),/Распредели/);
+  assert.equal(clubStartIssue(club,true),'');
+  assert.equal(applyClub(club,{type:'individualStart'}).started,true);
+  for(const p of club.people)club=applyClub(club,{type:'athlete',person:{...p,team:p.id<'В'?'Север':'Юг',captain:true}});
+  assert.match(clubStartIssue(club),/капитана/);
+  for(const p of club.people)club=applyClub(club,{type:'athlete',person:{...p,captain:false}});
+  assert.equal(clubStartIssue(club),'');
+  assert.equal(applyClub(club,{type:'start'}).started,true);
 });

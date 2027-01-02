@@ -15,6 +15,7 @@ export function RivalStory({name,rows,onOpen,onSpar}:{
   const match=ordered[index];
   const max=steps.reduce((n,t)=>Math.max(n,Math.abs(t)),2);
   const x=(i:number)=>14+302*i/count,y=(v:number)=>66-43*v/max;
+  const rival=name.trim() || 'Соперник';
   const score=match?.result?.state==='complete'?match.result.score.join(' : '):match?.stage.result;
   return <section className="rival-story" aria-label="Личные встречи">
     <div className="rival-vs">
@@ -41,7 +42,7 @@ export function RivalStory({name,rows,onOpen,onSpar}:{
           {steps.map((v,i)=><circle key={i} cx={x(i)} cy={y(v)} r={i===index+1?6:Math.min(3,120/count)}
             fill="currentColor" stroke="var(--orbit-base)" strokeWidth={count>50?0:1.5}/>)}
           <g fontSize="14" fill="currentColor">
-            <text x="12" y="14">Вы впереди</text><text x="12" y="132">Соперник впереди</text>
+            <text x="12" y="14">Вы впереди</text><text x="12" y="132">{rival.length>20?rival.slice(0,19)+'…':rival} впереди</text>
             <text x="318" y="14" textAnchor="end" fontWeight="750">{sign(steps[index+1])}</text>
           </g>
         </svg>

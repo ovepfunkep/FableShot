@@ -75,7 +75,7 @@ export function ArenaParticipant() {
   return <section className="room-probe">
     <h2>Турнир в комнате</h2>
     <small>Подключись к Wi-Fi организатора. В браузере разреши доступ к локальной сети.
-      Для обмена нужен хост с поддержкой Arena.</small>
+      Для обмена организатору нужна версия приложения с поддержкой турниров.</small>
     {last && <button className="arena-action" disabled={busy} onClick={() => setSession(last)}>Последняя комната</button>}
     <button className="arena-action" disabled={busy} onClick={() => setScanning(!scanning)}>
       {scanning ? 'Закрыть камеру' : 'Сканировать QR'}</button>

@@ -353,7 +353,7 @@ export function CompetitionBar({ pastId,goalSlot,room:saved,device,openRoom,link
                 Связать · {name} · {p.format==='sets'?'сеты':'сумма'}</button>;
               const current=result?.score.join(':');
               return <div key={p.token}>
-                <span>{p.agreed && p.own===current?'Обе стороны подтвердили '+current:p.opponent?'Соперник · '+p.opponent:p.own?'Ждём подтверждения':'Матч связан'}</span>
+                <span>{p.agreed && p.own===current?'Обе стороны подтвердили '+current:p.opponent?name+' · '+p.opponent:p.own?'Ждём подтверждения':'Матч связан'}</span>
                 {result?.state==='complete' && p.own!==current && <button onClick={()=>post({kind:'confirm',offer:p.token,score:current!})}>Подтвердить {current}</button>}
               </div>;
             })}
@@ -372,7 +372,7 @@ export function CompetitionBar({ pastId,goalSlot,room:saved,device,openRoom,link
             </>}
           </details>}
           {quick && rules && draft.duel && <div className="competition-end">
-            <label>Соперник · серия {end}<input inputMode="text" maxLength={48} placeholder={rules.arrows===3?'26 или 9 9 8':'Сумма или стрелы'}
+            <label>{draft.opponent.trim()||'Соперник'} · серия {end}<input inputMode="text" maxLength={48} placeholder={rules.arrows===3?'26 или 9 9 8':'Сумма или стрелы'}
               value={quick.them??''} aria-invalid={Number.isNaN(endValue(quick.them,rules.arrows))}
               onChange={e=>setDraft({...draft,duel:{...draft.duel!,ends:draft.duel!.ends.map((r,i)=>i===end-1?{...r,them:e.target.value}:r)}})}/></label>
             {!!rules.target &&

@@ -37,7 +37,7 @@ export function GroupMatches({me, history, live, ordinal=1, hidden}:{
     {rows.map(({stage,result,who,a,b})=><details key={a+b}>
       <summary><span>{all?who+' · ':''}{stage.opponent}</span>
         <b>{hidden?'•':result.state==='empty'?'Ждём':result.score.join(' : ')}</b></summary>
-      {!hidden && <><DuelScoreLine stage={stage} series={[]}/><DuelHistory stage={stage} series={[]} /></>}
+      {!hidden && <><DuelScoreLine stage={stage} series={[]}/><DuelHistory stage={stage} series={[]} first={who} /></>}
     </details>)}
   </section>;
   if(!live)return content;

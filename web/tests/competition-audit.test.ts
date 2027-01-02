@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {advanceSeries,appendShot,completePractice,emptyPractice,type Practice} from '../src/practice.ts';
 import {promoteMatches,qualification} from '../src/competition-practice.ts';
 import {emptyTournamentStart,finishTournament,isTournament,reviseTournamentDuel,type Tournament} from '../src/tournaments.ts';
-import {stageView,linkedScores,withSessions,stageOutcome,tournamentPortion,validStages,type TournamentStage} from '../src/tournament-stages.ts';
+import {stageView,linkedEnds,linkedScores,withSessions,stageOutcome,tournamentPortion,validStages,type TournamentStage} from '../src/tournament-stages.ts';
 import {calculateDuel,type DiaryDuel} from '../src/duel.ts';
 import {applyProtocol,undoProtocol} from '../src/protocol.ts';
 import {isAchievementLedger} from '../src/achievement-ledger.ts';
@@ -96,6 +96,8 @@ test('an explicit 2 + 1 join keeps the following set in its original slot after 
     duel:{format:'sets',version:1,ends:[{them:'24'},{them:'28'}],attempts:[]}};
   assert.deepEqual(linkedScores(match,rows),[null,null,27]);
   match.joined=[ids[0]];
+  assert.deepEqual(linkedEnds(match,rows),[[...rows[0].shots,...rows[1].shots],rows[2].shots]);
+  assert.deepEqual(linkedEnds(match,rows.slice(1)),[null,rows[2].shots]);
   assert.deepEqual(stageOutcome(match,linkedScores(match,rows))?.score,[2,2]);
   assert.equal(stageOutcome(match,linkedScores(match,rows.slice(1)))?.state,'conflict');
   assert.equal(stageOutcome(match,linkedScores(match,rows.slice(1)))?.winner,null);
@@ -271,6 +273,7 @@ test('a split match keeps its order across two practices and refuses conflicting
   assert.equal(tournamentPortion(b,start,'rest'),null);
   const partial=stageView(match,new Map([['b',b]]));
   assert.deepEqual(linkedScores(partial.stage,partial.series),[null,null,27]);
+  assert.deepEqual(linkedEnds(partial.stage,partial.series),[null,null,b.practice.rounds[0].series[0].shots]);
   const changed=stageView(match,new Map([['a',{...a,practice:b.practice}],['b',b]]));
   assert.equal(stageOutcome(changed.stage,linkedScores(changed.stage,changed.series))?.state,'conflict');
   assert.ok(!validStages({...start,stages:[match,{...stage,id:'other',entryId:'b',seriesIds:[id]}]}));

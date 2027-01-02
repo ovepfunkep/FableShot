@@ -1,5 +1,5 @@
 import { OrbitMark } from './OrbitMark.tsx';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { Conditions } from './conditions.ts';
 import { formatAverage } from './preferences.ts';
@@ -478,11 +478,10 @@ function HomeInsightCard({ recent, notes, today, onOpen, onProgress }: {
   </>;
 }
 
-const QuickArena = lazy(() => import('./ArenaScreen.tsx').then(module => ({ default: module.ArenaScreen })));
 const quickModeKey = 'app.fableshot.home-quick-mode.v1';
 type QuickMode = 'group' | 'arena';
 
-function HomeQuickAction({ onTarget,onGroup,entries,onHosted }: { onTarget?:(event:string)=>void; onHosted?:import('./competition-history.ts').OnHosted; entries:readonly DiaryEntry[]; onGroup?: () => void }) {
+function HomeQuickAction({onTournaments,onGroup}:{onTournaments:()=>void;onGroup?:()=>void}) {
   const { preferences } = useTrainingPreferences();
   const [stored, setStored] = useState<QuickMode>(() => {
     try { return localStorage.getItem(quickModeKey) === 'arena' ? 'arena' : 'group'; }
@@ -490,7 +489,6 @@ function HomeQuickAction({ onTarget,onGroup,entries,onHosted }: { onTarget?:(eve
   });
   const mode = onGroup ? stored : 'arena';
   const [choose, setChoose] = useState(false);
-  const [arena, setArena] = useState(false);
   const press = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const suppress = useRef(false);
@@ -503,10 +501,10 @@ function HomeQuickAction({ onTarget,onGroup,entries,onHosted }: { onTarget?:(eve
     try { localStorage.setItem(quickModeKey, next); } catch { /* selection still works in memory */ }
   }
   function toggle() { if (onGroup) select(mode === 'group' ? 'arena' : 'group'); }
-  const label = mode === 'group' ? 'Групповая тренировка' : 'Провести турнир';
+  const label = mode === 'group' ? 'Групповая тренировка' : 'Турниры';
   return <>
     <button type="button" className="journal-home-mini journal-home-quick" data-testid={mode === 'group' ? 'home-group-room' : 'home-arena'}
-      data-mode={mode} aria-label={label} aria-haspopup={mode === 'arena' ? 'dialog' : undefined}
+      data-mode={mode} aria-label={label}
       aria-description={onGroup ? 'Свайп вверх или вниз переключает режим. Долгое нажатие открывает выбор.' : undefined}
       aria-keyshortcuts={onGroup ? 'ArrowUp ArrowDown' : undefined}
       onPointerDown={event => {
@@ -542,7 +540,7 @@ function HomeQuickAction({ onTarget,onGroup,entries,onHosted }: { onTarget?:(eve
       }}
       onClick={event => {
         if (event.detail !== 0 && suppress.current) { suppress.current = false; return; }
-        if (mode === 'group') onGroup?.(); else setArena(true);
+        if (mode === 'group') onGroup?.(); else onTournaments();
       }}>
       <span className="journal-home-quick-glyph" key={mode}>{mode === 'group' ? <Icon name="group" /> : <JournalGlyph name="trophy" />}</span>
       {onGroup && <span className="journal-home-quick-dots" aria-hidden="true"><i data-selected={mode === 'group'} /><i data-selected={mode === 'arena'} /></span>}
@@ -552,19 +550,16 @@ function HomeQuickAction({ onTarget,onGroup,entries,onHosted }: { onTarget?:(eve
         {(['group', 'arena'] as const).map(item => <button key={item} type="button" aria-pressed={mode === item}
           onClick={() => { select(item); setChoose(false); }}>
           {item === 'group' ? <Icon name="group" /> : <JournalGlyph name="trophy" />}
-          {item === 'group' ? 'Групповая тренировка' : 'Провести турнир'}
+          {item === 'group' ? 'Групповая тренировка' : 'Турниры'}
         </button>)}
       </div>
     </BottomSheet>}
-    {arena && <Suspense fallback={null}><QuickArena onTarget={onTarget} onHosted={onHosted} entries={entries} close={() => setArena(false)} /></Suspense>}
   </>;
 }
 
-export function JournalHome({ active, paused, onTarget,onHosted, roomEntries, recent, notes, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onEquipment,
+export function JournalHome({ active, paused, onTournaments, recent, notes, conditions, needsEquipment, onStart, onConditions, onOpen, onGroup, onEquipment,
   tournaments, activeId, onTournament, onProgress }: {
-  onTarget?:(event:string)=>void;
-  onHosted?:import('./competition-history.ts').OnHosted;
-  roomEntries?:readonly DiaryEntry[];
+  onTournaments:()=>void;
   active: boolean;
   paused?: boolean;
   recent: readonly DiaryEntry[];
@@ -607,7 +602,7 @@ export function JournalHome({ active, paused, onTarget,onHosted, roomEntries, re
         <button type="button" className="primary journal-home-primary" data-testid="home-start-training" onClick={needsEquipment ? onConditions : onStart}>
           {active ? 'Продолжить тренировку' : needsEquipment ? 'Выбрать снаряжение' : 'Начать'}<JournalGlyph name="start" />
         </button>
-        <HomeQuickAction onTarget={onTarget} onHosted={onHosted} entries={roomEntries??recent} onGroup={onGroup} />
+        <HomeQuickAction onTournaments={onTournaments} onGroup={onGroup} />
       </div>
     </section>
     {tournament && <button type="button" className="journal-home-card journal-upcoming" onClick={() => currentEvents.length>1?setChooseEvent(true):onTournament(tournament)}>

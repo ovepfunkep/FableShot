@@ -30,22 +30,22 @@ export function ShootOff({series, initial, number, opponent, receive, send, clos
       </div>
       <div className="tie-grid">
         <label>Вы<input inputMode="numeric" maxLength={2} value={ours} onChange={e=>{setShot(undefined);setOurs(e.target.value)}}/></label>
-        <label>{opponent||'Соперник'}<input inputMode="numeric" maxLength={2} value={other} onChange={e=>setTheirs(e.target.value)}/></label>
+        <label>{opponent.trim()||'Соперник'}<input inputMode="numeric" maxLength={2} value={other} onChange={e=>setTheirs(e.target.value)}/></label>
       </div>
       {send && <button className="text-action" disabled={!/^(10|[0-9])$/.test(ours)||busy} onClick={()=>send(ours)}>Отправить свою стрелу</button>}
       {receive && theirs!==undefined && theirs!==receive && <button onClick={()=>setTheirs(undefined)}>Из комнаты · {receive}</button>}
       {valid && ours===other ? <>
-        <strong>Чья стрела ближе?</strong>
+        <strong>Кто ближе к центру?</strong>
         <div className="tie-grid">
-          <button type="button" disabled={busy} onClick={()=>confirm('win')}>Моя</button>
-          <button type="button" disabled={busy} onClick={()=>confirm('loss')}>Соперника</button>
+          <button type="button" disabled={busy} onClick={()=>confirm('win')}>Вы</button>
+          <button type="button" disabled={busy} onClick={()=>confirm('loss')}>{opponent.trim()||'Соперник'}</button>
         </div>
         <button type="button" disabled={busy} onClick={()=>confirm('draw')}>Повторить перестрелку</button>
       </> : <button type="button" className="primary" disabled={!valid||busy} onClick={()=>confirm()}>
         {valid?(+ours>+other?'Победа':'Поражение')+' · Сохранить':'Укажи очки от 0 до 10'}
       </button>}
       <button className="text-action" onClick={()=>setDetails(!details)}>Расстояние до центра · мм</button>
-      {details && <div className="tie-grid">{mm.map((v,i)=><label key={i}>{i?'Их мм':'Наши мм'}
+      {details && <div className="tie-grid">{mm.map((v,i)=><label key={i}>{(i?opponent.trim()||'Соперник':'Вы')+' · мм'}
         <input type="number" min="0" step="any" value={v} onChange={e=>setMm(mm.map((m,j)=>j===i?e.target.value:m))}/></label>)}</div>}
       {error && <p role="status">{error}</p>}
     </div>

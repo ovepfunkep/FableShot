@@ -1,7 +1,5 @@
 import { useState, type ReactNode, type PointerEvent } from 'react';
-import { duelFormats, duelTimeline } from './duel.ts';
-import { linkedScores, stageOutcome, type TournamentStage } from './tournament-stages.ts';
-import type { Series } from './practice.ts';
+import type { duelTimeline } from './duel.ts';
 import './duel-trend.css';
 
 // Each chart supplies its own normalized position-to-index mapping. The first
@@ -25,29 +23,26 @@ export function ScorePlot({label,value,index,count,pick,onPick,children}: {
     }}>{children}</div>;
 }
 
-export function DuelTrend({stage,series}:{stage:TournamentStage;series:readonly Series[]}) {
+export function DuelTrend({rows,sets,first,second}:{
+  rows:ReturnType<typeof duelTimeline>; sets:boolean; first:string; second:string;
+}) {
   const [picked,setPicked]=useState<number>();
-  if(!stage.duel || stage.decision) return null;
-  const own=linkedScores(stage,series);
-  if(stageOutcome(stage,own)?.state==='conflict')return null;
-  const rows=duelTimeline(stage.duel,own);
   const count=rows.length;
   if(count<2 || rows.some(r=>r.gap)) return null;
-  const sets=!!duelFormats[stage.duel.format].target;
   const index=Math.min(picked??count-1,count-1);
   const max=Math.max(1,...rows.flatMap(r=>r.score));
   const x=(i:number)=>(i+.5)*300/count;
   const y=(n:number)=>69-60*n/max;
   const text=(sets?'Сет ':'Серия ')+(index+1)+' · '+rows[index].score.join(':');
   return <div className="duel-trend">
-    <div className="duel-key"><b>{text}</b><span>━ {duelFormats[stage.duel.format].tieArrows===1?'Вы':'Мы'}</span><span>● Соперник</span></div>
+    <div className="duel-key"><b>{text}</b><span>━ {first}</span><span>● {second}</span></div>
     <ScorePlot label={sets?'Счёт по сетам':'Сумма после серии'} value={text} index={index} count={count}
       pick={v=>Math.floor(v*count)} onPick={setPicked}>
       <svg viewBox="0 0 300 94" width="100%" aria-hidden="true">
-        {rows.map((r,i)=><g key={i}>
+        {rows.map((_,i)=><g key={i}>
           <line x1={x(i)} x2={x(i)} y1="4" y2="73" stroke="currentColor" strokeDasharray="3 3" opacity={index===i?.65:.18}/>
           <text x={x(i)} y="90" fill="currentColor" textAnchor="middle" fontSize="15" fontWeight={index===i?780:540}>
-            {sets?r.score.join(':'):i+1}
+            {i+1}
           </text>
         </g>)}
         {[1,0].map(side=><g key={side} color={side?'var(--tournament-gold)':'var(--accent)'}>

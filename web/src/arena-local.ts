@@ -1,5 +1,6 @@
 import { applyArenaEvent, createArena } from './arena.ts';
 import type { Arena, ArenaEvent, Category, OrganizerAction } from './arena.ts';
+import { isLocalDate } from './import-source.ts';
 import { nonblank } from './arena-qualification.ts';
 import { check } from './arena-scoring.ts';
 import { arenaView, checkSubmission, decodeArenaRequest, fingerprint } from './arena-room.ts';
@@ -8,20 +9,21 @@ import type { RoomFrame } from './room-signing.ts';
 
 const prefix = 'app.fableshot.arena.v1.';
 type Binding = Readonly<{ roomId: string; requests: readonly RoomEntrant[] }>;
-export type LocalArena = Readonly<{ name: string; created: number; state: Arena; room?: Binding }>;
+export type LocalArena = Readonly<{ name: string; created: number; date?: string; state: Arena; room?: Binding }>;
 export type LocalAction = OrganizerAction | Pick<Extract<ArenaEvent, { type: 'series' }>, 'type' | 'item'>;
 
 export class ArenaStorageError extends Error {}
 
 // One atomic value per tournament. Keep the reducer checkpoint (including its
 // final snapshot) together with the original commands and their receipts.
-export function encode({ name, created, state, room }: LocalArena) {
-  return JSON.stringify({ schema: room ? 2 : 1, name, created, state, room });
+export function encode({ name, created, state, room, date }: LocalArena) {
+  return JSON.stringify({ schema: room ? 2 : 1, name, created, state, room, date });
 }
 
 function restore(key: string, raw: string): LocalArena {
   const data = JSON.parse(raw) as LocalArena & { schema: number };
-  const { name, created, state, room } = data;
+  const { name, created, state, room, date } = data;
+  if (date !== undefined && !isLocalDate(date)) throw new Error('Invalid tournament date');
   if (room) {
     check(fingerprint(room.roomId) && Array.isArray(room.requests) && room.requests.length <= 256 &&
       room.requests.every(p => fingerprint(p.entryId) && nonblank(p.name) && p.name.length <= 60) &&
@@ -44,7 +46,7 @@ function restore(key: string, raw: string): LocalArena {
     replay = applyArenaEvent(replay, event);
     if (replay.version !== version) throw new Error('Unexpected retry');
   }
-  const restored = Object.freeze({ name, created, state: replay, ...(room && { room }) });
+  const restored = Object.freeze({ name, created, ...(date && { date }), state: replay, ...(room && { room }) });
   // This private format is only written by encode. Compare every derived field,
   // including invalidations, pairings and places, before offering a resume.
   if (encode(restored) !== raw) throw new Error('Invalid Arena checkpoint');
@@ -97,11 +99,27 @@ export function localArenas(storage: Storage = localStorage) {
     return serialized(next.state.config.arenaId, () => write(previous, next));
   }
 
-  function create(name: string, plan: Omit<Category, 'arenaId' | 'categoryId' | 'organizerId'>) {
+  function setDate(previous: LocalArena, date: string) {
+    if (!isLocalDate(date)) throw new ArenaStorageError('Проверь дату турнира.');
+    return commit(previous, Object.freeze({ ...previous, date }));
+  }
+
+  function remove(previous: LocalArena) {
+    const id = previous.state.config.arenaId;
+    return serialized(id, () => {
+      if (storage.getItem(prefix + id) !== encode(previous)) {
+        throw new ArenaStorageError('Турнир изменился. Обнови список перед удалением.');
+      }
+      storage.removeItem(prefix + id);
+    });
+  }
+
+  function create(name: string, plan: Omit<Category, 'arenaId' | 'categoryId' | 'organizerId'>, date?: string) {
+    if (date !== undefined && !isLocalDate(date)) throw new ArenaStorageError('Проверь дату турнира.');
     if (!nonblank(name)) throw new Error('Missing tournament name');
     const state = createArena({ ...plan, arenaId: crypto.randomUUID(), categoryId: crypto.randomUUID(),
       organizerId: crypto.randomUUID() });
-    return commit(null, Object.freeze({ name: name.trim(), created: Date.now(), state }));
+    return commit(null, Object.freeze({ name: name.trim(), created: Date.now(), ...(date && { date }), state }));
   }
 
   function send(previous: LocalArena, action: LocalAction) {
@@ -206,5 +224,5 @@ export function localArenas(storage: Storage = localStorage) {
     const event=restore(prefix+id,raw);
     return serialized(id,()=>write(null,event));
   }
-  return { list, create, send, read, attach, registerMember, advertisement, receive, importEvent };
+  return { list, create, setDate, remove, send, read, attach, registerMember, advertisement, receive, importEvent };
 }

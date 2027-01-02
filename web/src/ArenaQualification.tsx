@@ -14,6 +14,8 @@ export function Registration({ enough, ...controls }: Controls & { enough: boole
   const [guest, setGuest] = useState('');
   const name = roster(state);
   const minimum = state.config.mode === 'qualification' ? 1 : 2;
+  const count=state.participants.filter(p=>!p.exit).length;
+  const duels=state.config.mode==='duels';
   return <>
     <form className="tournament-form arena-form-section" onSubmit={async e => {
       e.preventDefault();
@@ -24,21 +26,23 @@ export function Registration({ enough, ...controls }: Controls & { enough: boole
       <label>Имя участника<input value={guest} onChange={e => setGuest(e.target.value)} required /></label>
       <button className="arena-action" disabled={!guest.trim()}>Добавить участника</button>
     </form>
-    <div className="arena-section-heading"><h2>Готовы · {state.participants.filter(p => !p.exit).length}</h2>
+    <div className="arena-section-heading"><h2>Готовы · {count}</h2>
       {state.participants.some(p=>p.entryId) && <small>Из комнаты · {state.participants.filter(p=>p.entryId && !p.exit).length}</small>}
     </div>
-    {!enough && <small>Для старта нужно минимум {minimum}.</small>}
+    {(!duels || !enough || !!guest.trim()) && <div className="arena-launch-step">
+      <small role="status">{guest.trim()?'Добавь участника или очисти поле имени.':
+        !enough?(duels?'Для посева':'Для старта')+' осталось добавить '+(minimum-count)+(minimum-count===1?' участника.':' участников.'):
+        'Состав готов. После старта регистрация закроется.'}</small>
+      {!duels && <button className="primary" disabled={!enough || !!guest.trim()}
+        onClick={() => send({ type: 'open-qualification' })}>Начать квалификацию</button>}
+    </div>}
+    {duels && enough && <SeedEditor {...controls} key={state.version} pending={!!guest.trim()} />}
     {state.participants.map(p => <div key={p.id} className="arena-row">
       <strong>{name(p.id)}</strong>
       {p.exit ? <small>{exits[p.exit]}</small> : <ExitForm label="Снять" submit={(status, reason) =>
         send({ type: 'exit', participantId: p.id, status, reason })} />}
       {p.entryId && <small>Комната · {p.entryId.slice(0, 12)}</small>}
     </div>)}
-    {state.config.mode === 'duels' ? enough && <SeedEditor {...controls} key={state.version} pending={!!guest.trim()} /> : <>
-      <small>После старта регистрация закроется.</small>
-      <button className="primary" disabled={!enough || !!guest.trim()}
-        onClick={() => send({ type: 'open-qualification' })}>Начать квалификацию</button>
-    </>}
   </>;
 }
 
@@ -165,7 +169,7 @@ export function SeedEditor({ state, send, pending }: Controls & { pending?: bool
   return <section className="arena-stack tournament-form arena-form-section">
     <h2>{method === 'manual' ? 'Ручной посев' : method === 'tie-decision' ? 'Равенство результатов' : 'Посев по квалификации'}</h2>
     {manual && <>
-      <small>{method === 'manual' ? 'Укажи порядок посева. Построение сетки закроет регистрацию.'
+      <small>{method === 'manual' ? 'Построй сетку, чтобы закрыть регистрацию и перейти к запуску дуэлей.'
         : 'Определи порядок внутри каждого общего места и запиши решение.'}</small>
       {order.map((id, i) => <div className="arena-line" key={id}>
         <strong>{i + 1}. {name(id)}{places.has(id) && <small> · {places.get(id)} место</small>}</strong>
@@ -176,7 +180,7 @@ export function SeedEditor({ state, send, pending }: Controls & { pending?: bool
             onClick={() => move(i, j)}>{step < 0 ? '↑' : '↓'}</button>;
         })}
       </div>)}
-      <label>Основание посева<input value={reason} onChange={e => setReason(e.target.value)} /></label>
+      <label>Основание посева<input placeholder="Например, жеребьёвка" value={reason} onChange={e => setReason(e.target.value)} /></label>
     </>}
     <button className="primary" disabled={pending || manual && !reason.trim()} onClick={() => send({ type: 'seed',
       decision: method === 'qualification' ? { method } : { method, order, reason: reason.trim() } })}>Построить сетку</button>

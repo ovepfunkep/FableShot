@@ -25,7 +25,11 @@ for (const width of [320,390]) test('passport starts ordinary training and first
   await page.keyboard.press('Escape');
   await page.getByTestId('nav-history').click();
   await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
-  const card=page.getByTestId('tournament-card').filter({hasText:'Кубок клуба'});
+  const card=page.getByTestId('tournament-card').filter({has:page.getByRole('heading',{name:'Кубок клуба',exact:true})});
+  await expect(page.getByTestId('tournament-card')).toHaveCount(2);
+  await page.getByRole('combobox',{name:'Ближайшие старты'}).selectOption({label:'Кубок клуба · Личный зачёт'});
+  await expect(card.locator('.cup-upcoming')).toHaveCount(1);
+  await expect(card.getByRole('button',{name:'Начать тренировку',exact:true})).toHaveCount(1);
   await card.screenshot({path:info.outputPath('start.png')});
   await card.getByRole('button',{name:'Начать тренировку'}).click();
   await expect(page.getByRole('button',{name:'Турнирный старт'})).toContainText('Кубок клуба');
@@ -71,7 +75,7 @@ test('same local match number in two tournaments keeps notes and profiles indepe
   await page.getByText('Дуэли · 2',{exact:true}).click();
   await expect(page.getByRole('combobox',{name:'Карточка соперника'}).locator('option')).toHaveCount(3);
   const recent=page.locator('section.ts-block').filter({hasText:'Весенние встречи'}).first();
-  await recent.getByText('Соперник и заметка').click();
+  await recent.getByText('Лучник · заметка').click();
   await recent.getByLabel('Заметка о встрече').fill('Первая встреча');
   await recent.getByText('Сохранить заметку').click();
   await expect.poll(async()=> (await readDiary(page)).tournaments?.find(t=>t.id==='event1')?.starts[0].stages?.[0].opponentNote).toBe('Первая встреча');

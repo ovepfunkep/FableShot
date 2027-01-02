@@ -73,7 +73,7 @@ for(const width of [320,390]) test('interactive rival history and explicit podiu
   await qualifications.press('Home');
   await expect(qualifications).toHaveAttribute('aria-valuetext',/−?\-8$/);
   const recent=page.locator('.rival-book .ts-block').filter({has:page.locator('.match-history[open]')});
-  await recent.getByText('Соперник и заметка').click();
+  await recent.getByText(opponent+' · заметка').click();
   await recent.getByLabel('Заметка о встрече').fill('Работа над темпом');
   await recent.getByText('Сохранить заметку').click();
   await expect.poll(async()=> (await readDiary(page)).tournaments?.[0].starts[0].stages?.find(s=>s.id==='m1')?.opponentNote).toBe('Работа над темпом');

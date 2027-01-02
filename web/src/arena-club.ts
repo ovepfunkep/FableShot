@@ -90,6 +90,25 @@ export function createClub(name:string, rules:Rules):Club {
 export function entry(club:Club,p:Athlete) { return club.rules.size === 1 ? p.id : p.team; }
 export function entries(club:Club) { return [...new Set(club.people.map(p => entry(club,p)))]; }
 export function members(club:Club,id:string) { return club.people.filter(p => entry(club,p) === id); }
+// The organizer and the action log must agree on when registration can close.
+export function clubStartIssue(club:Club, individual=false):string {
+  const {size,format}=club.rules;
+  const count=club.people.length, minimum=format==='combined'?2:1;
+  if(club.started)return 'Турнир уже начался.';
+  if(individual && size===1)return 'Личный старт до распределения доступен только для команд.';
+  if(count<minimum*size)return 'До старта осталось добавить '+(minimum*size-count)+' '+(minimum*size-count===1?'участника.':'участников.');
+  if(count%size)return 'Для команд по '+size+' добавь ещё '+(size-count%size)+' или измени состав.';
+  if(individual)return '';
+  const field=entries(club);
+  for(const id of field){
+    if(!label(id))return 'Распредели участников по командам или начни с личной квалификации.';
+    const team=members(club,id);
+    if(team.length!==size)return 'Команда «'+id+'» · '+team.length+' из '+size+'. Проверь состав.';
+    if(team.filter(p=>p.captain).length>1)return 'В команде «'+id+'» оставь одного капитана.';
+  }
+  return field.length<minimum?'Для дуэлей нужны две команды.':'';
+}
+
 const factor=(club:Club,p:Athlete)=>p.coefficient??club.rules.coefficients?.[p.bow]??100;
 export function points(club:Club, person:Athlete, shots:Mark[]) {
   const map = person.override ?? club.rules.maps[person.bow];
@@ -467,10 +486,11 @@ function applyAction(club:Club,action:Action,legacy:boolean):Club {
       const next=action.accept?applyClub(club,{type:'card',card,reason:action.reason}):club;
       return {...next,received:club.received!.map(c=>c===row?{...row,conflict:false}:c)};
     }
-    case 'individualStart':
-      check(!club.started && rules.size>1 && people.length>=rules.size*(rules.format==='combined'?2:1) &&
-        people.length%rules.size===0,'Проверь число участников.');
+    case 'individualStart': {
+      const problem=clubStartIssue(club,true);
+      check(!problem,problem);
       return {...club, started:true,qualification:'cards',people:people.map(p=>({...p,team:'',captain:false}))};
+    }
     case 'lineup': {
       check(rules.size>1 && !club.seeds.length && !club.aggregates?.length &&
         Array.isArray(action.groups) && action.groups.length===people.length,'Составы зафиксированы.');
@@ -549,11 +569,8 @@ function applyAction(club:Club,action:Action,legacy:boolean):Club {
       return {...club,people:[...roster,structuredClone(p)]};
     }
     case 'start': {
-      const field = entries(club);
-      check(!club.started && field.length >= (rules.format === 'combined' ? 2 : 1) && field.every(id => {
-        const team = members(club,id);
-        return label(id) && team.length === rules.size && team.filter(p => p.captain).length <= 1;
-      }), 'Проверь число участников в каждой команде и назначь не более одного капитана.');
+      const problem=clubStartIssue(club);
+      check(!problem,problem);
       return {...club,started:true};
     }
     case 'card': {

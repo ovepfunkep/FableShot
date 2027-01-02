@@ -86,7 +86,7 @@ export function DuelKeypad({stage,index,save,close,busy,problem}:{
   }
   function submit(them?:string,outcome?:Outcome){
     const commit=()=>save({...row,them,outcome});
-    if((row.them||row.outcome)&&!them&&!outcome)ask({title:'Снять результат соперника?',action:'Снять',accept:commit});
+    if((row.them||row.outcome)&&!them&&!outcome)ask({title:'Снять результат'+(stage.opponent.trim()?' · '+stage.opponent.trim():' соперника')+'?',action:'Снять',accept:commit});
     else commit();
   }
   return <BottomSheet title={(rules.target?'Сет ':'Серия ')+(index+1)+' · '+(stage.opponent.trim()||'Соперник')} startAtTop

@@ -19,6 +19,7 @@ export type TournamentStart = {
   result: string; place: number | null; participants: number | null; sessionIds: string[];
 };
 export type Tournament = {
+  host?: { key:string; athlete:string; start:string; autoResult?:string; autoPlace?:number; autoDuels?:string };
   book?: TournamentBook;
   id: string; title: string; from: string; to: string | null; venue: string;
   protocol: string; note: string; starts: TournamentStart[];
@@ -120,14 +121,19 @@ export function isTournament(value: unknown): value is Tournament {
         !Array.isArray(start.sessionIds) || !Array.from(start.sessionIds).every(id) || !validStages(start)) return false;
     startIds.add(start.id);
   }
-  return true;
+  const host=item.host;
+  return host===undefined || !!host && id(host.key) && id(host.athlete) && startIds.has(host.start)
+    && (host.autoDuels===undefined || text(host.autoDuels,64000))
+    && (host.autoResult===undefined || text(host.autoResult,240)) && (host.autoPlace===undefined || place(host.autoPlace));
 }
 
 export function isTournamentList(value: unknown, sessions: ReadonlySet<string>): value is Tournament[] {
   if (!Array.isArray(value) || value.length > 10_000) return false;
-  const ids = new Set<string>(), linked = new Set<string>();
+  const ids = new Set<string>(), linked = new Set<string>(), hosts = new Set<string>();
   for (const tournament of value) {
     if (!isTournament(tournament) || ids.has(tournament.id)) return false;
+    if(tournament.host && hosts.has(tournament.host.key))return false;
+    if(tournament.host)hosts.add(tournament.host.key);
     ids.add(tournament.id);
     for (const start of tournament.starts) for (const session of start.sessionIds) {
       if (linked.has(session) || !sessions.has(session)) return false;

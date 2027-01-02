@@ -29,8 +29,7 @@ for(const width of [320,390])test('organizer checks a changed arrow and navigate
   await expect(arena.getByLabel('Код приглашения')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(arena).toBeHidden();
-  await page.getByText('Провести турнир',{exact:true}).click();
-  await arena.getByText('Кубок клуба',{exact:true}).click();
+  await page.getByText('Кубок клуба',{exact:true}).click();
   const dispute=arena.getByRole('button',{name:/Сверить 26 и 27/});
   await expect(dispute).toBeVisible();
   await page.screenshot({path:info.outputPath('hub-'+width+'.png')});

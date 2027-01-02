@@ -357,11 +357,11 @@ function Assignments({club,send}:{club:Club;send:Dispatch}) {
       <button className="arena-action">Сохранить расстановку</button>
     </form>)}</details>;
 }
-export function ClubTournament({event,send,target,attached}:{event:LocalClub;send:Dispatch;
+export function ClubTournament({event,send,target,attached,linkedSelf}:{event:LocalClub;send:Dispatch;linkedSelf?:string;
   target?:{training:string;first:number;open:()=>void};attached?:{self:string;back:()=>void}}) {
   const club = event.state;
   const [editing,setEditing] = useState(false);
-  const [self,setSelf]=useState(attached?.self??'');
+  const [self,setSelf]=useState(attached?.self??linkedSelf??'');
   const [first,chooseFirst]=useState(target?.first??1);
   const own=club.people.find(p=>p.id===self);
   const stage=!club.seeds.length?'Q':own?matches(club).find(m=>!m.winner && m.players.every(Boolean) && m.players.includes(entry(club,own)))?.id:undefined;
@@ -371,7 +371,7 @@ export function ClubTournament({event,send,target,attached}:{event:LocalClub;sen
   const mine=club.started && !club.finished && personal ? self : '';
   const table = club.finished && club.rules.format === 'qualification' ? standings(club) : [];
   return <PersonalView.Provider value={mine}>
-    {club.started && !club.finished && <details className="arena-advanced"><summary>{self ? 'Я · '+club.people.find(p=>p.id===self)?.name : 'Участвую в турнире'}</summary>
+    {!linkedSelf && club.started && !club.finished && <details className="arena-advanced"><summary>{self ? 'Я · '+club.people.find(p=>p.id===self)?.name : 'Ввод за одного участника'}</summary>
       <label>Моя карточка<select value={self} onChange={e=>{setSelf(e.target.value); setPersonal(!!e.target.value);}}>
         <option value="">Только организатор</option>
         {club.people.map(p=><option key={p.id} value={p.id}>{p.name} · {p.team}</option>)}
@@ -386,7 +386,7 @@ export function ClubTournament({event,send,target,attached}:{event:LocalClub;sen
     </details>}
     {self && target && !attached && bound?.device==='target' && bound.training===target.training && <button onClick={target.open}>Вернуться на мишень</button>}
     <div className="arena-event-stage"><span className="arena-stage-label">{club.finished ? 'Завершён' : club.seeds.length && club.rules.format === 'combined' ? 'Дуэли' : club.started ? 'Квалификация' : 'Регистрация'}</span><small>{club.rules.size === 1 ? 'Личный зачёт' : 'Команды · '+club.rules.size}</small></div>
-    <details className={'arena-advanced'+(club.started?' arena-operations':'')}><summary>Условия турнира</summary>
+    <details className={'arena-advanced'+(club.started?' arena-operations':'')}><summary>Условия турнира{event.log.date && ' · '+event.log.date.split('-').reverse().join('.')}</summary>
       <p>{club.rules.size === 1 ? 'Индивидуально' : 'В команде '+club.rules.size+' участника'} · разминка {club.rules.warmups} сер.</p>
       <p>Квалификация · {club.rules.ends} сер. × {club.rules.arrows} стр. на участника · {club.rules.seconds} с</p>
       {club.rules.format === 'combined' && <p>Дуэли · {club.rules.duelEnds} сер. × {club.rules.duelArrows} стр. на участника · {club.rules.duelSeconds} с ·
@@ -395,14 +395,12 @@ export function ClubTournament({event,send,target,attached}:{event:LocalClub;sen
       {!club.started && editing && <ClubSetup current={club} create={async (_,rules) => { if (await send({type:'rules',rules})) setEditing(false); }}/>}
     </details>
     {!club.started ? <>
-      <ClubRoster club={club} send={send}/>
+      <ClubRoster club={club} send={send} editingRules={editing}/>
       {club.rules.warmups > 0 && <ArenaClubTimer key={club.rules.seconds+'-'+club.rules.warmups} phase="Разминка без записи" ends={club.rules.warmups} seconds={club.rules.seconds}/>}
       {club.rules.format==='combined' && club.rules.scoring==='sets' && <label className="arena-check"><input type="checkbox" checked={!!club.rules.earlyWin}
         onChange={e=>void send({type:'rules',rules:{...club.rules,earlyWin:e.target.checked}})}/>Досрочная победа при {club.rules.duelEnds+1} очках</label>}
       {club.rules.format==='combined' && <label className="arena-check"><input type="checkbox" checked={!!club.rules.bronze}
         onChange={e=>void send({type:'rules',rules:{...club.rules,bronze:e.target.checked}})}/>Матч за бронзу</label>}
-      {club.rules.size>1 && <button onClick={()=>void send({type:'individualStart'})}>Личная квалификация до формирования команд</button>}
-      <button className="primary" onClick={() => void send({type:'start'})}>Закрыть состав и начать квалификацию</button>
     </> : <>{!club.finished && <Assignments club={club} send={send}/>}{(club.qualification ?? "cards")==="cards" && <Teams club={club} send={send}/>}<Qualification club={club} send={send}/>
       {club.rules.format === 'combined' && !!club.seeds.length && <Duels club={club} send={send} self={self}/>}
       {club.finished ? <h2>Итоги зафиксированы</h2> : !!club.seeds.length && (club.rules.format === 'qualification' || finalPlaces(club).length>0) &&

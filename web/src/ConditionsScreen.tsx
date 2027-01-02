@@ -74,6 +74,8 @@ function readPresets() {
   catch (error) { return { presets: [] as TrainingPreset[], error: error instanceof Error ? error.message : 'Не удалось прочитать избранное.' }; }
 }
 
+import { hostedPlan } from './hosted-tournament.ts';
+
 export function ConditionsScreen({ initialGoal,category,allowGoal, initial, rule, editableRule, initialNumbering, onApply, onBack, onTechnique, techniqueTitle, tournaments, tournamentSetup,
   correction, onFuture, onCorrection, trainingTitles, initialDisplay, onDisplaySave }: {
   initialGoal?:Goal; allowGoal?:boolean; category?:RankCategory|null;
@@ -92,9 +94,11 @@ export function ConditionsScreen({ initialGoal,category,allowGoal, initial, rule
   onFuture?: () => void;
   onCorrection?: (source: Practice, next: Practice) => Promise<boolean>;
 }) {
-  const [distance, setDistance] = useState(String(initial.distanceMeters));
-  const [diameter, setDiameter] = useState(String(initial.targetDiameterMm / 10));
-  const [profileId, setProfileId] = useState(initial.targetProfileId);
+  const [plan]=useState(()=>hostedPlan(tournaments?.find(t=>t.id===tournamentSetup?.tournamentId),tournamentSetup?.startId));
+  const spec=plan?.conditions??initial;
+  const [distance, setDistance] = useState(String(spec.distanceMeters));
+  const [diameter, setDiameter] = useState(String(spec.targetDiameterMm / 10));
+  const [profileId, setProfileId] = useState(spec.targetProfileId);
   const [equipment, setEquipment] = useState(initial.equipment);
   const [numberedArrows, setNumberedArrows] = useState(initialNumbering);
   const [uiSettings, setUiSettings] = useState(initialDisplay.uiSettings ?? DEFAULT_PRACTICE_UI);
@@ -123,7 +127,7 @@ export function ConditionsScreen({ initialGoal,category,allowGoal, initial, rule
   const [goal,setGoal]=useState(initialGoal);
   const [goalOpen,openGoal]=useState(false);
   const [roundUnit, setRoundUnit] = useState(tournamentSetup ? 'arrows' as const : rule.unit);
-  const [roundLimit, setRoundLimit] = useState(String(tournamentSetup ? 30 : rule.limit ?? 30));
+  const [roundLimit, setRoundLimit] = useState(String(tournamentSetup ? plan?.limit??30 : rule.limit ?? 30));
   const [sheet, setSheet] = useState<'target' | 'equipment' | 'round' | 'presets' | 'preset' | 'guide' | null>(null);
   const [editEquipment, setEditEquipment] = useState(false);
   const [presetState, setPresetState] = useState(readPresets);
@@ -310,9 +314,16 @@ export function ConditionsScreen({ initialGoal,category,allowGoal, initial, rule
             <ChoicePicker label="Турнирный старт" value={tournamentKey} onChange={key => {
               setTournamentKey(key);
               if (!editableRule) return;
-              if (key && !tournamentKey) {
-                regularRound.current={unit:roundUnit,limit:roundLimit};
-                setRoundUnit('arrows'); setRoundLimit('30');
+              if (key) {
+                if(!tournamentKey)regularRound.current={unit:roundUnit,limit:roundLimit};
+                const choice=tournamentOptions.find(t=>t.key===key)?.choice;
+                const target=hostedPlan(tournaments?.find(t=>t.id===choice?.tournamentId),choice?.startId);
+                if(target?.conditions){
+                  setDistance(String(target.conditions.distanceMeters));
+                  setDiameter(String(target.conditions.targetDiameterMm/10));
+                  setProfileId(target.conditions.targetProfileId);
+                }
+                setRoundUnit('arrows'); setRoundLimit(String(target?.limit??30));
               } else if (!key && tournamentKey) {
                 setRoundUnit(regularRound.current.unit); setRoundLimit(regularRound.current.limit);
               }

@@ -56,6 +56,7 @@ for (const width of [320, 390]) test(`two duels share the original practice at $
   await page.getByTestId('nav-history').click();
   await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
   await page.getByRole('button', { name: 'Добавить турнир' }).click();
+  await page.getByRole('button',{name:'Участвую',exact:true}).click();
   const editor = page.getByTestId('tournament-editor');
   await editor.getByLabel('Название', { exact: true }).fill('Кубок клуба');
   await editor.getByText('Связанные тренировки', { exact: true }).click();
@@ -81,11 +82,11 @@ for (const width of [320, 390]) test(`two duels share the original practice at $
   await first.getByLabel('Формат матча').selectOption('sets');
   await first.getByLabel('Результат').fill('6:5');
   for (const [i, points] of ['25', '28', '9 9 8', '29', '27'].entries())
-    await first.getByLabel(`Очки соперника ${i+1}`).fill(points);
+    await first.getByLabel(`Андрей · очки ${i+1}`).fill(points);
   await expect(first.getByRole('status')).toContainText('Нужна перестрелка');
   await first.getByRole('button', {name:'+ Перестрелка'}).click();
   await first.getByLabel('Наши очки', { exact:true }).fill('10');
-  await first.getByLabel('Их очки').fill('9');
+  await first.getByLabel('Андрей · очки',{exact:true}).fill('9');
   await expect(first.getByRole('status')).toContainText('Победа в перестрелке');
   const second = editor.getByTestId('stage-editor').nth(1);
   await second.getByText('Расчёт матча').click();
@@ -105,11 +106,16 @@ for (const width of [320, 390]) test(`two duels share the original practice at $
   await expect(card).toContainText('Четвертьфинал · Павел');
   await card.getByText('Четвертьфинал · Павел', { exact: true }).click();
   await expect(card.locator('details[open] .ts-score')).toContainText('Поражение');
-  await expect(card.locator('details[open] .ts-history .ts-line')).toHaveCount(5);
+  await expect(card.locator('details[open] .ts-history .duel-table tbody tr:not(.duel-note)')).toHaveCount(5);
   await card.screenshot({path: info.outputPath('score.png')});
   await card.getByText('Четвертьфинал · Павел', { exact: true }).click();
   await card.getByText('Дуэль · Андрей', { exact: true }).click();
   await expect(card.getByText('Победа в перестрелке')).toBeVisible();
+  const match=card.locator('.ts-reports details[open]');
+  await expect(match.locator('.cup-dots i')).toHaveCount(5);
+  await expect(match.locator('.cup-dots i').nth(2)).toHaveAttribute('data-outcome','win');
+  await expect(match.locator('.duel-ties .report-hit')).toHaveText(['10','9']);
+  await expect(match.locator('.ts-line')).toHaveCount(0);
   await expect(card).toContainText('135/150 · 15 стр.');
   await card.getByText('Сводка дуэлей').click();
   await card.getByLabel(/Андрей/).check();

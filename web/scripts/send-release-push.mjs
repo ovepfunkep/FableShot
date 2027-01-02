@@ -20,6 +20,7 @@ const releaseTitleByCode = new Map([
   ['97', 'А я хотел сегодня на корпоратив 😡'],
   ['98', 'С Новым 2027 годом!!!'],
   ['99', 'Доступно обновление!'],
+  ['100', 'Заходит как-то Русский, Немец и Американец в бар..'],
 ]);
 const defaultReleaseBody = 'Доступно обновление!';
 const releaseBodyByCode = new Map([
@@ -33,6 +34,7 @@ const releaseBodyByCode = new Map([
   ['97', 'Ладно. Тогда тестируем турниры. FableShot обновлён.'],
   ['98', 'FableShot продолжает развиваться для вас ❤️'],
   ['99', 'Простите, что так часто 😅'],
+  ['100', 'Это чтобы вы не выключали уведомления. FableShot обновлён'],
 ]);
 
 export function releasePushMessage(release, { tag, code, commit, releaseId }) {

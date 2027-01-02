@@ -26,7 +26,7 @@ export function advertisedArena(snapshot: unknown, roomId: string): ArenaScope {
   const scope = value?.arena;
   check(value?.[ARENA_CAPABILITY] === true && scope && scope.roomId === roomId &&
     fingerprint(roomId) && nonblank(scope.arenaId) && nonblank(scope.categoryId),
-    'Комната не поддерживает обмен Arena или турнир не открыт.');
+    'Комната не поддерживает обмен результатами или турнир не открыт.');
   return { roomId, arenaId: scope.arenaId, categoryId: scope.categoryId };
 }
 

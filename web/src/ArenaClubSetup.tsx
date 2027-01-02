@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
-import { bows, compoundExample, defaultRules, identity, marks, previewRoster } from './arena-club.ts';
+import { clubStartIssue, bows, compoundExample, defaultRules, identity, marks, previewRoster } from './arena-club.ts';
 import type { Action, Athlete, Club, Mapping, Rules } from './arena-club.ts';
 import { bowCategoryName } from './equipment.ts';
 import { scoreColor } from './score-appearance.ts';
+import { useConfirmation } from './BottomSheet.tsx';
 import { Icon } from './TrainingChrome.tsx';
 export type Dispatch = (action:Action)=>Promise<boolean>;
 
@@ -87,12 +88,24 @@ export function AutoPreview({club,part,send}:{club:Club;part:'teams'|'shields';s
   </section>;
 }
 
-export function ClubRoster({club,send}:{club:Club;send:Dispatch}) {
+export function ClubRoster({club,send,editingRules}:{club:Club;send:Dispatch;editingRules:boolean}) {
+  const {ask,confirmation}=useConfirmation();
   const [p,set] = useState(blank);
   const form = useRef<HTMLFormElement>(null);
   const [teams,setTeams] = useState(club.rules.size > 1 && club.people.some(person => !person.team));
   const [shields,setShields] = useState(false);
   const editing = club.people.some(m => m.id === p.id);
+  const pending=editingRules?'Заверши настройку правил.':editing?'Сохрани участника или отмени правку.':
+    p.name.trim()?'Добавь участника или очисти поле имени.':'';
+  const issue=pending || clubStartIssue(club);
+  const individualIssue=pending || clubStartIssue(club,true);
+  function individualStart(){
+    const start=()=>void send({type:'individualStart'});
+    if(club.people.some(p=>p.team || p.captain))ask({title:'Начать без команд?',
+      detail:'Текущие составы и капитаны будут сброшены. После квалификации можно собрать команды заново.',
+      action:'Начать без команд',accept:start});
+    else start();
+  }
   const pendingTeam = teams && club.rules.size > 1 && !editing;
   const autoShield = shields && !editing;
   function assignment(label:string,auto:boolean,change:(value:boolean)=>void) {
@@ -107,6 +120,12 @@ export function ClubRoster({club,send}:{club:Club;send:Dispatch}) {
     {club.rules.size>1 && <span><small>В командах</small><b>{teamsReady.length}</b></span>}
     <span><small>Со щитом</small><b>{assigned.length}</b></span>
   </div>
+    {confirmation}
+    <div className="arena-launch-step">
+      <small role="status">{issue || 'Состав готов. После старта регистрация закроется.'}</small>
+      <button className="primary" disabled={!!issue} onClick={()=>void send({type:'start'})}>Начать квалификацию</button>
+      {club.rules.size>1 && !individualIssue && <button type="button" className="text-action" onClick={individualStart}>Личная квалификация до формирования команд</button>}
+    </div>
     {!editing && <div className="arena-form-fields arena-form-section">
       {club.rules.size > 1 && assignment('Составы команд',teams,setTeams)}
       {assignment('Расстановка по щитам',shields,setShields)}

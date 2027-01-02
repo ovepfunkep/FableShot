@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useConfirmation } from './BottomSheet.tsx';
 import type { DiaryEntry } from './persistence.ts';
 import { summarize } from './target.ts';
-import { stageNames, stageSeries, stageParts, stageView, type TournamentStage } from './tournament-stages.ts';
+import { duelTimeline } from './duel.ts';
+import { linkedScores, stageNames, stageSeries, stageParts, stageView, type TournamentStage } from './tournament-stages.ts';
 import { Icon } from './TrainingChrome.tsx';
 import { formatAverage } from './preferences.ts';
 import { DuelHistory, DuelSheet, DuelScoreLine, stageScore } from './DuelSheet.tsx';
@@ -215,7 +216,11 @@ export function StageReports({ stages, sessions }: { stages: TournamentStage[]; 
     const ids = new Set(stage.seriesIds);
     const match = stageScore(stage, series);
     const summary = match?.state === 'conflict' ? 'Сверить' : stage.result || (match?.state === 'complete' ? match.score.join(':') : '');
-    return { stage, series, summary, shots: series.flatMap(s => s.shots), missing: ids.size !== series.length };
+    const duel=stage.duel;
+    const timeline=duel && match?.state!=='conflict' ? duelTimeline(duel,linkedScores(stage,series)) : [];
+    const inTable=duel && !stage.teamMatch && (duel.format==='sets'||duel.format==='total') &&
+      timeline.length===series.length && !duel.ends.some(r=>r.us) && series.every(s=>s.shots.length===3);
+    return { stage, series, timeline, inTable, summary, shots: series.flatMap(s => s.shots), missing: ids.size !== series.length };
   });
   const duels = rows.filter(row => row.stage.kind === 'duel');
   const chosen = duels.filter(row => selected.includes(row.stage.id));
@@ -225,14 +230,13 @@ export function StageReports({ stages, sessions }: { stages: TournamentStage[]; 
       `${score.points}/${score.maximum} · ${shots.length} стр. · ср. ${formatAverage(score.average, preferences.averageHundredths)}`;
   };
   return <div className="ts-reports">
-    {rows.map(({ stage, series, shots, missing, summary }) => <details key={stage.id}>
+    {rows.map(({ stage, series, shots, missing, summary, timeline, inTable }) => <details key={stage.id}>
       <summary className="cup-stage-row"><span>{title(stage)}</span>
         <b>{summary || (shots.length ? summarize(shots).points + ' очк.' : '—')}
-          {stage.duel&&<span className="cup-dots">{stage.duel.ends.map((end,i)=>{
-            const own=end.us || (series[i]?String(summarize(series[i].shots).points):'');
-            const result=end.outcome || (own&&end.them?(+own>+end.them?'win':+own<+end.them?'loss':'draw'):null);
-            return result&&<i key={i} data-outcome={result} aria-label={result==='win'?'Выиграна':result==='loss'?'Проиграна':'Поровну'}/>;
-          })}</span>}
+          {!!timeline.length && <span className="cup-dots">
+            {timeline.map(({outcome},i)=>outcome &&
+              <i key={i} data-outcome={outcome} aria-label={outcome==='win'?'Выиграна':outcome==='loss'?'Проиграна':'Поровну'}/>)}
+          </span>}
         </b></summary>
       {summary === 'Сверить' && stage.result && <p>По протоколу · {stage.result}</p>}
       <DuelScoreLine stage={stage} series={series} />
@@ -244,7 +248,7 @@ export function StageReports({ stages, sessions }: { stages: TournamentStage[]; 
       {missing && <p>Часть серий недоступна</p>}
       {shots.length ? <><strong>{stats(shots)}</strong>
         {stage.kind==='qualification'&&!missing&&<QualificationBars series={series}/>}
-        {series.map((s, n) => <div key={s.id} className="ts-line"><span>{n + 1}</span><span>{s.shots.map(shot => shot.code).join(' · ')}</span><b>{summarize(s.shots).points}</b></div>)}
+        {!inTable && series.map((s, n) => <div key={s.id} className="ts-line"><span>{n + 1}</span><span>{s.shots.map(shot => shot.code).join(' · ')}</span><b>{summarize(s.shots).points}</b></div>)}
       </> : <p>Нет записанных стрел</p>}
     </details>)}
     {duels.length > 1 && <details><summary>Сводка дуэлей</summary>

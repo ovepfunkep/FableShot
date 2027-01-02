@@ -64,7 +64,7 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
     for(let n=1;n<=3;n++) {
       for(let shot=0;shot<3;shot++) await page.getByTestId('target').click();
       await duel.click();
-      const their=field(page,'Соперник · серия '+n);
+      const their=field(page,'Ирина · серия '+n);
       if(n===1) {
         await their.fill('39');
         await expect(page.getByRole('alert')).toContainText('до 30');
@@ -112,6 +112,7 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
     await expect(page.getByTestId('tournament-card')).toHaveCount(0);
     await page.getByText('Импорт паспорта',{exact:true}).click();
     await button(page,'Добавить турнир').click();
+    await page.getByRole('button',{name:'Участвую',exact:true}).click();
     await field(page,'Название').fill('Зимний старт');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog',{name:'Закрыть турнир без сохранения?'})).toBeVisible();
@@ -121,6 +122,15 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
     await button(page,'Сохранить турнир').click();
     const card=page.getByTestId('tournament-card');
     await expect(card).toContainText('Планирую');
+    await button(page,'Редактировать Зимний старт').click();
+    await field(page,'Начало').fill('2099-01-03');
+    await field(page,'Конец').fill('2099-01-04');
+    await button(page,'Сохранить турнир').click();
+    await expect.poll(async()=>(await readDiary(page)).tournaments?.[0]).toMatchObject({from:'2099-01-03',to:'2099-01-04'});
+    await button(page,'Редактировать Зимний старт').click();
+    await expect(field(page,'Начало')).toHaveValue('2099-01-03');
+    await expect(field(page,'Конец')).toHaveValue('2099-01-04');
+    await page.keyboard.press('Escape');
     await expect(button(page,'Завершить турнир')).toHaveCount(0);
     await button(page,'Начать тренировку').click();
     await expect(button(page,'Турнирный старт')).toContainText('Зимний старт');
@@ -151,6 +161,7 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
   test('explicit status, destructive changes and leaving a clean form',async({page})=>{
     await tournaments(page);
     await button(page,'Добавить турнир').click();
+    await page.getByRole('button',{name:'Участвую',exact:true}).click();
     await field(page,'Название').fill('Вечерний старт');
     await field(page,'Итог по протоколу').fill('522');
     await expect(button(page,'Статус')).toContainText('Участвовал');
@@ -180,6 +191,7 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
     if(official) {
       await tournaments(page);
       await button(page,'Добавить турнир').click();
+      await page.getByRole('button',{name:'Участвую',exact:true}).click();
       await field(page,'Название').fill('Личный кубок');
       await button(page,'Сохранить турнир').click();
       await button(page,'Начать тренировку').click();
@@ -194,7 +206,7 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
     for(let n=1;n<=5;n++){
       for(let i=0;i<3;i++)await page.getByTestId('target').click();
       await duel.click();
-      await field(page,'Соперник · серия '+n).fill('30');
+      await field(page,'Гость · серия '+n).fill('30');
       if(n===5) await expect(button(page,'+ Перестрелка')).toBeVisible();
       await button(page,'Сохранить').click();
       if(n===5){
@@ -210,7 +222,7 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
     await tie.getByTestId('target').click();
     await expect(tie.getByLabel('Вы',{exact:true})).toHaveValue('10');
     await tie.getByLabel('Гость',{exact:true}).fill('10');
-    await expect(tie.getByText('Чья стрела ближе?')).toBeVisible();
+    await expect(tie.getByText('Кто ближе к центру?')).toBeVisible();
     await page.screenshot({path:info.outputPath('quick-tie.png')});
     await page.keyboard.press('Escape');
     await duel.click();
@@ -218,10 +230,10 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
     await field(page,'Наши очки').fill('19');
     await expect(button(page,'Сохранить')).toBeDisabled();
     await field(page,'Наши очки').fill('10');
-    await field(page,'Их очки').fill('9');
+    await field(page,'Гость · очки').fill('9');
     await button(page,'Убрать попытку').click();
     await button(page,'Отмена').click();
-    await expect(field(page,'Их очки')).toHaveValue('9');
+    await expect(field(page,'Гость · очки')).toHaveValue('9');
     await expect(field(page,'Итог')).toHaveValue('');
     await expect(field(page,'Итог')).toHaveAttribute('placeholder','По протоколу');
     await expect(button(page,'Сохранить')).toBeInViewport({ratio:0.95});
@@ -276,8 +288,8 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
 
   test('switch organizer formats, keep separate settings and cancel leaving',async({page},info)=>{
     await tournaments(page);
-    await page.getByText('Провести турнир',{exact:true}).click();
-    await button(page,'Новый турнир').click();
+    await button(page,'Добавить турнир').click();
+    await button(page,'Организую').click();
     const name=field(page,'Название турнира');
     await name.fill('Кубок клуба');
     await button(page,'Убрать раунд 2').click();
@@ -295,7 +307,8 @@ for(const width of [320,390]) test.describe('competition journeys '+width,()=>{
     await expect(name).toHaveValue('Кубок клуба');
     await page.getByTestId('arena-screen').getByRole('button',{name:'Назад'}).click();
     await button(page,'Выйти').click();
-    await button(page,'Новый турнир').click();
+    await button(page,'Добавить турнир').click();
+    await button(page,'Организую').click();
     await expect(name).toHaveValue('');
   });
 });
@@ -311,6 +324,7 @@ for(const width of [320,390]) test('offline PDF scan and team table '+width,asyn
   await page.goto('./');
   await tournaments(page);
   await button(page,'Добавить турнир').click();
+  await page.getByRole('button',{name:'Участвую',exact:true}).click();
   await field(page,'Название').fill('Командный кубок');
   await page.getByText('Программа и сетка',{exact:true}).click();
   await field(page,'Программа или сетка').setInputFiles({name:'table.pdf',mimeType:'application/pdf',buffer:Buffer.from(await doc.save())});

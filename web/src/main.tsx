@@ -37,6 +37,7 @@ import type { JournalTab } from './JournalShell.tsx';
 import { defaultProgressView, JournalHistory, JournalProgress } from './JournalTabs.tsx';
 import {ArenaScreen} from './ArenaScreen.tsx';
 import {clubLibrary} from './arena-club-local.ts';
+import { currentEvent, publishEnds } from './hosted-tournament.ts';
 import { TournamentsScreen } from './TournamentsScreen.tsx';
 import { stagesForEntry } from './tournament-stages.ts';
 import { finishTournament, linkTournamentSession, reviseTournamentDuel, saveTournament, unlinkTournamentSession } from './tournaments.ts';
@@ -591,6 +592,17 @@ function App() {
   }
   const tournaments = state.diary?.tournaments ?? [];
   const entry = entries.find(item => item.id === sessionId);
+  // Wait for the diary write. The organizer's storage checks revisions again under its own lock.
+  const publishing=useRef(Promise.resolve());
+  useEffect(()=>{
+    if(page!=='training' || !entry || liveClub?.training===entry.id)return;
+    const item=tournaments.find(t=>t.host && t.starts.some(s=>s.id===t.host?.start && s.sessionIds.includes(entry.id)));
+    if(!item?.host)return;
+    const key=item.host.key;
+    publishing.current=publishing.current.then(async()=>{
+      await publishEnds(currentEvent(key),item,entries);
+    }).catch(()=>{ /* The tournament card retries and reports storage errors on return. */ });
+  },[entry,page,liveClub?.training]);
   const fatigue = useFatigueSession(entry?.id ?? null);
   const fatigueEnabled = preferencesReadable && fatigueWarningsEnabled(preferences);
   const roomJournal = state.diary?.groupSeries?.find(item => item.trainingId === sessionId);
@@ -1428,7 +1440,7 @@ function App() {
     {tab === 'home' && <AndroidUpdateCard updates={androidUpdates} />}
     {tab === 'home' && importReceipt && <MyTargetsImportReceipt result={importReceipt} onClose={() => setImportReceipt(null)}
       onHistory={() => { setImportReceipt(null); setTab('history'); }} />}
-    {tab === 'home' && state.diary && <JournalHome onTarget={ongoing?openClubTarget:undefined} onHosted={host=>writeDiary(d=>grantHost(d,new Date().toISOString(),host))} roomEntries={entries} active={!!ongoing || !!paused} paused={!ongoing && !!paused} recent={recent}
+    {tab === 'home' && state.diary && <JournalHome onTournaments={()=>{setTournamentPassportId(null);setTournamentsBack('journal');setPage('tournaments');}} active={!!ongoing || !!paused} paused={!ongoing && !!paused} recent={recent}
       tournaments={tournaments} activeId={ongoing?.id ?? paused?.id}
       onTournament={({ item, days, starts, canContinue }) => {
         if (days > 0) { setTournamentPassportId(item.id); setTournamentsBack('journal'); setPage('tournaments'); return; }

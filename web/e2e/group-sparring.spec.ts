@@ -46,6 +46,9 @@ for(const width of [320,390]) test('shared triples, missing third opponent, relo
   await page.screenshot({path:info.outputPath('pairs.png')});
   await button('Все пары').click();
   await expect(card.locator('details')).toHaveCount(6);
+  const pair=card.locator('details').filter({hasText:'Артём · Анна'});
+  await pair.locator('summary').click();
+  await expect(pair.getByRole('columnheader')).toHaveText(['Сет','Артём','Анна','Счёт']);
   await page.keyboard.press('Escape');
   series.push({entryId:participants[2].entryId,ordinal:1,result:{arrows:3,points:26,bowCategory:null}});
   await page.reload();

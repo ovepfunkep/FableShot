@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bracket, qualification } from '../src/arena.ts';
 import type { Arena, Category } from '../src/arena.ts';
-import { localArenas, ArenaStorageError } from '../src/arena-local.ts';
+import { arenaArchive, unpackArena } from '../src/arena-archive.ts';
+import { encode, localArenas, ArenaStorageError } from '../src/arena-local.ts';
 import type { LocalArena } from '../src/arena-local.ts';
 import { duelInput, firstOpenSeries, pairing, seedingPlan, seriesAt, undoArrow } from '../src/arena-organizer.ts';
 import type { Arrow, DuelCard } from '../src/arena-scoring.ts';
@@ -149,4 +150,24 @@ test('simultaneous organizer saves from one revision accept exactly one command'
   assert.equal(accepted.length, 1);
   assert.equal(reload(accepted[0].value).state.participants.length, 2);
   assert.ok(results.some(r => r.status === 'rejected' && r.reason instanceof ArenaStorageError));
+});
+
+test('organizer date and deletion preserve old records, lock out stale writes and survive a ZIP round trip',async()=>{
+  const legacy=await guests(plan,['first','second']);
+  assert.ok(!encode(legacy).includes('"date":'));
+  const started=await store.send(legacy,{type:'open-qualification'});
+  const scored=await store.send(started,{type:'series',item:{...firstOpenSeries(started.state,'first'),arrows:[9,10]}});
+  await assert.rejects(store.remove(legacy),ArenaStorageError);
+  await assert.rejects(store.setDate(legacy,'2027-01-02'),ArenaStorageError);
+  assert.throws(()=>store.setDate(scored,'2027-02-29'),ArenaStorageError);
+  const updated=reload(await store.setDate(scored,'2028-02-29'));
+  assert.equal(updated.created,legacy.created);
+  assert.equal(updated.date,'2028-02-29');
+  assert.deepEqual(updated.state,scored.state);
+  const copy=arenaArchive('standard',encode(updated));
+  await assert.rejects(store.remove(scored),ArenaStorageError);
+  await store.remove(updated);
+  await assert.rejects(store.setDate(updated,'2027-10-10'),ArenaStorageError);
+  assert.throws(()=>store.read(updated.state.config.arenaId));
+  assert.deepEqual(await store.importEvent(unpackArena(copy).raw),updated);
 });

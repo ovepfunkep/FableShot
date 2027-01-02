@@ -118,3 +118,22 @@
   .cup-tabs button {font-size:12px;padding-inline:4px}
   .cup-row,.cup-data button.cup-row {gap:5px}
 }
+
+.cup-connect {display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px}
+.cup-connect svg,.cup-roles svg {width:21px;height:21px;flex:none}
+.cup-roles {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.cup-roles button {display:flex;align-items:center;gap:12px;padding:14px;min-height:54px;border:1px solid var(--edge);
+  background:var(--surface);color:var(--ink);border-radius:16px;text-align:start;font:inherit;font-weight:650}
+.cup-roles svg:first-child {color:var(--accent)}
+.cup-roles svg:last-child {margin-left:auto;color:var(--muted)}
+.hosted-controls[hidden],.hosted-controls:empty {display:none}
+.hosted-overview details {padding:12px 14px;border:1px solid var(--edge);background:var(--surface);border-radius:16px}
+.hosted-overview summary {cursor:pointer;padding:7px 0;font-weight:700}
+.hosted-overview p {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--edge)}
+.hosted-overview b {flex:none;font-variant-numeric:tabular-nums}
+
+.cup-page .arena-section-heading .icon-button svg {width:20px;height:20px}
+.cup-page .tournament-card>.cup-upcoming {margin-block:8px;gap:8px;padding:0}
+.cup-page .tournament-card>.arena-library-item {margin-block:8px}
+.cup-actions>button:only-child {grid-column:1/-1}
+.cup-page .arena-status {white-space:normal}

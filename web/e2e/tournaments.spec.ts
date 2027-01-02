@@ -71,6 +71,7 @@ test('one tournament holds several starts, links history, and can be removed wit
   const filters = page.getByTestId('history-filter-sheet');
   await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
   await page.getByRole('button', { name: 'Добавить турнир' }).click();
+  await page.getByRole('button',{name:'Участвую',exact:true}).click();
   const editor = page.getByTestId('tournament-editor');
   await editor.getByLabel('Название', { exact: true }).fill('Кубок клуба');
   const first = editor.getByRole('group', { name: 'Старт 1' });

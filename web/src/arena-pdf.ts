@@ -15,7 +15,7 @@ export async function arenaPdf(data:ReturnType<typeof publicResults>,fonts=loadR
   doc.setTitle(data.title);
   function newPage() {
     page=doc.addPage([595,842]);y=795;
-    page.drawText('FableShot    /    Протокол    ·    версия '+data.revision+'    /    '+doc.getPageCount(),{x:36,y,font:bold,size:10,color:green});
+    page.drawText('FableShot    /    Протокол    ·    '+(data.date?data.date.split('-').reverse().join('.')+'    ·    ':'')+'версия '+data.revision+'    /    '+doc.getPageCount(),{x:36,y,font:bold,size:10,color:green});
     y-=31;
     for(const line of wrapPdfText(data.title.replace(/[\r\n]/g,' '),515,s=>bold.widthOfTextAtSize(s,18))) {
       page.drawText(line,{x:36,y,font:bold,size:18,color:ink});y-=24;

@@ -89,19 +89,6 @@ export function validStages(start: Pick<TournamentStart,'sessionIds'|'stages'>):
   return true;
 }
 
-type EndTotal={count:number;points:number};
-export function groupEndScores(stage:TournamentStage, totals:readonly (EndTotal|undefined)[]) {
-  const values:(number|null)[]=[];
-  const joined=new Set(stage.joined);
-  for(let i=0;i<stage.seriesIds.length;i++) {
-    const a=totals[i];
-    if(!joined.has(stage.seriesIds[i])) {values.push(a?.count===3?a.points:null);continue;}
-    const b=totals[++i];
-    // Never close up a gap after a series was deleted or edited.
-    values.push(a && b && a.count>0 && b.count>0 && a.count+b.count===3?a.points+b.points:NaN);
-  }
-  return values;
-}
 export function stageParts(stage:TournamentStage):StagePart[] {
   return stage.entryId?[{entryId:stage.entryId,seriesIds:stage.seriesIds},...stage.additional??[]]:[];
 }
@@ -132,17 +119,46 @@ export function stageView(stage:TournamentStage,sessions:ReadonlyMap<string,Diar
   return {stage:stage.additional?.length?{...stage,seriesIds:ids,additional:undefined}:stage,series};
 }
 
-export function linkedScores(stage:TournamentStage,series:readonly Series[]) {
-  const index=new Map(series.map(s=>[s.id,s]));
-  if(stage.tripleSizes) {
-    const scores:(number|null)[]=[];
-    for(const [i,count] of stage.tripleSizes.entries()){
-      const row=index.get(stage.seriesIds[i]);
-      if(row && row.shots.length!==count)return [NaN];
-      for(let j=0;j<count;j+=3)scores.push(row?summarize(row.shots.slice(j,j+3)).points:null);
-    }
-    return scores;
+type EndTotal={count:number;points:number};
+
+// Never close a gap after editing or deleting a linked series.
+function mapEnds<T>(stage:TournamentStage, single:(i:number)=>T, combine:(i:number)=>T) {
+  const values:T[]=[];
+  const joined=new Set(stage.joined);
+  for(let i=0;i<stage.seriesIds.length;i++) {
+    if(joined.has(stage.seriesIds[i])) values.push(combine(i++));
+    else values.push(single(i));
   }
+  return values;
+}
+
+export function groupEndScores(stage:TournamentStage, totals:readonly (EndTotal|undefined)[]) {
+  return mapEnds(stage,i=>totals[i]?.count===3?totals[i]!.points:null,i=>{
+    const a=totals[i], b=totals[i+1];
+    return a && b && a.count>0 && b.count>0 && a.count+b.count===3?a.points+b.points:NaN;
+  });
+}
+
+// Preserve original codes (including X) for the report. An invalid split requires review.
+export function linkedEnds(stage:TournamentStage,series:readonly Series[]) {
+  const index=new Map(series.map(s=>[s.id,s.shots]));
+  const shots=stage.seriesIds.map(id=>index.get(id));
+  if(!stage.tripleSizes) return mapEnds(stage,i=>shots[i]??null,i=>{
+    const a=shots[i], b=shots[i+1];
+    return a?.length && b?.length && a.length+b.length===3?[...a,...b]:null;
+  });
+  const groups:(Series['shots']|null)[]=[];
+  for(const [i,count] of stage.tripleSizes.entries()){
+    const row=shots[i];
+    if(row && row.length!==count)return null;
+    for(let j=0;j<count;j+=3)groups.push(row?.slice(j,j+3)??null);
+  }
+  return groups;
+}
+
+export function linkedScores(stage:TournamentStage,series:readonly Series[]) {
+  if(stage.tripleSizes) return linkedEnds(stage,series)?.map(shots=>shots?summarize(shots).points:null)??[NaN];
+  const index=new Map(series.map(s=>[s.id,s]));
   return groupEndScores(stage,stage.seriesIds.map(id=>{
     const row=index.get(id);
     return row && {count:row.shots.length,points:summarize(row.shots).points};

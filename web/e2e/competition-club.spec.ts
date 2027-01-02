@@ -72,9 +72,8 @@ for(const width of [320,390]) test('organizer confirms preliminary network score
   await page.goto('./');
   await page.getByTestId('nav-history').click();
   await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
-  await page.getByText('Провести турнир',{exact:true}).click();
   const arena=page.getByTestId('arena-screen');
-  await arena.getByText('Турнир клуба',{exact:true}).click();
+  await page.getByText('Турнир клуба',{exact:true}).click();
   const match=arena.getByRole('button',{name:/R2-1/});
   await expect(match).toContainText('Предварительно');
   await match.click();
@@ -110,9 +109,8 @@ for(const width of [320,390]) test('club roles and protocol '+width,async({page}
   await page.goto('./');
   await page.getByTestId('nav-history').click();
   await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
-  await page.getByText('Провести турнир',{exact:true}).click();
   const arena=page.getByTestId('arena-screen');
-  await arena.getByText('Клуб',{exact:true}).click();
+  await page.getByText('Клуб',{exact:true}).click();
   await arena.getByText('Резервная копия турнира').click();
   for(const kind of ['PDF','JSON']) {
     const download=page.waitForEvent('download');
@@ -130,7 +128,7 @@ for(const width of [320,390]) test('club roles and protocol '+width,async({page}
   await arena.getByText('Связать и принимать серии').click();
   await expect(arena.locator('.arena-scorecard').first()).toContainText('9 · 8');
   await arena.getByText(/Серии из комнаты/).click();
-  await arena.getByText('Участвую в турнире').click();
+  await arena.getByText('Ввод за одного участника').click();
   await arena.getByLabel('Моя карточка').selectOption('2');
   await expect(arena.locator('.arena-scorecard:visible')).toHaveCount(1);
   await arena.locator('.arena-scorecard:visible summary').click();
@@ -153,11 +151,10 @@ for(const width of [320,390]) test('club roles and protocol '+width,async({page}
   await page.reload();
   await page.getByTestId('nav-history').click();
   await page.getByTestId('history-screen').getByRole('button',{name:'Турниры',exact:true}).click();
-  await page.getByText('Провести турнир',{exact:true}).click();
-  await arena.getByText('Клуб',{exact:true}).click();
-  await arena.getByRole('button',{name:'Назад'}).click();
+  await page.getByText('Клуб',{exact:true}).click();
   await arena.getByRole('button',{name:'Назад'}).click();
   await page.getByText('Добавить турнир',{exact:true}).click();
+  await page.getByRole('button',{name:'Участвую',exact:true}).click();
   const form=page.getByTestId('tournament-editor');
   await form.getByText('Импорт результата').click();
   const sheet='<worksheet><sheetData><row><c r="A1"><v>1</v></c><c r="B1" t="inlineStr"><is><t>Тест</t></is></c><c r="C1"><v>522</v></c></row></sheetData></worksheet>';

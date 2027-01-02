@@ -1,6 +1,9 @@
-import { duelFormats, earlyFinish, endSide, keepDuelRevision, type DiaryDuel, type DuelFormat, type Outcome, type TieAttempt } from './duel.ts';
+import { duelFormats, duelMarks, duelTimeline, earlyFinish, endSide, endValue, keepDuelRevision, type DiaryDuel, type DuelFormat, type Outcome, type TieAttempt } from './duel.ts';
+import { Fragment } from 'react';
+import { ReportHit } from './SeriesResult.tsx';
+import type { Hit } from './target.ts';
 import { DuelTrend } from './DuelTrend.tsx';
-import { decisions, linkedScores, stageOutcome, type TournamentStage } from './tournament-stages.ts';
+import { decisions, linkedEnds, linkedScores, stageOutcome, type TournamentStage } from './tournament-stages.ts';
 import type { Series } from './practice.ts';
 import { useConfirmation } from './BottomSheet.tsx';
 import { Icon } from './TrainingChrome.tsx';
@@ -37,33 +40,93 @@ function DuelVersions({duel}:{duel:DiaryDuel}){
   </details>;
 }
 
-export function DuelHistory({ stage, series }: { stage: TournamentStage; series: Series[] }) {
+function SideCell({total, hits, penalty}:{
+  total:number|null; hits?:readonly Hit[]|null; penalty?:number;
+}) {
+  return <td>
+    <div className="duel-side">
+      {!!hits?.length && <span className="duel-hits">
+        {hits.map((shot,i)=><ReportHit key={i} shot={shot}/>)}
+      </span>}
+      <b>{Number.isFinite(total)?total:'—'}</b>
+    </div>
+    {!!penalty && <small>Штраф −{penalty}</small>}
+  </td>;
+}
+
+function TieCell({raw,arrows,closer,mm}:{raw?:string;arrows:number;closer:boolean;mm?:number}) {
+  const hits=duelMarks(raw,arrows);
+  return <td>
+    {hits?.length ? <span className="duel-hits">
+      {hits.map((shot,i)=><ReportHit key={i} shot={shot} closer={closer}/>)}
+    </span> : raw?.trim() || '—'}
+    {mm!=null && <small>{mm} мм</small>}
+  </td>;
+}
+
+export function DuelHistory({ stage, series, first }: { stage: TournamentStage; series: Series[]; first?:string }) {
   const duel = stage.duel;
   if (!duel) return null;
   const rules = duelFormats[duel.format];
-  const own = linkedScores(stage, series);
-  const stop = earlyFinish(duel,own,stage.result)?.revised.stopAfter;
-  const last = Math.max(own.map(n=>n!=null).lastIndexOf(true),duel.ends.map(row=>
-    !!(row.us || row.them || row.outcome || row.members?.some(Boolean) || row.rivals?.some(Boolean))).lastIndexOf(true));
+  const sets=!!rules.target, solo=rules.tieArrows===1;
+  const left=first || (solo?'Вы':'Мы'), right=stage.opponent.trim() || 'Соперник';
+  const own=linkedScores(stage,series);
+  const shots=solo?linkedEnds(stage,series):null;
+  const result=stageOutcome(stage,own);
+  const valid=!stage.decision && result?.state!=='conflict';
+  const timeline=valid?duelTimeline(duel,own):[];
+  const stop=earlyFinish(duel,own,stage.result)?.revised.stopAfter;
+  const last=Math.max(own.map(n=>n!=null).lastIndexOf(true),duel.ends.map(row=>
+    !!(row.us || row.them || row.outcome || row.members?.some(Boolean) || row.rivals?.some(Boolean) ||
+      row.penalty || row.theirPenalty)).lastIndexOf(true));
   return <div className="ts-history">
-    <DuelTrend stage={stage} series={series} />
-    {Array.from({length:last+1},(_,i) => {
-      const row = duel.ends[i] ?? {};
-      const a = endSide(row,"us",rules.arrows,rules.tieArrows === 1 ? own[i] : null);
-      const b = endSide(row,"them",rules.arrows);
-      return <div key={i} className="ts-line"><span>{rules.target ? 'Сет' : 'Серия'} {i+1}</span>
-        <b>{Number.isFinite(a) ? a : '—'} : {Number.isFinite(b) ? b : '—'}</b>
-        {(row.us?.trim().includes(' ') || row.them?.trim().includes(' ') || stage.seriesIds[i] && !stage.tripleSizes && !stage.joined?.length) &&
-          <small className="match-arrows">{row.us?.trim().includes(' ')?row.us:!stage.tripleSizes && !stage.joined?.length?series.find(s=>s.id===stage.seriesIds[i])?.shots.map(s=>s.code).join(' ')||'—':'—'} · {row.them?.trim().includes(' ')?row.them:'—'}</small>}
-        {stop && i>=stop ? <span>Вне зачёта</span> : row.outcome ? <span>{outcomes[row.outcome]}</span> :
-          i<last && (a==null || b==null) && <span>Пропуск</span>}
-      </div>;
-    })}
-    {duel.attempts.map((a,i) => <div key={i}>
-      <div className="ts-line"><span>Перестрелка {i+1}</span><b>{a.us || '—'} : {a.them || '—'}</b></div>
-      {(a.ourMm != null || a.theirMm != null) && <small>{a.ourMm ?? '—'} / {a.theirMm ?? '—'} мм</small>}
-      {a.decision && <p>{a.decision === 'draw' ? 'Повтор' : outcomes[a.decision]} · {a.reason}</p>}
-    </div>)}
+    <DuelTrend rows={timeline} sets={sets} first={left} second={right}/>
+    {(last>=0 || !!duel.attempts.length) && <table className="duel-table" aria-label="Ход встречи" data-total={!sets || undefined}>
+      <thead><tr>
+        <th scope="col">{sets?'Сет':'Серия'}</th>
+        <th scope="col">{left}</th><th scope="col">{right}</th>
+        <th scope="col">{sets?'Счёт':'Сумма'}</th>
+      </tr></thead>
+      <tbody>{Array.from({length:last+1},(_,i)=>{
+        const row=duel.ends[i]??{};
+        const a=endSide(row,'us',rules.arrows,solo?own[i]:null);
+        const b=endSide(row,'them',rules.arrows);
+        const step=timeline[i];
+        const excluded=stop!=null && i>=stop;
+        const note=excluded?'Вне зачёта':row.outcome?outcomes[row.outcome]:
+          i<last && (a==null || b==null)?'Пропуск':null;
+        const ours=duelMarks(row.us,rules.arrows);
+        return <Fragment key={i}>
+          <tr data-excluded={excluded || undefined}>
+            <th scope="row">{i+1}</th>
+            <SideCell total={a} hits={ours?.length?ours:shots?.[i]} penalty={row.penalty}/>
+            <SideCell total={b} hits={duelMarks(row.them,rules.arrows)} penalty={row.theirPenalty}/>
+            <td>{!excluded && step && !step.gap?step.score.join(':'):'—'}</td>
+          </tr>
+          {note && <tr className="duel-note"><td colSpan={4}>{note}</td></tr>}
+        </Fragment>;
+      })}</tbody>
+      {!!duel.attempts.length && <tbody className="duel-ties">
+        <tr><th colSpan={4} scope="rowgroup">Перестрелка</th></tr>
+        {duel.attempts.map((a,i)=>{
+          const us=endValue(a.us,rules.tieArrows), them=endValue(a.them,rules.tieArrows);
+          const equal=solo && us!=null && us===them;
+          const final=valid && i===duel.attempts.length-1 && result?.state==='complete';
+          const plus=equal && final && a.decision===result.winner;
+          const note=a.decision==='draw'?'Повтор':a.decision && !plus?outcomes[a.decision]:null;
+          return <Fragment key={i}>
+            <tr>
+              <th scope="row">{i+1}</th>
+              <TieCell raw={a.us} arrows={rules.tieArrows} closer={plus && a.decision==='win'} mm={a.ourMm}/>
+              <TieCell raw={a.them} arrows={rules.tieArrows} closer={plus && a.decision==='loss'} mm={a.theirMm}/>
+              <td>{final && sets?result.score.join(':'):a.decision==='draw'?'↻':'—'}</td>
+            </tr>
+            {(note || a.reason && !(plus && a.reason==='Ближе к центру')) &&
+              <tr className="duel-note"><td colSpan={4}>{[note,a.reason].filter(Boolean).join(' · ')}</td></tr>}
+          </Fragment>;
+        })}
+      </tbody>}
+    </table>}
     <DuelVersions duel={duel}/>
   </div>;
 }
@@ -73,6 +136,7 @@ export function DuelSheet({ stage, series, update, live=false }: {
 }) {
   const duel = stage.duel;
   const {ask,confirmation}=useConfirmation();
+  const opponent=stage.opponent.trim()||'Соперник';
   const rules = duel && duelFormats[duel.format];
   const own = linkedScores(stage, series);
   const result = stageScore(stage, series);
@@ -122,13 +186,13 @@ export function DuelSheet({ stage, series, update, live=false }: {
             {linked != null && !row.us ? <label>По дневнику<input readOnly value={linked} /></label> :
               <label>{rules.tieArrows > 1 ? 'Наша команда' : 'Мои очки'}<input aria-label={`Наши очки ${i+1}`} maxLength={48}
                 placeholder="—" value={row.us ?? ''} onChange={e => edit({ us: e.target.value })} /></label>}
-            <label>Соперник<input aria-label={`Очки соперника ${i+1}`} value={row.them ?? ''} maxLength={48}
+            <label>{opponent}<input aria-label={`${opponent} · очки ${i+1}`} value={row.them ?? ''} maxLength={48}
               placeholder="—" onChange={e => edit({ them: e.target.value })} /></label>
           </div>
           {linked != null && row.us && <small>По дневнику · {linked}</small>}
           <details><summary>{rules.tieArrows>1?'Участники и штрафы':'Штрафы'}</summary>
             {rules.tieArrows>1 && (['members','rivals'] as const).map(key=><div key={key} className="tournament-fields">
-              {Array.from({length:rules.tieArrows},(_,j)=><label key={j}>{key==='members'?'Наш':'Соперник'} №{j+1}
+              {Array.from({length:rules.tieArrows},(_,j)=><label key={j}>{key==='members'?'Наш':opponent} №{j+1}
                 <input maxLength={48} value={row[key]?.[j]??''} onChange={e=>edit({[key]:Array.from({length:rules.tieArrows},(_,n)=>j===n?e.target.value:row[key]?.[n]??'')})}/>
               </label>)}
             </div>)}
@@ -158,9 +222,9 @@ export function DuelSheet({ stage, series, update, live=false }: {
             }}><Icon name="delete" /></button></div>
         <div className="tournament-fields">
           <label>Наши очки<input maxLength={48} value={a.us ?? ''} onChange={e => attempt(i,{ us: e.target.value })} /></label>
-          <label>Их очки<input maxLength={48} value={a.them ?? ''} onChange={e => attempt(i,{ them: e.target.value })} /></label>
+          <label>{opponent} · очки<input maxLength={48} value={a.them ?? ''} onChange={e => attempt(i,{ them: e.target.value })} /></label>
           <label>Наши мм<input type="number" min={0} step="any" value={a.ourMm ?? ''} onChange={e => attempt(i,{ ourMm: e.target.value ? e.target.valueAsNumber : undefined })} /></label>
-          <label>Их мм<input type="number" min={0} step="any" value={a.theirMm ?? ''} onChange={e => attempt(i,{ theirMm: e.target.value ? e.target.valueAsNumber : undefined })} /></label>
+          <label>{opponent} · мм<input type="number" min={0} step="any" value={a.theirMm ?? ''} onChange={e => attempt(i,{ theirMm: e.target.value ? e.target.valueAsNumber : undefined })} /></label>
         </div>
         <label>Решение судьи<select value={a.decision ?? ''} onChange={e => attempt(i,{ decision: (e.target.value || undefined) as Outcome | undefined })}>
           <option value="">По очкам</option><option value="win">Победа</option><option value="loss">Поражение</option><option value="draw">Повтор</option>

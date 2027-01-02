@@ -16,6 +16,13 @@ test('Android updates compare version codes and pick the highest production APK'
   assert.equal(readAndroidUpdate(release, 33), null);
 });
 
+test('a new minor version retains the monotonic Android build code', () => {
+  const url = 'https://github.com/ovepfunkep/FableShot/releases/download/v0.31.0/FableShot-android-100.apk';
+  const candidate = { ...release, tag_name: 'v0.31.0', assets: [{ ...apk(100), browser_download_url: url }] };
+  assert.deepEqual(readAndroidUpdate(candidate, 99), { version: '0.31.0', code: 100, notes: release.body, url });
+  assert.equal(readAndroidUpdate(candidate, 100), null);
+});
+
 test('Android updates ignore prereleases, draft releases and mismatched APK URLs', () => {
   for (const candidate of [
     { ...release, prerelease: true },

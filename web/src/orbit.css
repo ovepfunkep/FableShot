@@ -69,7 +69,7 @@ html[data-theme-appearance] #root :is(.journal-home-card:not(.journal-upcoming),
   .diary-note-item,.exercise-rank,.gallery-settings,.about-brand,.lens-settings-preview,.journal-home-activity,
   .notebook-list > li,.personal-records-entry,.cg3-card,.mytargets-result,.mytargets-formats,.mytargets-receipt,
   .about-credits,.web-release-entry,.room-standing-cards li,.room-board-empty,.room-help details,
-  .arena-event-row,.arena-form-section,.arena-advanced,.arena-audit,.arena-round-card,.arena-roster-list,
+  .arena-library-item,.arena-form-section,.arena-advanced,.arena-audit,.arena-round-card,.arena-roster-list,
   .arena-scoreboard,.arena-match,.arena-preview,.arena-aggregate,.arena-timer,.arena-scorecard,.arena-place,.arena-places li,
   .onboard-training-card,.arena-section,.arena-row,.stage-summary .stage-tile,.settings-entries .settings-entry) {
   border: 1px solid var(--orbit-border);
